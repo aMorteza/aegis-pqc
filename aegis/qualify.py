@@ -29,14 +29,14 @@ def discover(fixtures_dir: str) -> list[tuple[str, str]]:
 
 
 def qualify(port_factory, targets: list[tuple[str, str]], out_dir: str, sandbox, budgets: Budgets | None = None,
-            allow_unsandboxed: bool = False) -> dict:
+            allow_unsandboxed: bool = False, **orchestrator_options) -> dict:
     """port_factory(name) -> InferencePort. A fresh port per target keeps runs independent."""
     os.makedirs(out_dir, exist_ok=True)
     rows, holds, model = [], Counter(), None
     for name, path in targets:
         port = port_factory(name)
         model = model or asdict(port.describe())
-        rec = Orchestrator(port, sandbox, budgets, allow_unsandboxed=allow_unsandboxed).run(
+        rec = Orchestrator(port, sandbox, budgets, allow_unsandboxed=allow_unsandboxed, **orchestrator_options).run(
             path, os.path.join(out_dir, name))
         for it in rec["items"]:
             shipped = it["verdict"] == "SHIP"

@@ -263,6 +263,12 @@ def _provider_args(ap):
     ap.add_argument("--sandbox", default="docker", choices=["docker","none"])
     ap.add_argument("--image", default="python:3.12-slim-bookworm")
     ap.add_argument("--allow-unsandboxed", action="store_true")
+    ap.add_argument("--index-url", default=None, help="package index for the dependency-resolve phase (operator-set; "
+                    "the repository can never choose it). Default: PyPI")
+    ap.add_argument("--deps-cache", default=None, help="dependency cache root (default: $AEGIS_DEPS_CACHE or ~/.cache/aegis/deps)")
+    ap.add_argument("--no-resolve-deps", action="store_true", help="skip the dependency-resolve phase")
+    ap.add_argument("--require-locked-deps", action="store_true",
+                    help="HOLD unless the repository's dependencies are hash-locked")
     ap.add_argument("--attempts", type=int, default=4)
     ap.add_argument("--test-attempts", type=int, default=3)
     ap.add_argument("--no-fallbacks", action="store_true")
@@ -281,6 +287,12 @@ def _make_port(a):
     return AnthropicPort(platform=a.provider, model=a.model, fallbacks=not a.no_fallbacks, **kw)
 
 
+def _deps_opts(a):
+    from .deps import DEFAULT_INDEX
+    return {"deps_cache": a.deps_cache, "index_url": a.index_url or DEFAULT_INDEX, "resolve_deps": not a.no_resolve_deps,
+            "require_locked": a.require_locked_deps}
+
+
 def remediate_cmd(argv):
     """aegis remediate <repo> --out <dir> [provider options]"""
     import argparse
@@ -291,7 +303,7 @@ def remediate_cmd(argv):
     from .sandbox import SandboxRunner
     o=Orchestrator(_make_port(a), SandboxRunner(backend=a.sandbox, image=a.image),
                    Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts),
-                   allow_unsandboxed=a.allow_unsandboxed)
+                   allow_unsandboxed=a.allow_unsandboxed, **_deps_opts(a))
     rec=o.run(a.repo, a.out)
     for it in rec["items"]:
         print(f"{it['id']}  {it['policy']}  {it['directory'] or '.'}  attempts={it['attempts']}  {it['verdict']}")
@@ -315,6 +327,7 @@ def qualify_cmd(argv):
     if not targets:
         print("no fixtures or repositories to qualify against (pass --fixtures or --repo)"); return 2
     rep=qualify(lambda _name: _make_port(a), targets, a.out, SandboxRunner(backend=a.sandbox, image=a.image),
-                Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts), allow_unsandboxed=a.allow_unsandboxed)
+                Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts), allow_unsandboxed=a.allow_unsandboxed,
+                **_deps_opts(a))
     print(summary(rep)); print(f"Report: {a.out}/qualification-report.json")
     return 0
