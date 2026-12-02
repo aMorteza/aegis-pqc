@@ -1,0 +1,338 @@
+{
+ "remediation": {
+  "fixtures": [
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "Config-driven algorithm choice",
+    "fixture": "config_alg",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 6,
+    "mutants_total": 6
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "Decoy: symmetric crypto next to the target",
+    "fixture": "decoy_hmac",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 5,
+    "mutants_total": 5
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "JWT/token (hand-rolled EdDSA JWS)",
+    "fixture": "jwt_eddsa",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 4,
+    "mutants_total": 4
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "X25519 key agreement -> hybrid ML-KEM-768",
+    "fixture": "kex_channel",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 5,
+    "mutants_total": 5
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "ED25519 key persistence (PEM on disk)",
+    "fixture": "keyfile_pem",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 6,
+    "mutants_total": 6
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "ED25519 multi-file",
+    "fixture": "ledger_multi",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 7,
+    "mutants_total": 7
+   },
+   {
+    "acceptance_passed": null,
+    "actual": "HOLD",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "HOLD",
+    "family": "Legitimate HOLD: wire format pinned by immutable hardware",
+    "fixture": "pinned_wire",
+    "gate_passed": null,
+    "hold_reason": "refusal",
+    "mutants_equivalent": 0,
+    "mutants_killed": null,
+    "mutants_total": null
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "ED25519 single-file token service",
+    "fixture": "token",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 8,
+    "mutants_total": 8
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "ED25519 single-file",
+    "fixture": "webhook",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 6,
+    "mutants_total": 6
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "ED25519 multi-file wrapper with key store",
+    "fixture": "wrapper",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 9,
+    "mutants_total": 9
+   }
+  ],
+  "mutants_killed": "56/56",
+  "score": "10/10",
+  "templates_green": "9/9"
+ },
+ "scanner": {
+  "confirmed": {
+   "overall": {
+    "findings": 115,
+    "fn": 152,
+    "fp": 16,
+    "positives": 251,
+    "precision": 0.8609,
+    "recall": 0.3944,
+    "tp": 99
+   },
+   "per_rule": {
+    "AES_WEAK_ECB": {
+     "findings": 5,
+     "fn": 8,
+     "fp": 1,
+     "precision": 0.8,
+     "recall": 0.3333,
+     "tp": 4
+    },
+    "DSA_DH": {
+     "findings": 2,
+     "fn": 11,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.1538,
+     "tp": 2
+    },
+    "ECDH_X25519": {
+     "findings": 7,
+     "fn": 13,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.35,
+     "tp": 7
+    },
+    "ECDSA": {
+     "findings": 11,
+     "fn": 9,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.55,
+     "tp": 11
+    },
+    "ED25519": {
+     "findings": 22,
+     "fn": 7,
+     "fp": 4,
+     "precision": 0.8182,
+     "recall": 0.72,
+     "tp": 18
+    },
+    "JWT_CLASSICAL": {
+     "findings": 19,
+     "fn": 17,
+     "fp": 3,
+     "precision": 0.8421,
+     "recall": 0.4848,
+     "tp": 16
+    },
+    "RSA_KEYGEN": {
+     "findings": 9,
+     "fn": 37,
+     "fp": 1,
+     "precision": 0.8889,
+     "recall": 0.1778,
+     "tp": 8
+    },
+    "SHA1_MD5": {
+     "findings": 4,
+     "fn": 21,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.16,
+     "tp": 4
+    },
+    "TLS_CLASSICAL": {
+     "findings": 21,
+     "fn": 21,
+     "fp": 6,
+     "precision": 0.7143,
+     "recall": 0.4167,
+     "tp": 15
+    },
+    "X509": {
+     "findings": 15,
+     "fn": 8,
+     "fp": 1,
+     "precision": 0.9333,
+     "recall": 0.6364,
+     "tp": 14
+    }
+   }
+  },
+  "corpus_digest": "f13efbfb7c56a8c04ee8dc48206ba4b508057df99ded54a19280aa742f56e563",
+  "inventory": {
+   "overall": {
+    "findings": 195,
+    "fn": 151,
+    "fp": 95,
+    "positives": 251,
+    "precision": 0.5128,
+    "recall": 0.3984,
+    "tp": 100
+   },
+   "per_rule": {
+    "AES_WEAK_ECB": {
+     "findings": 6,
+     "fn": 8,
+     "fp": 2,
+     "precision": 0.6667,
+     "recall": 0.3333,
+     "tp": 4
+    },
+    "DSA_DH": {
+     "findings": 8,
+     "fn": 11,
+     "fp": 6,
+     "precision": 0.25,
+     "recall": 0.1538,
+     "tp": 2
+    },
+    "ECDH_X25519": {
+     "findings": 16,
+     "fn": 13,
+     "fp": 9,
+     "precision": 0.4375,
+     "recall": 0.35,
+     "tp": 7
+    },
+    "ECDSA": {
+     "findings": 18,
+     "fn": 9,
+     "fp": 7,
+     "precision": 0.6111,
+     "recall": 0.55,
+     "tp": 11
+    },
+    "ED25519": {
+     "findings": 27,
+     "fn": 6,
+     "fp": 8,
+     "precision": 0.7037,
+     "recall": 0.76,
+     "tp": 19
+    },
+    "JWT_CLASSICAL": {
+     "findings": 26,
+     "fn": 17,
+     "fp": 10,
+     "precision": 0.6154,
+     "recall": 0.4848,
+     "tp": 16
+    },
+    "RSA_KEYGEN": {
+     "findings": 30,
+     "fn": 37,
+     "fp": 22,
+     "precision": 0.2667,
+     "recall": 0.1778,
+     "tp": 8
+    },
+    "SHA1_MD5": {
+     "findings": 9,
+     "fn": 21,
+     "fp": 5,
+     "precision": 0.4444,
+     "recall": 0.16,
+     "tp": 4
+    },
+    "TLS_CLASSICAL": {
+     "findings": 35,
+     "fn": 21,
+     "fp": 20,
+     "precision": 0.4286,
+     "recall": 0.4167,
+     "tp": 15
+    },
+    "X509": {
+     "findings": 20,
+     "fn": 8,
+     "fp": 6,
+     "precision": 0.7,
+     "recall": 0.6364,
+     "tp": 14
+    }
+   }
+  }
+ }
+}
