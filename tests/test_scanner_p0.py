@@ -151,15 +151,16 @@ def test_every_finding_has_confidence_and_tests_do_not_rank(tmp_path):
     assert [m["module"] for m in map_dependencies(inv)["modules"]] == ["svc"]
 
 
-def test_policy_and_scope_hashes_unchanged():
-    """P0 is hash-neutral: no remediation precondition changed."""
+def test_policy_and_scope_hashes_pinned():
+    """Policy hashes change only with a deliberate precondition change (P1 item 6 added anchor_evidence and
+    min_confidence); scope hashes are unchanged."""
     from aegis import scope
     from aegis.remediate.workitems import POLICIES, policy_sha3
     got = {(p.id, lang): policy_sha3(p, lang)[:16] for p in POLICIES for lang in p.languages}
-    assert got == {("ED25519 -> HYBRID-ED25519-MLDSA65", "Go"): "b177ae6d968aefbd",
-                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Python"): "9554face06c178a8",
-                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Rust"): "6d462b90369c14d3",
-                   ("X25519 -> HYBRID-X25519-MLKEM768", "Python"): "6019f497c296f433"}
+    assert got == {("ED25519 -> HYBRID-ED25519-MLDSA65", "Go"): "8d091a797c4b209e",
+                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Python"): "6b63eca2465bb50a",
+                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Rust"): "fa306b538b0f1ce9",
+                   ("X25519 -> HYBRID-X25519-MLKEM768", "Python"): "23efc1418ec31ccd"}
     assert scope.load().sha3.startswith("704b6be44accb9ae")
     assert scope.load(scope.QUALIFICATION_SCOPE).sha3.startswith("9bd27be5e842334a")
 
@@ -172,3 +173,32 @@ def test_confirmed_view_on_the_labelled_corpus():
     full = bench(corpus, "aegis.scanner:scan_path")["overall"]
     conf = bench(corpus, "aegis.scanner:scan_confirmed")["overall"]
     assert conf["precision"] >= 0.85 and full["tp"] - conf["tp"] <= 1, (full, conf)
+
+
+# ------------------------------------------------------------ P1 item 6: policy-declared anchor bar
+
+def test_policy_declares_anchor_evidence_and_confidence():
+    from aegis.remediate.workitems import POLICIES, policy_definition
+    for p in POLICIES:
+        d = policy_definition(p, p.languages[0])
+        assert d["anchor_evidence"] == ["code", "import_resolved"] and d["min_confidence"] == F.CONFIDENCE_THRESHOLD
+
+
+def test_pattern_match_below_the_anchor_bar_holds_the_item(tmp_path):
+    from aegis import scope as scopes
+    from aegis.remediate import eligibility as elig
+    from aegis.remediate.workitems import plan
+    ok = ("from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey\n\n"
+          "def make():\n    return Ed25519PrivateKey.generate()\n")
+    # Same pattern, but the name arrives through a star re-export the scanner cannot resolve: confidence 0.5.
+    weak = "from .keys import *\n\ndef again():\n    return Ed25519PrivateKey.generate()\n"
+    inv, by = _scan(tmp_path, {"svc/keys.py": ok, "svc/again.py": weak})
+    assert not F.is_confirmed(by[("svc/again.py", 4)]) and F.is_confirmed(by[("svc/keys.py", 4)])
+    (w,), _ = plan(inv)
+    for sc in (scopes.load(), scopes.load(scopes.QUALIFICATION_SCOPE)):
+        r = elig.check(w, inv, sc, override=True)
+        assert not r["eligible"] and r["verdict"].startswith("HOLD - precondition failed"), r["verdict"]
+        assert "below the policy's anchor bar (import_resolved, confidence 0.5 < 0.8)" in r["verdict"]
+    inv2, _ = _scan(tmp_path / "only_ok", {"svc/keys.py": ok})
+    (w2,), _ = plan(inv2)
+    assert elig.check(w2, inv2, scopes.load())["eligible"]

@@ -43,7 +43,16 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False)
             failures.append(f"{where}: context {', '.join(bad)}")
         missing = [e for e in pol.required_evidence if e not in f.get("evidence", ())]
         pat = pol.pattern_for(f["language"], f.get("matched_text", ""))
-        anchor = pat is not None and not missing and not (flags & set(pol.companion_flags))
+        is_companion_kind = bool(flags & set(pol.companion_flags))
+        below = []
+        if pat is not None and not missing and not is_companion_kind:
+            below = [e for e in pol.anchor_evidence if e not in f.get("evidence", ())]
+            if f.get("confidence", 0.0) < pol.min_confidence:
+                below.append(f"confidence {f.get('confidence', 0.0)} < {pol.min_confidence}")
+            if below:
+                failures.append(f"{where}: matches pattern {pat.id} but is below the policy's anchor bar "
+                                f"({', '.join(below)})")
+        anchor = pat is not None and not missing and not is_companion_kind and not below
         if missing and not (flags & set(pol.companion_flags)):
             failures.append(f"{where}: missing evidence {', '.join(missing)}")
         anchors += anchor

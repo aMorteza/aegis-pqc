@@ -140,8 +140,10 @@ def render_markdown(scope: Scope | None = None) -> str:
         pol = policy_by_id(e["policy"])
         out.append(f"- **{pol.id}**: every finding has rule `{', '.join(pol.accepted_rules)}`, a language in "
                    f"{', '.join(e['languages'])} and none of " + ", ".join(f"`{x}`" for x in pol.forbidden_flags)
-                   + "; at least one finding is an **anchor**: required evidence "
-                   + ", ".join(f"`{x}` ({EV[x]})" for x in pol.required_evidence)
+                   + "; every non-companion finding has evidence " + ", ".join(f"`{x}`" for x in pol.required_evidence)
+                   + "; at least one finding is an **anchor**: evidence "
+                   + ", ".join(f"`{x}` ({EV[x]})" for x in pol.anchor_evidence)
+                   + f", confidence at least {pol.min_confidence} (see docs/SCANNER-EVIDENCE.md)"
                    + " and matched code matching one of the patterns above.")
     out += ["- Companion findings (code with no matching pattern, or string literals flagged "
             + ", ".join(f"`{x}`" for x in sorted({f for e in d["policies"] for f in policy_by_id(e["policy"]).companion_flags}))
