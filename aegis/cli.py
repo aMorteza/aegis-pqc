@@ -81,7 +81,8 @@ def main(argv=None):
         print(f"NOTE: expired suppression not applied ({e.get('id') or e.get('path')}, expired {e['expires']}): {e['reason']}", file=sys.stderr)
     if inv["ast_pass"]["status"]!="ok":
         print(f"WARNING: AST pass failed ({inv['ast_pass'].get('error')}); Python call resolution is missing from this scan.", file=sys.stderr)
-    for name,data in [("inventory.json",inv),("migration-plan.json",pl),("attestation-bundle.json",b)]:
+    from .sarif import to_sarif
+    for name,data in [("inventory.json",inv),("migration-plan.json",pl),("attestation-bundle.json",b),("aegis.sarif",to_sarif(inv))]:
         open(os.path.join(out,name),"w").write(json.dumps(data,indent=2))
     md=["# Aegis-PQC Migration Report","",f"Repo: `{inv['root']}`  |  Files scanned: {inv['files_scanned']}  |  Lines: {inv['lines_scanned']}",
         f"**Findings: {inv['finding_count']}** ({inv['confirmed_count']} confirmed at confidence >= {inv['confidence_threshold']}, {inv['needs_review_count']} need review; exposures and the breakdown below count confirmed non-test findings)  |  Harvest-now-decrypt-later exposures: **{inv['hndl_exposures']}**  |  Trust-now-forge-later exposures: **{inv.get('tnfl_exposures',0)}** (long-lived: **{inv.get('tnfl_long_lived',0)}**)","",

@@ -125,6 +125,8 @@ flowchart LR
 
 Uploads `aegis-report/`, `aegis-dashboard.html` and a CycloneDX CBOM as a build artifact.
 
+To see findings as code-scanning alerts, set `upload-sarif: true` and grant `permissions: security-events: write`. Every `aegis scan` also writes `aegis-report/aegis.sarif` (SARIF 2.1.0, stable finding IDs as fingerprints).
+
 ## Verifying evidence
 
 Bundles are signed with ML-DSA-65 over the **entire** canonical bundle: verdict, mutation-gate result, inventory and plan hashes, tool version and time. Findings and plan steps are committed in an RFC 6962 Merkle tree. A verifier only accepts a signer whose fingerprint you pinned; a key embedded in a bundle proves nothing on its own. The format is specified in [docs/ATTESTATION-FORMAT.md](docs/ATTESTATION-FORMAT.md), so you can write your own verifier.
