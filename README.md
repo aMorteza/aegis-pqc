@@ -199,4 +199,6 @@ Aegis-PQC is **source-available** under the [Business Source License 1.1](LICENS
 - 🔓 Each version becomes Apache-2.0 four years after release.
 - 🔓 The verifier ([`tools/aegis-verify.py`](tools/aegis-verify.py)) and the [attestation format spec](docs/ATTESTATION-FORMAT.md) are Apache-2.0 today, so anyone can check Aegis evidence.
 
+**Free for internal production use on your own organization's software. Commercial offerings, hosted use, and competing paid services require a separate license.**
+
 For commercial licensing, contact the maintainers via [GitHub](https://github.com/exocognosis).
