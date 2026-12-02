@@ -1,0 +1,371 @@
+{
+ "bundle": {
+  "bundle_version": "1.2",
+  "created_at_utc": "2026-12-02T13:12:41.147604+00:00",
+  "eligibility": {
+   "findings": [
+    {
+     "id": "F1-4174e20938f47443da847153faeaffb7",
+     "pattern": "PY-ED25519-001",
+     "role": "anchor",
+     "rule": "ED25519"
+    },
+    {
+     "id": "F1-9827145ad5404755b8a41b608118c70f",
+     "pattern": "PY-ED25519-001",
+     "role": "anchor",
+     "rule": "ED25519"
+    }
+   ],
+   "policy": {
+    "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+    "language": "Python",
+    "sha3": "9554face06c178a8803a4b1d567707287b0c93cbaa87ddfade93db9ee417ae2a"
+   },
+   "scope": {
+    "id": "aegis-qualification",
+    "override": false,
+    "override_reason": "",
+    "sha3": "9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc",
+    "version": "1"
+   }
+  },
+  "inference_leaf_count": 3,
+  "inventory_hash": "834595787db3a8809419c31ba53cc07d915e25da843ea1f93e2a3c98d17a20ff",
+  "leaf_count": 7,
+  "merkle_root": "496efe7d128250c1591f8b6a7691fd29b7c406f76a2966c7aa5422894da7eeb4",
+  "merkle_tree": "RFC6962-SHA3-256",
+  "mutation_gate": {
+   "equivalent_mutants": [],
+   "kill_rate": 1.0,
+   "killed": 6,
+   "mutants": [
+    "ec64fb899817",
+    "390f58bab0c5",
+    "c8de23e60ce0",
+    "f2e7a5593df7",
+    "63f7ecb709bd",
+    "90f2db14bb2c"
+   ],
+   "new_tests": [
+    "tests/test_pqc_reference.py"
+   ],
+   "operators": {
+    "accept-all": 1,
+    "skip-length-check": 1,
+    "slice-off-by-one": 3,
+    "strip-pqc-verify": 1
+   },
+   "passed": true,
+   "required_kill_rate": 1.0,
+   "total_mutants": 6,
+   "work_item": "wi-ff5f53da"
+  },
+  "plan_hash": "e137af0365f3ecd5109605730abaff86075053dbf8e3d205191ad81a2b06a31e",
+  "signature": {
+   "algorithm": "ML-DSA-65 (FIPS 204)",
+   "backend": "local-key-file",
+   "key_id": "f2e3f472e1675559d7cb34fab89f4b2084f66f15abd1f0fdee032aea10afb025",
+   "public_key_b64": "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",
+   "signature_b64": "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",
+   "signed_message": "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))",
+   "status": "SIGNED"
+  },
+  "standards_coverage": {
+   "FIPS 203": "ML-KEM-768 key establishment",
+   "FIPS 204": "ML-DSA-65 signatures + bundle signing",
+   "FIPS 205": "SLH-DSA-SHA2-128f long-lived anchors (see aegis reanchor)"
+  },
+  "subject": {
+   "base": {
+    "git_commit": null,
+    "tree_sha3": "1f64554068712d447b5cf0a3abbaa87eb70726185da2a2eaa3bc65b19bb806da"
+   },
+   "head": {
+    "tree_sha3": "8806a51cdc22ffa5f57110bd8a0d23eb091fe1a539c91a3e31b484a1de06d397"
+   },
+   "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+   "repo": "before",
+   "work_item": "wi-ff5f53da"
+  },
+  "tool": "aegis-pqc",
+  "tool_version": "0.9.0",
+  "verdict": "SHIP"
+ },
+ "inference": [
+  {
+   "model_answered": "reference",
+   "model_requested": "reference",
+   "op": "propose_patch",
+   "prompt_sha3": "a258df2e2715efeac9d400f37598276484087d12500c2210c6b397bb20b64395",
+   "provider": "recorded",
+   "redactions": 0,
+   "response_sha3": "557366f4397d7d95966972ee08d1a4ca40f25feaf9d4dd76f6731de0281a3ae7",
+   "schema_id": "aegis.patch_proposal.v1",
+   "work_item": "wi-ff5f53da"
+  },
+  {
+   "model_answered": "reference",
+   "model_requested": "reference",
+   "op": "propose_tests",
+   "prompt_sha3": "ff0c94743b8c658148c22d6efafc646b1acd8172a4189c3f5afb3063fd2ab53d",
+   "provider": "recorded",
+   "redactions": 0,
+   "response_sha3": "355726a76fc6a5bd87a8eb0b16ebb35ce083c714da23596ebe6e3d99fdb09250",
+   "schema_id": "aegis.test_proposal.v1",
+   "work_item": "wi-ff5f53da"
+  },
+  {
+   "model_answered": "reference",
+   "model_requested": "reference",
+   "op": "describe_change",
+   "prompt_sha3": "a2c298f3c3302a22932910e7db524b39dd02449449d9ac0aaae2bba75987989f",
+   "provider": "recorded",
+   "redactions": 0,
+   "response_sha3": "4bf54f2cfda15859b32f5a3d25201db55e5b37e30a506eb54f9662f9078f314c",
+   "schema_id": "aegis.pr_description.v1",
+   "work_item": "wi-ff5f53da"
+  }
+ ],
+ "inventory": {
+  "ast_pass": {
+   "findings": 0,
+   "languages": [
+    "Python"
+   ],
+   "status": "ok"
+  },
+  "by_algorithm": {
+   "Ed25519": 3
+  },
+  "confidence_threshold": 0.8,
+  "confirmed_count": 2,
+  "files_scanned": 2,
+  "finding_count": 3,
+  "findings": [
+   {
+    "algorithm": "Ed25519",
+    "category": "signature",
+    "confidence": 0.0,
+    "context_flags": [
+     "comment"
+    ],
+    "evidence": [
+     "import_resolved",
+     "syntactic_match"
+    ],
+    "file": "webhook.py",
+    "harvest_now_decrypt_later": false,
+    "id": "F1-fd8af2e48af0d675404b75b7ee20c44c",
+    "language": "Python",
+    "line": 1,
+    "matched_text": "\"\"\"Outgoing webhook signing: each delivery carries an Ed25519 signature over timestamp + body.\"\"\"",
+    "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+    "rule": "ED25519",
+    "severity": 8,
+    "snippet": "\"\"\"Outgoing webhook signing: each delivery carries an Ed25519 signature over timestamp + body.\"\"\"",
+    "standard": "FIPS 204",
+    "symbol": "<module>",
+    "tnfl_horizon": "long-lived",
+    "tnfl_reason": "Signed evidence trusted today becomes forgeable after CRQC; long-lived context means the forgery rewrites history that must still verify past 2035.",
+    "trust_now_forge_later": true
+   },
+   {
+    "algorithm": "Ed25519",
+    "category": "signature",
+    "confidence": 0.8,
+    "context_flags": [],
+    "evidence": [
+     "code",
+     "import_resolved",
+     "syntactic_match"
+    ],
+    "file": "webhook.py",
+    "harvest_now_decrypt_later": false,
+    "id": "F1-9827145ad5404755b8a41b608118c70f",
+    "language": "Python",
+    "line": 5,
+    "matched_text": "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey",
+    "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+    "rule": "ED25519",
+    "severity": 8,
+    "snippet": "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey",
+    "standard": "FIPS 204",
+    "symbol": "<module>",
+    "tnfl_horizon": "standard",
+    "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+    "trust_now_forge_later": true
+   },
+   {
+    "algorithm": "Ed25519",
+    "category": "signature",
+    "confidence": 0.8,
+    "context_flags": [],
+    "evidence": [
+     "code",
+     "import_resolved",
+     "syntactic_match"
+    ],
+    "file": "webhook.py",
+    "harvest_now_decrypt_later": false,
+    "id": "F1-4174e20938f47443da847153faeaffb7",
+    "language": "Python",
+    "line": 10,
+    "matched_text": "self._sk = Ed25519PrivateKey.generate()",
+    "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+    "rule": "ED25519",
+    "severity": 8,
+    "snippet": "self._sk = Ed25519PrivateKey.generate()",
+    "standard": "FIPS 204",
+    "symbol": "WebhookSigner.__init__",
+    "tnfl_horizon": "standard",
+    "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+    "trust_now_forge_later": true
+   }
+  ],
+  "hndl_exposures": 0,
+  "lines_scanned": 53,
+  "needs_review_count": 1,
+  "nist_ir_8547": {
+   "deprecate_quantum_vulnerable_after": "2030",
+   "disallow_after": "2035"
+  },
+  "ranked_count": 2,
+  "root": "/var/folders/bj/_phs_kq57hv8lw5bg8mhqn7r0000gn/T/tmp7sr4rldo/webhook/tree",
+  "tnfl_exposures": 2,
+  "tnfl_long_lived": 0,
+  "tool": "aegis-pqc",
+  "version": "0.9.0"
+ },
+ "plan": {
+  "phases": [
+   "1. Inventory (done by scanner)",
+   "2. Hybrid migration per algorithm, smallest blast radius first",
+   "3. Mutation-gated verification",
+   "4. Attestation bundle + PR",
+   "5. Pure PQC cutover after interop window"
+  ],
+  "steps": [
+   {
+    "algorithm": "Ed25519",
+    "approach": "hybrid first (classical + PQC in parallel), differential-test, then pure PQC cutover",
+    "priority": "P1",
+    "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+    "risk_axes": [
+     "TNFL"
+    ],
+    "sites": 3,
+    "standard": "ML-DSA-65 (FIPS 204)",
+    "tnfl_action": "Hybrid-sign new artifacts; inventory what already-signed evidence must still verify after 2035 and re-anchor that subset.",
+    "verification": [
+     "differential fuzz vs classical implementation",
+     "mutation gate: tests must fail when PQC fix is reverted",
+     "byte-for-byte behavioral equivalence on non-crypto outputs"
+    ]
+   }
+  ]
+ },
+ "policy_definition": {
+  "accepted_rules": [
+   "ED25519"
+  ],
+  "allowed_dependencies": [
+   "pqcrypto",
+   "cryptography"
+  ],
+  "companion_flags": [
+   "string_literal"
+  ],
+  "example": {
+   "path": "example/hybrid_signer.py",
+   "sha3": "8902447c8212b866e298bc78214a1f651f643b9099c00281477aca14e56deead"
+  },
+  "forbidden_flags": [
+   "test",
+   "comment",
+   "unlexed",
+   "already_hybrid",
+   "wire_identifier"
+  ],
+  "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+  "language": "Python",
+  "languages": [
+   "Go",
+   "Python",
+   "Rust"
+  ],
+  "patterns": [
+   {
+    "description": "pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey",
+    "id": "PY-ED25519-001",
+    "language": "Python",
+    "match": "\\bcryptography\\.hazmat\\.primitives\\.asymmetric(?:\\.ed25519\\b|\\s+import\\s+.*\\bed25519\\b)|\\b(?:ed25519\\.)?Ed25519(?:PrivateKey|PublicKey)\\b"
+   }
+  ],
+  "required_evidence": [
+   "code"
+  ],
+  "task": "Migrate Ed25519 signing and verification to hybrid Ed25519 + ML-DSA-65 (FIPS 204): sign with both, accept only if both verify, preserve the public API, and persist the ML-DSA-65 key the same way the Ed25519 key is persisted."
+ },
+ "scope_document": {
+  "companions": true,
+  "eligibility_evidence": [
+   "code"
+  ],
+  "exclude_paths": [
+   "vendor/*",
+   "*/vendor/*",
+   "third_party/*",
+   "*/third_party/*",
+   "node_modules/*",
+   "*/node_modules/*",
+   "*_pb2.py",
+   "*_pb2_grpc.py",
+   "*/generated/*",
+   "generated/*",
+   "*/migrations/*",
+   "migrations/*",
+   "setup.py",
+   "conftest.py",
+   "*/conftest.py"
+  ],
+  "max_files_per_item": 9,
+  "out_of_scope": [
+   "RSA, ECDSA, DSA/DH, JWT RS256/ES256, TLS configuration, X.509 certificates, SHA-1/MD5 and AES-ECB: inventoried and ranked only.",
+   "Items with no anchor (no code finding matching a supported pattern), or with files that cannot be parsed: the item HOLDs.",
+   "Test files, vendored, generated and migration code: inventoried, never targeted.",
+   "Any use as a customer pilot scope."
+  ],
+  "policies": [
+   {
+    "languages": [
+     "Go",
+     "Python",
+     "Rust"
+    ],
+    "patterns": [
+     "PY-ED25519-001",
+     "GO-ED25519-001",
+     "RS-ED25519-001"
+    ],
+    "policy": "ED25519 -> HYBRID-ED25519-MLDSA65"
+   },
+   {
+    "languages": [
+     "Python"
+    ],
+    "patterns": [
+     "PY-X25519-001"
+    ],
+    "policy": "X25519 -> HYBRID-X25519-MLKEM768"
+   }
+  ],
+  "scope": "aegis-qualification",
+  "summary": "Used only by `aegis qualify` to measure a model's capability across every supported policy, language and pattern, with companion findings allowed. It is never a customer pilot scope; qualification reports record its hash so the two cannot be confused.",
+  "title": "Aegis-PQC model qualification scope, version 1",
+  "verification": [
+   "Run `aegis qualify --out <dir>` with the candidate model; the qualification report records this scope's id, version and hash next to the score."
+  ],
+  "version": "1"
+ }
+}

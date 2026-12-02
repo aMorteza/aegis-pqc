@@ -5,7 +5,8 @@ _This specification is licensed under the [Apache License 2.0](../LICENSE-APACHE
 
 This document specifies the evidence format Aegis-PQC produces today, so that
 anyone can write an independent verifier. The reference verifier is
-[`tools/aegis-verify.py`](../tools/aegis-verify.py): a single file that needs only `pqcrypto`.
+[`tools/aegis-verify.py`](../tools/aegis-verify.py): a single file that needs only `pqcrypto`. The exact command, the
+pinned-key flow and known-good / known-bad bundles are in [`examples/verify/`](../examples/verify/README.md).
 
 Status: **bundle formats 1.0, 1.1 and 1.2 (proposed)**, **anchor format 2**. Pre-1.0: the format may change between minor releases.
 
