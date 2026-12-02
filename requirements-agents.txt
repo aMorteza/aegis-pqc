@@ -1,3 +1,7 @@
 # Remediation agents (inference port). Pinned for CI; ranges live in pyproject.toml [agents].
 anthropic==2.16.0
 jsonschema==4.26.0
+# Go/Rust mutants for the mutation gate (aegis/remediate/mutants_ts.py). Grammar ABI must match the runtime.
+tree-sitter==0.25.2
+tree-sitter-go==0.25.0
+tree-sitter-rust==0.24.0

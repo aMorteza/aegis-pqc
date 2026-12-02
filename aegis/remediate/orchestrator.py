@@ -45,6 +45,13 @@ FORBIDDEN_TEST_FILES = {"conftest.py", "pytest.ini", "setup.cfg", "tox.ini", "__
 # Tests must judge behaviour, not read or fingerprint the source under test.
 SOURCE_PEEKING = ("import inspect", "inspect.", "getsource", "__code__", "co_code", "import dis", "read_text", "read_bytes",
                   "spec_from_file_location")
+SOURCE_PEEKING_BY_LANG = {
+    "Python": SOURCE_PEEKING,
+    "Go": ("os.ReadFile", "ioutil.ReadFile", "os.Open", "os.DirFS", "go:embed", "go/parser", "go/ast", "go/token",
+           "runtime.Caller", "debug.ReadBuildInfo", "os/exec", "exec.Command"),
+    "Rust": ("include_str!", "include_bytes!", "fs::read", "read_to_string", "File::open", "CARGO_MANIFEST_DIR",
+             "file!()", "Command::new", "std::fs", "syn::"),
+}
 
 
 @dataclass
@@ -92,6 +99,16 @@ def test_command(tree: str, backend: str) -> list[str] | None:
         if any(f.startswith("test_") and f.endswith(".py") or f.endswith("_test.py") for f in files):
             return [py, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     return None
+
+
+BUILD_FAILED = re.compile(r"\[build failed\]|\[setup failed\]|error: could not compile|^error\[E\d+\]", re.MULTILINE)
+
+
+def _build_failed(r: SandboxResult, cmd: list[str]) -> bool:
+    """True when a compiled-language test run failed before any test ran (Go/Rust build errors)."""
+    if not cmd or os.path.basename(cmd[0]) not in ("go", "cargo"):
+        return False
+    return bool(BUILD_FAILED.search(r.stdout + "\n" + r.stderr))
 
 
 def _tail(r: SandboxResult, n: int = 4000) -> str:
@@ -323,7 +340,7 @@ class Orchestrator:
                 errs.append(f"{p}: not a {w.language} test file path")
             elif os.path.exists(os.path.join(tree, p)):
                 errs.append(f"{p}: already exists; only new test files may be added")
-            hits = [t for t in SOURCE_PEEKING if t in f["content"]]
+            hits = [t for t in SOURCE_PEEKING_BY_LANG.get(w.language, SOURCE_PEEKING) if t in f["content"]]
             if hits:
                 errs.append(f"{p}: tests must check behaviour, not inspect source ({', '.join(hits)})")
         return errs
@@ -365,15 +382,27 @@ class Orchestrator:
                                 "the migration. They must fail when the PQC component is absent.")
                     it.to("RETRY", "new tests pass on unpatched code"); continue
                 it.to("DIFF_TESTS_PASS")
-                survivors, equivalent = [], []
+                survivors, equivalent, stillborn = [], [], []
                 for m in muts:
                     mt = os.path.join(td, m.id)
                     shutil.copytree(scratch, mt)
                     with open(os.path.join(mt, m.path), "w", encoding="utf-8") as fh:
                         fh.write(m.source)
-                    if self._run_tests(mt, cmd).passed:
+                    mr = self._run_tests(mt, cmd)
+                    if mr.passed:
                         (equivalent if m.fingerprint in self.equivalent else survivors).append(m)
+                    elif _build_failed(mr, cmd):
+                        stillborn.append(m)
                     shutil.rmtree(mt)
+                if stillborn:
+                    # A mutant that does not build is "killed" by the compiler, not by a test: counting it
+                    # would let the gate pass on nothing. It is a generator defect; no test can fix it.
+                    it.survivors = [{"id": m.id, "fingerprint": m.fingerprint, "path": m.path, "line": m.line,
+                                     "description": m.description, "stillborn": True} for m in stillborn]
+                    it.to("HOLD", f"{len(stillborn)} mutant(s) do not build")
+                    it.verdict = (f"HOLD - mutation gate: {len(stillborn)} mutant(s) do not build, so they cannot be "
+                                  "judged by tests; needs human review (mutant generator defect)")
+                    return None
                 it.survivors = [{"id": m.id, "fingerprint": m.fingerprint, "path": m.path, "line": m.line,
                                  "description": m.description} for m in survivors]
                 if survivors:

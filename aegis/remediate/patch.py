@@ -6,7 +6,9 @@ Rejects, before anything touches disk:
 - deletions, renames, mode changes, symlinks and binary patches
 - any change to test files (the test author writes new tests separately)
 - CI and build scripts
-- dependency manifests gaining packages that are not on the allowlist
+- dependency manifests gaining packages that are not on the allowlist (a go.mod
+  `// indirect` requirement is accepted only if no added Go code imports it)
+- lockfiles (go.sum, Cargo.lock) changed without a manifest change next to them
 - a mismatch between the diff's files and the proposal's declared `touches`
 Then `git apply --check` and `git apply` inside the disposable tree.
 """
@@ -23,6 +25,9 @@ from .workitems import ALLOWED_DEPS, WorkItem, is_test_path
 FORBIDDEN_PREFIXES = (".github/", ".gitlab-ci", ".circleci/", ".git/")
 FORBIDDEN_NAMES = {"Makefile", "Dockerfile", "Jenkinsfile", "setup.py", "noxfile.py", "tox.ini", "conftest.py"}
 MANIFESTS = {"requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "package.json"}
+# Lockfiles pin what the (allowlist-checked) manifest next to them resolves to; they carry no code.
+LOCKFILES = {"go.sum": "go.mod", "Cargo.lock": "Cargo.toml"}
+GO_INDIRECT = re.compile(r"^(?:require\s+)?(\S+)\s+v\S+\s+// indirect$")
 _HDR = re.compile(r"^(---|\+\+\+) (\S+)")
 
 
@@ -82,6 +87,10 @@ def check(diff: str, item: WorkItem, proposal: dict, tree: str) -> ApplyResult:
             errors.append(f"test files may not be changed by the refactor: {p}")
         elif base in MANIFESTS:
             errors += _check_manifest(diff, p, item.language)
+        elif base in LOCKFILES:
+            manifest = os.path.join(os.path.dirname(p), LOCKFILES[base]).replace("\\", "/").lstrip("/")
+            if manifest not in {_strip(n) for _, n in pairs}:
+                errors.append(f"{p}: lockfile changed without a change to {manifest}")
         elif not any(p.startswith(a) for a in item.allowed_paths):
             errors.append(f"outside the work item's allowed paths {list(item.allowed_paths)}: {p}")
     declared = set(proposal.get("touches", []))
@@ -111,9 +120,25 @@ def _check_manifest(diff: str, path: str, language: str) -> list[str]:
             body = line[1:].strip()
             if body in ("require (", ")", "[dependencies]") or body.startswith("#"):
                 continue
+            ind = GO_INDIRECT.match(body) if path.endswith("go.mod") else None
+            if ind:
+                if _go_imports_added(diff, ind.group(1)):
+                    errs.append(f"{path}: `// indirect` requirement is imported by the patch: {ind.group(1)}")
+                continue
             if not any(re.search(rf"(^|[\s\"'=]){re.escape(a)}($|[\s\"'=<>~^@,\]])", body) for a in allowed):
                 errs.append(f"{path}: added line is not an allowlisted dependency: {body[:80]}")
     return errs
+
+
+def _go_imports_added(diff: str, module: str) -> bool:
+    """Does any line the diff adds to a .go file import `module` (or a package inside it)?"""
+    in_go = False
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            in_go = line.rstrip().endswith(".go")
+        elif in_go and line.startswith("+") and re.search(rf'"{re.escape(module)}(/[^"]*)?"', line):
+            return True
+    return False
 
 
 def _git_apply(diff: str, tree: str, check_only: bool) -> list[str]:
