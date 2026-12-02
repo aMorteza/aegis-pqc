@@ -59,6 +59,21 @@ def main(argv=None):
         return qualify_cmd(argv[1:])
     if argv and argv[0]=="keygen":
         return keygen_cmd(argv[1:])
+    if argv and argv[0]=="export-dsse":
+        from .dsse import envelope
+        if len(argv)<2: print("usage: aegis export-dsse <run-record.json> [--out envelope.json]"); return 2
+        with open(argv[1]) as f: env=envelope(json.load(f))
+        out=argv[argv.index("--out")+1] if "--out" in argv else argv[1].rsplit(".json",1)[0]+".dsse.json"
+        with open(out,"w") as f: json.dump(env,f,indent=2)
+        print(f"DSSE envelope (in-toto Statement v1, ML-DSA-65): {out}  keyid {env['signatures'][0]['keyid'][:16]}..."); return 0
+    if argv and argv[0]=="verify-dsse":
+        from .dsse import verify
+        from .signing import trusted_from_env
+        if len(argv)<2: print("usage: aegis verify-dsse <envelope.json> --trust <fingerprint>"); return 2
+        trusted=_trust_args(argv[2:]) or trusted_from_env()
+        if not trusted: print("no trusted signer pinned (pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS)"); return 2
+        with open(argv[1]) as f: ok,checks=verify(json.load(f),trusted)
+        print(json.dumps(checks,indent=2)); print("VERIFIED" if ok else "FAILED"); return 0 if ok else 1
     if argv and argv[0]=="verify-bundle":
         from .signing import trusted_from_env, verify_bundle
         trusted=_trust_args(argv[2:]) or trusted_from_env()
