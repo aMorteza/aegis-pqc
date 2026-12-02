@@ -85,3 +85,13 @@ Known gaps: one-hop local wrappers (`keys.NewEd25519()` calling `crypto/ed25519`
 such a call is `unresolved_import` (the one positive the confirmed view loses). Recall is bounded by the rule regexes
 (for example `RsaPrivateKey::new` is not an RSA pattern, so a trailing `// RSA` comment is all that matches) and by
 one finding per line; manifests, PEM files and configs are not scanned yet.
+
+## Call context (blast radius)
+
+Every confirmed finding inside a function also carries `call_context` (`aegis/context.py`): the containing function
+(the stable-ID symbol), `same_file_callers`, `same_module_callers` (`path::symbol`, same directory) and `fan_in`. An
+edge is a code line (not a comment or string) that calls the function by name, attributed to that line's enclosing
+symbol; constructors are called through their class name. It is lexical and per module: cheap and language-agnostic,
+but it misses dynamic dispatch and cross-module calls and can over-connect common names, so it is a ranking signal,
+not a correctness claim. The dependency mapper adds `call_fan_in` (distinct callers of a module's crypto-bearing
+functions) to each module and `2 x call_fan_in` to its `blast_radius_score`.
