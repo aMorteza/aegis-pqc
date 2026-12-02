@@ -116,14 +116,17 @@ class SandboxRunner:
         if self.backend == "none":
             from .deps import host_image_id
             return host_image_id()
-        for attempt in range(2):
-            r = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", self.image],
-                               capture_output=True, text=True, timeout=60, check=False)
-            if r.returncode == 0 and r.stdout.strip():
-                return r.stdout.strip()
-            if attempt == 0:
-                subprocess.run(["docker", "pull", "--quiet", self.image], capture_output=True, timeout=600, check=False)
         from .deps import ResolveError
+        try:
+            for attempt in range(2):
+                r = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", self.image],
+                                   capture_output=True, text=True, timeout=60, check=False)
+                if r.returncode == 0 and r.stdout.strip():
+                    return r.stdout.strip()
+                if attempt == 0:
+                    subprocess.run(["docker", "pull", "--quiet", self.image], capture_output=True, timeout=600, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ResolveError(f"sandbox image {self.image!r}: docker unavailable ({type(e).__name__})") from None
         raise ResolveError(f"sandbox image {self.image!r} is not available")
 
     def resolve(self, staging: str, pip_args: list[str]) -> SandboxResult:

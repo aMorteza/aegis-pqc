@@ -45,10 +45,11 @@ RESOLVER_VERSION = "1"
 DEFAULT_INDEX = "https://pypi.org/simple"
 PIP_FLAGS = ("--isolated", "--no-input", "--disable-pip-version-check", "--no-cache-dir", "--progress-bar", "off",
              "--only-binary=:all:")
-HASHED_FLAGS = ("--require-hashes", "--no-deps")
+HASHED_FLAGS = ("--require-hashes", "--no-deps")  # complete lock files only
 
 # requirements files considered at the repo root (and in requirements/); docs/lint/release extras are skipped
-_REQ_SKIP = re.compile(r"(doc|lint|typing|mypy|release|publish|bench)", re.I)
+_REQ_SKIP = re.compile(r"(?<![a-z0-9])(docs?|lint|typing|mypy|release|publish|bench)(?![a-z0-9])", re.I)
+LOCKFILES = ("uv.lock", "poetry.lock")
 _TEST_EXTRAS = ("test", "tests", "testing", "dev", "develop")
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
 _REQ_LINE = re.compile(rf"^\s*({_NAME})\s*(\[[A-Za-z0-9._,\s-]*\])?\s*([<>=!~][^;]*)?\s*(;.*)?$")
@@ -421,7 +422,9 @@ def pip_argv(plan: DepPlan, index_url: str) -> list[str]:
     if plan.constraints:
         argv += ["-c", "/deps/in/constraints.txt"]
     if plan.mode == "locked-hashes":
-        argv += list(HASHED_FLAGS)
+        # --no-deps only for a complete lock; for a hand-written hashed requirements file pip's hash mode
+        # must itself refuse a missing transitive dependency.
+        argv += list(HASHED_FLAGS) if plan.sources[0] in LOCKFILES else ["--require-hashes"]
     return argv
 
 
@@ -488,7 +491,10 @@ def resolve(plan: DepPlan, runner, cache_root: str | None = None, index_url: str
         if plan.constraints:
             with open(os.path.join(staging, "in", "constraints.txt"), "w") as fh:
                 fh.write(plan.constraints)
-        r = runner.resolve(staging, pip_argv(plan, index_url))
+        try:
+            r = runner.resolve(staging, pip_argv(plan, index_url))
+        except OSError as e:
+            raise ResolveError(f"resolve phase could not start ({type(e).__name__})") from None
         if not r.passed:
             tail = _redact_text((r.stdout + "\n" + r.stderr).strip(), index_url)
             err = [ln for ln in tail.splitlines() if "ERROR" in ln or "error" in ln.lower()]

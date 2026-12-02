@@ -27,10 +27,11 @@ def write(root, rel, text):
     return p
 
 
-def make_wheel(dist_dir, name="tinydep", version="1.0.0", body="VALUE = 42\n"):
+def make_wheel(dist_dir, name="tinydep", version="1.0.0", body="VALUE = 42\n", requires=()):
     """A minimal valid pure-Python wheel; returns (filename, sha256 hex)."""
     files = {f"{name}/__init__.py": body.encode(),
-             f"{name}-{version}.dist-info/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n".encode(),
+             f"{name}-{version}.dist-info/METADATA": (f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+                                                         + "".join(f"Requires-Dist: {r}\n" for r in requires)).encode(),
              f"{name}-{version}.dist-info/WHEEL": b"Wheel-Version: 1.0\nGenerator: aegis-test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
     record = ""
     for path, data in files.items():
@@ -124,7 +125,11 @@ def test_pip_flags_are_wheels_only_and_hash_locked(tmp_path):
     plan = D.plan_dependencies(str(tmp_path))
     argv = D.pip_argv(plan, D.DEFAULT_INDEX)
     assert plan.mode == "locked-hashes" and "--only-binary=:all:" in argv and "--isolated" in argv
-    assert "--require-hashes" in argv and "--no-deps" in argv and argv[argv.index("--index-url") + 1] == D.DEFAULT_INDEX
+    assert "--require-hashes" in argv and argv[argv.index("--index-url") + 1] == D.DEFAULT_INDEX
+    # a hand-written hashed file is not a complete lock: pip must check the transitive set itself
+    assert "--no-deps" not in argv
+    write(tmp_path / "locked", "uv.lock", UV_LOCK)
+    assert "--no-deps" in D.pip_argv(D.plan_dependencies(str(tmp_path / "locked")), D.DEFAULT_INDEX)
 
 
 # ------------------------------------------------------------ manifests
@@ -139,10 +144,11 @@ def test_requirements_modes_includes_and_skips(tmp_path):
     write(tmp_path, "requirements.txt", "requests==2.32.3  # http\n-r requirements/base.txt\n--prefer-binary\n")
     write(tmp_path, "requirements/base.txt", "idna==3.10 ; python_version >= '3.8'\n")
     write(tmp_path, "requirements-docs.txt", "sphinx\n")
+    write(tmp_path, "requirements-docker.txt", "gunicorn==23.0.0\n")
     write(tmp_path, "requirements-dev.txt", "pytest>=8\n-c constraints.txt\n")
     write(tmp_path, "constraints.txt", "pluggy<2\n")
     plan = D.plan_dependencies(str(tmp_path))
-    assert plan.mode == "unpinned-resolved" and "sphinx" not in plan.requirements
+    assert plan.mode == "unpinned-resolved" and "sphinx" not in plan.requirements and "gunicorn" in plan.requirements
     assert "idna==3.10 ; python_version >= '3.8'" in plan.requirements and "pytest>=8" in plan.requirements
     assert plan.constraints == "pluggy<2\n" and "-c" in D.pip_argv(plan, D.DEFAULT_INDEX)
     assert set(plan.sources) >= {"requirements.txt", "requirements/base.txt", "requirements-dev.txt", "constraints.txt"}
@@ -504,3 +510,31 @@ def test_require_locked_holds_unpinned_repo(tmp_path):
     r = FakeRunner()
     rec = _orch(r, tmp_path, require_locked=True).run(str(src), str(tmp_path / "out"))
     assert r.resolves == [] and "requires hash-locked" in rec["items"][0]["verdict"]
+
+
+def test_hashed_requirements_missing_a_transitive_dep_fail_the_resolve(tmp_path):
+    root = tmp_path / "index"
+    fname, sha = make_wheel(str(root / "files"), requires=("otherdep",))
+    write(root, "simple/tinydep/index.html", f'<a href="../../files/{fname}#sha256={sha}">{fname}</a>')
+    write(root, "simple/otherdep/index.html", "")
+    write(tmp_path / "repo", "requirements.txt", f"tinydep==1.0.0 --hash=sha256:{sha}\n")
+    with pytest.raises(D.ResolveError):
+        D.resolve(D.plan_dependencies(str(tmp_path / "repo")), SandboxRunner(backend="none"), str(tmp_path / "cache"),
+                  index_url=(root / "simple").as_uri())
+
+
+@pytest.mark.parametrize("exc", [FileNotFoundError("docker"), __import__("subprocess").TimeoutExpired("docker pull", 600)])
+def test_docker_infrastructure_errors_hold_instead_of_crashing(tmp_path, monkeypatch, exc):
+    import aegis.sandbox as sbx
+
+    def boom(*a, **k):
+        raise exc
+    import subprocess
+    import types
+    monkeypatch.setattr(sbx, "subprocess", types.SimpleNamespace(run=boom, TimeoutExpired=subprocess.TimeoutExpired))
+    src = tmp_path / "src"
+    shutil.copytree(os.path.join(FIX, "wrapper", "before"), src)
+    write(src, "requirements.txt", "cryptography\n")
+    rec = Orchestrator(RecordedPort([]), SandboxRunner(), deps_cache=str(tmp_path / "cache")).run(str(src), str(tmp_path / "out"))
+    assert rec["dependencies"]["status"] == "failed"
+    assert rec["items"][0]["verdict"].startswith("HOLD - dependency resolution failed: sandbox image")
