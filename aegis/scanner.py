@@ -1,5 +1,5 @@
 import os, re, json, hashlib
-from . import __version__
+from . import __version__, suppress
 from .context import attach_call_context
 from .findings import CONFIDENCE_THRESHOLD, annotate, call_arg_mask, classify, ranked
 from .rules import RULES, LANGUAGES, SKIP_DIRS, TNFL_BASE, TNFL_LONG_LIVED
@@ -26,7 +26,9 @@ def _winning_rule(line, row, args=frozenset()):
     return None
 
 
-def scan_path(root):
+def scan_path(root, suppressions=None, baseline=None):
+    """suppressions: a suppression file path (default: <root>/.aegis/suppressions.json if present).
+    baseline: a previous inventory or baseline file whose findings are accepted known findings."""
     findings=[]; files_scanned=0; loc=0; cache={}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
@@ -67,6 +69,10 @@ def scan_path(root):
     # Stable IDs + evidence (aegis/findings.py): annotation only, detection above is unchanged.
     annotate(root, findings, {rid: rx for rid, rx, *_ in COMPILED}, cache=cache)
     attach_call_context(findings, cache)  # containing function + same-file / same-module callers (confirmed only)
+    sup_path=suppressions or (os.path.join(root, suppress.DEFAULT_FILE) if os.path.isfile(os.path.join(root, suppress.DEFAULT_FILE)) else None)
+    sup_rec=suppress.apply_suppressions(findings, suppress.load(sup_path) if sup_path else None,
+                                        (os.path.relpath(sup_path, root) if sup_path and not suppressions else sup_path))
+    base_rec=suppress.apply_baseline(findings, suppress.load_baseline(baseline) if baseline else None, baseline)
     findings.sort(key=lambda f:(-f["severity"],f["file"],f["line"]))
     # Exposure counts and the algorithm breakdown rank, so they count only ranked findings (confirmed, not tests);
     # finding_count is the whole inventory.
@@ -75,6 +81,7 @@ def scan_path(root):
       "files_scanned":files_scanned,"lines_scanned":loc,"finding_count":len(findings),
       "confirmed_count":confirmed,"needs_review_count":len(findings)-confirmed,"ranked_count":len(rk),
       "confidence_threshold":CONFIDENCE_THRESHOLD,"ast_pass":ast_status,
+      "suppressions":sup_rec,"baseline":base_rec,
       "hndl_exposures":sum(1 for f in rk if f["harvest_now_decrypt_later"]),
       "tnfl_exposures":sum(1 for f in rk if f["trust_now_forge_later"]),
       "tnfl_long_lived":sum(1 for f in rk if f.get("tnfl_horizon")=="long-lived"),
