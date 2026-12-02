@@ -162,10 +162,16 @@ def verify_reanchor_artifact(record, artifact, trusted, classical_trusted, not_a
     st = record.get("statement") if isinstance(record, dict) else None
     if not isinstance(st, dict):
         return False, {"format_3": False}
-    art, cl, tr = st.get("artifact") or {}, st.get("classical") or {}, st.get("trust_root") or {}
+    art, cl, tr = st.get("artifact"), st.get("classical"), st.get("trust_root")
+    art, cl, tr = (x if isinstance(x, dict) else {} for x in (art, cl, tr))
+    if not isinstance(record.get("payload"), str):
+        checks["payload_is_string"] = False
     checks["format_3"] = record.get("anchor_version") == "3" and st.get("anchor_version") == "3"
-    msg = REANCHOR3_DOMAIN + hashlib.sha3_256(canonical_json(st)).hexdigest().encode()
-    checks["payload_recomputed_matches"] = record.get("payload", "").encode() == msg
+    try:
+        msg = REANCHOR3_DOMAIN + hashlib.sha3_256(canonical_json(st)).hexdigest().encode()
+    except (TypeError, ValueError):
+        return False, {"format_3": False, "statement_serializable": False}
+    checks["payload_recomputed_matches"] = str(record.get("payload")).encode() == msg
     checks["artifact_hash_matches"] = (art.get("sha3_256") == hashlib.sha3_256(artifact).hexdigest()
                                        and art.get("sha256") == hashlib.sha256(artifact).hexdigest()
                                        and art.get("bytes") == len(artifact))

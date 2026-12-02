@@ -203,3 +203,18 @@ def test_cli_refusal_writes_nothing(world, tmp_path):
     assert cli_main(["reanchor-artifact", str(a), "--sig", str(s), "--classical-key", str(k),
                      "--classical-trust", next(iter(world["cl"]))]) == 1
     assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r.update(payload=None),
+    lambda r: r["statement"].update(artifact="x"),
+    lambda r: r["statement"].update(trust_root=[]),
+    lambda r: r["statement"].update(classical=None),
+    lambda r: r.update(statement=[1, 2]),
+    lambda r: r.update(ml_dsa_65="nope"),
+    lambda r: r["statement"].update(anchored_at_utc=12345),
+])
+def test_type_confused_record_fails_closed(world, mutate):
+    rec = copy.deepcopy(world["rec"]); mutate(rec)
+    ok, checks = _verify(world, rec=rec, not_after="2999-01-01T00:00:00Z")
+    assert ok is False and any(v is False for v in checks.values())
