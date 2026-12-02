@@ -168,3 +168,144 @@ To verify, recompute `payload` from the evidence bytes and the record's time and
 - both key fingerprints are pinned.
 
 `anchored_at_utc` is the signer's own clock (`timestamp_source` says so). It is not a third-party timestamp.
+
+## Artifact re-anchor record (anchor format 3)
+
+Anchor format 3 re-anchors a **customer artifact** that already carries a classical signature. It closes one
+TNFL (trust-now-forge-later) edge in the topology trust graph: the edge from a classical signing key to an artifact
+signed by that key. It is a separate record version. Bundle formats and anchor format 2 are unchanged. Produced by
+`aegis reanchor-artifact`, verified by `aegis-verify.py reanchor-artifact`.
+
+### Reference artifact type: Ed25519-signed CycloneDX SBOM
+
+The v1 implementation supports one artifact type: a CycloneDX JSON SBOM with a **detached Ed25519 signature over the
+exact file bytes** (raw 64 bytes or base64), and an Ed25519 public key (PEM SubjectPublicKeyInfo, raw 32 bytes, or base64).
+
+Why this type:
+
+- **Long-lived by mandate.** SBOMs are kept and re-verified for years, for audits, incident response and procurement.
+  That is the TNFL case: a forger after a CRQC could rewrite what shipped.
+- **Unambiguous message.** A detached signature over exact bytes needs no canonicalization. JSF-embedded and
+  in-document signatures would add a canonicalization step to every verifier.
+- **Ed25519 over ECDSA.** Ed25519 has one key encoding, deterministic signatures and strict verification in
+  `cryptography`, which is already a dependency. The record's `classical.algorithm` field leaves room for ECDSA P-256
+  later.
+
+The record never touches the artifact or its signature file. The original signature is copied into the record as
+history and stays verifiable.
+
+### Pins (both sides, both schemes)
+
+There are two independent pin sets:
+
+- **PQC pins.** `--trust` / `AEGIS_TRUSTED_KEYS` list the ML-DSA-65 and SLH-DSA fingerprints, as for format 2.
+- **Classical pins.** `--classical-trust` / `AEGIS_CLASSICAL_TRUSTED_KEYS` list the Ed25519 fingerprints.
+  The fingerprint is `hex(SHA3-256(raw 32-byte public key))`.
+
+A classical fingerprint passed only through `--trust` does **not** count as a classical pin. The signer refuses to
+re-anchor without a classical pin. The verifier exits 2 without one.
+
+### Record
+
+```
+statement = {
+  anchor_version: "3",
+  artifact:   {name, media_type, bytes, sha3_256, sha256},
+  classical:  {algorithm: "Ed25519", signed_message: "exact artifact bytes",
+               public_key_b64, key_fingerprint_sha3_256, signature_b64, signature_sha3_256},
+  trust_root: {ml_dsa_65_key_id, slh_dsa_sha2_128f_key_id, from_utc, statement},
+  estate:     {artifact_id | null, key_id | null},    # caller-supplied topology ids (--estate-artifact-id/--estate-key-id)
+  anchored_at_utc, timestamp_source
+}
+payload = "AEGIS-REANCHOR-ARTIFACT-3\n" || hex(SHA3-256(canonical_json(statement)))
+record  = {anchor_version: "3", statement, payload,
+           ml_dsa_65:         {standard, key_id, public_key_b64, signature_b64},
+           slh_dsa_sha2_128f: {standard, key_id, public_key_b64, signature_b64}}
+```
+
+The domain prefix `AEGIS-REANCHOR-ARTIFACT-3` differs from format 2's `AEGIS-REANCHOR-1`, so a signature for one format
+never verifies as the other.
+
+`trust_root.statement` is fixed text. A verifier rebuilds it from the other fields and requires an exact match:
+
+> From `<from_utc>`, the ML-DSA-65 key `<ml id>` and the SLH-DSA-SHA2-128f key `<slh id>` are the trust root for
+> this artifact. The Ed25519 signature by key `<classical fp>` verified under a pinned key at that time and is kept as
+> history; after this time it must not be accepted on its own.
+
+`trust_root.from_utc` must equal `anchored_at_utc`.
+
+### Verification
+
+Every check is recomputed. A missing field is a failure, never a skipped check.
+
+1. `anchor_version` is `"3"` in the record and in the statement.
+2. `payload` equals the value recomputed from `statement`.
+3. `sha3_256`, `sha256` and `bytes` match the artifact the verifier holds.
+4. For each of ML-DSA-65 and SLH-DSA-SHA2-128f:
+   - the key fingerprint is in the PQC pin set;
+   - it equals the matching `trust_root.*_key_id`;
+   - the signature verifies over `payload`.
+5. Classical:
+   - the algorithm is Ed25519 and the message is the exact artifact bytes;
+   - `fp(public_key)` equals `key_fingerprint_sha3_256` and is in the **classical** pin set;
+   - `signature_sha3_256` matches the signature;
+   - the Ed25519 signature **still verifies** over the artifact. The verifier checks this itself and never relies on
+     the signer having checked it.
+6. `trust_root.statement` and `from_utc` match as described above.
+7. Optional policy, `--anchored-not-after <ISO-8601>`: `anchored_at_utc` must not be later than the cutoff.
+
+### Threat analysis
+
+**Unpinned key: blocked.** An attacker signs the SBOM with their own Ed25519 key and asks for a re-anchor.
+
+- `aegis reanchor-artifact` refuses because the key is not pinned.
+- Suppose a rogue signer holding the real PQC keys skips that check. The verifier still fails on
+  `classical_key_pinned`.
+- If the classical check is skipped entirely and the record carries a garbage signature, the verifier fails on
+  `classical_signature_still_valid`.
+
+Tests cover all three cases.
+
+**Forgery under a pinned key: not detectable, a residual risk.** Suppose the pinned classical key was stolen, or a CRQC
+already exists when the re-anchor happens. A forged Ed25519 signature then verifies exactly like a real one, and the
+re-anchor would launder it into a PQC trust root. No verifier can tell the two apart. The mitigations are procedural:
+
+- **Re-anchor early.** Re-anchor before any credible CRQC date and before key retirement. Remove compromised keys from
+  the classical pin set.
+- **Set a cutoff.** Verifiers should pass `--anchored-not-after` set to the estate's declared cutoff (per key or per
+  estate). A record anchored after that date is rejected.
+- **Use third-party time.** `anchored_at_utc` is the signer's own clock, so the cutoff is only as honest as the signer.
+  Pair each record with an RFC 3161 timestamp or a transparency-log entry. Neither is implemented yet.
+
+**Signer trust.** The PQC anchor keys assert that a classical check happened. That assertion is only as good as the
+anchor key custody. For production keys, use KMS (`AEGIS_SIGNER=kms`), as for bundles.
+
+### TNFL edge-closed event (`aegis.tnfl.edge_closed`, version 1)
+
+Next to the record, `aegis reanchor-artifact` writes `<record>.tnfl-event.json` for the topology scorer:
+
+| Field | Meaning |
+|---|---|
+| `event_type`, `event_version` | `"aegis.tnfl.edge_closed"`, `"1"` |
+| `edge.key_id` | Trust-graph key vertex: `estate.key_id` if supplied, else the classical key fingerprint |
+| `edge.artifact_id` | Artifact vertex: `estate.artifact_id` if supplied, else the artifact SHA3-256 |
+| `classical_key_fingerprint_sha3_256`, `artifact_sha3_256` | Cryptographic ids, always present, so a consumer can cross-check the estate ids |
+| `state` | `"closed"` |
+| `closed_at_utc` | `trust_root.from_utc` (self-asserted, like `anchored_at_utc`) |
+| `new_signer` | `{ml_dsa_65_key_id, slh_dsa_sha2_128f_key_id}` |
+| `record_sha3_256` | SHA3-256 of `canonical_json(record)` |
+| `requires` | Reminder that the record must be verified first |
+
+**The event is unsigned and is only a hint.** A consumer must check the following before it marks an edge closed:
+
+- the record verifies under `aegis-verify.py reanchor-artifact` with the consumer's own PQC pins, classical pins and
+  cutoff;
+- `SHA3-256(canonical_json(record))` equals `record_sha3_256`;
+- `edge` matches the record's `estate` ids, or its fingerprints when no ids were supplied.
+
+**Proposed scorer semantics (topology milestones M2/M3, not implemented here).** The model's TNFL trust graph has
+key vertices with trust parameters, artifacts with a `signer`, `C` and `A`, and issuer→subject edges. After a closed
+event, the artifact's effective signer for verifiers that enforce format 3 is the PQC pair in `new_signer`. Its
+classical forgery window is closed from `closed_at_utc`. Verifiers that still accept the bare Ed25519 signature keep the
+original edge open. The scorer should therefore apply the event per verifier population, using the key's
+`verifier_updatable` parameter. It should not apply the event globally.
