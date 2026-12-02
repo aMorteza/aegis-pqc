@@ -310,3 +310,16 @@ event, the artifact's effective signer for verifiers that enforce format 3 is th
 classical forgery window is closed from `closed_at_utc`. Verifiers that still accept the bare Ed25519 signature keep the
 original edge open. The scorer should therefore apply the event per verifier population, using the key's
 `verifier_updatable` parameter. It should not apply the event globally.
+
+## Relying-party policy (verifier flags)
+
+A valid signature proves who attested what; a policy decides whether that is enough for you. The reference
+verifier evaluates these over **signed** fields only, after the signature and pin checks, and reports each as a
+`policy_*` check. All are optional; a bundle without a mutation gate fails any mutation policy.
+
+| Flag | Check | Signed field |
+|---|---|---|
+| `--min-mutation-score F` | `killed / (total_mutants - len(equivalent_mutants)) >= F` (0..1) | `mutation_gate` |
+| `--min-mutants N` | judged mutants (`total_mutants - len(equivalent_mutants)`) `>= N` | `mutation_gate` |
+| `--max-equivalent N` | human-marked equivalent mutants `<= N` | `mutation_gate.equivalent_mutants` |
+| `--base-commit SHA` | `subject.base.git_commit` starts with SHA (at least 7 hex characters) | `subject` (1.1+) |
