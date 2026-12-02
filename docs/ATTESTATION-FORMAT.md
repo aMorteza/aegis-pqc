@@ -114,7 +114,7 @@ gives 1.1). The leaves are the same as in 1.1, but each finding now carries a st
 
 ```
 eligibility = {
-  findings: [{id, rule, pattern}],                 # sorted by id: exactly the findings this work item migrates
+  findings: [{id, rule, pattern, role}],           # sorted by id: exactly the findings this work item migrates
   policy:   {id, language, sha3},                  # sha3 = SHA3-256(canonical_json(policy_definition))
   scope:    {id, version, sha3, override, override_reason}   # sha3 = SHA3-256(canonical_json(scope_document))
 }
@@ -126,10 +126,15 @@ eligibility = {
   - `text`: the code part of the matched line, comments removed and whitespace collapsed.
   - `ordinal`: counts repeats of the same tuple in line order.
   - The ID survives line shifts. It changes when the symbol or the code changes.
+- **Finding role.** `"anchor"`: code evidence, and `pattern` names the exact policy pattern it matched. `"companion"`:
+  migrated together with an anchor (code no pattern matches, or a string literal flagged with a companion flag), with
+  `pattern` null. Every item has at least one anchor. Companions appear only when the scope sets `companions: true`
+  (or the item was overridden).
 - **Policy definition.** The policy's id, language, accepted rule ids, required evidence, forbidden context flags,
-  exact patterns (id, regex), task text, the example's path and hash, and the allowed new dependencies.
+  companion flags, exact patterns (id, regex), task text, the example's path and hash, and the allowed new dependencies.
 - **Scope document.** The pilot allow-list (`aegis/scope/pilot-v1.json` by default). Every key is meaningful, and
-  the loader rejects unknown keys, so the scope cannot change without its hash changing.
+  the loader rejects unknown keys, so the scope cannot change without its hash changing. The one optional key,
+  `companions` (boolean), is treated as false when absent. `aegis qualify` uses `aegis/scope/qualification-v1.json`.
 - **Override.** `override` is true only when the item was outside the scope and the operator passed
   `--scope-override REASON`. The reason is signed. Policy preconditions can never be overridden.
 

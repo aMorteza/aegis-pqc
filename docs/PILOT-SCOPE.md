@@ -11,13 +11,14 @@ Aegis migrates only the exact code patterns listed here, only when every finding
 
 | Policy (hash) | Language | Pattern | Matches (regex on the finding's code text) | Allowed new dependencies |
 |---|---|---|---|---|
-| ED25519 -> HYBRID-ED25519-MLDSA65 (`fc6b16fc1894a75c`) | Python | `PY-ED25519-001`: pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey | `\bcryptography\.hazmat\.primitives\.asymmetric(?:\.ed25519\b\|\s+import\s+.*\bed25519\b)\|\b(?:ed25519\.)?Ed25519(?:PrivateKey\|PublicKey)\b` | `pqcrypto`, `cryptography` |
+| ED25519 -> HYBRID-ED25519-MLDSA65 (`6c5ee7357c049df0`) | Python | `PY-ED25519-001`: pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey | `\bcryptography\.hazmat\.primitives\.asymmetric(?:\.ed25519\b\|\s+import\s+.*\bed25519\b)\|\b(?:ed25519\.)?Ed25519(?:PrivateKey\|PublicKey)\b` | `pqcrypto`, `cryptography` |
 
 ## Eligibility evidence
 
-A work item reaches a model only if **every** finding in it passes all of these. Otherwise the item is `HOLD` with the reason, and no model is called.
+A work item reaches a model only if it passes all of these. Otherwise the item is `HOLD` with the reason, and no model is called.
 
-- **ED25519 -> HYBRID-ED25519-MLDSA65**: rule `ED25519`; languages Python; required evidence `code` (at least one match lies in code, not in a comment, docstring or string literal); none of `test`, `comment`, `string_literal`, `unlexed`; the matched code matches one of the patterns above.
+- **ED25519 -> HYBRID-ED25519-MLDSA65**: every finding has rule `ED25519`, a language in Python and none of `test`, `comment`, `unlexed`; at least one finding is an **anchor**: required evidence `code` (at least one match lies in code, not in a comment, docstring or string literal) and matched code matching one of the patterns above.
+- Companion findings (code with no matching pattern, or string literals flagged `string_literal`): **not allowed** in this scope; an item that has any is `HOLD`.
 - Scope-wide evidence: `code`. At most 8 files per work item.
 - Never targeted (inventoried only): `vendor/*`, `*/vendor/*`, `third_party/*`, `*/third_party/*`, `node_modules/*`, `*/node_modules/*`, `*_pb2.py`, `*_pb2_grpc.py`, `*/generated/*`, `generated/*`, `*/migrations/*`, `migrations/*`, `setup.py`, `conftest.py`, `*/conftest.py`.
 - Findings flagged `test` (file is a test file), `comment` (every match lies in a comment or docstring: a mention, not a usage) are listed in the run record as unplanned, with the reason.

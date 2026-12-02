@@ -15,8 +15,11 @@ from dataclasses import dataclass
 from ..findings import EVIDENCE
 
 DEFAULT_SCOPE = os.path.join(os.path.dirname(__file__), "pilot-v1.json")
+# Model qualification measures capability, not the pilot allow-list: every policy, language and pattern, companions on.
+QUALIFICATION_SCOPE = os.path.join(os.path.dirname(__file__), "qualification-v1.json")
 _KEYS = {"scope", "version", "title", "summary", "policies", "eligibility_evidence", "exclude_paths",
          "max_files_per_item", "verification", "out_of_scope"}
+_OPTIONAL_KEYS = {"companions"}  # absent means false, so older scope files keep their hash
 _POLICY_KEYS = {"policy", "languages", "patterns"}
 
 
@@ -41,6 +44,11 @@ class Scope:
     def version(self) -> str:
         return self.document["version"]
 
+    @property
+    def companions(self) -> bool:
+        """May items carry companion findings (see aegis/remediate/eligibility.py)? Default false."""
+        return bool(self.document.get("companions", False))
+
     def entry(self, policy_id: str) -> dict | None:
         return next((e for e in self.document["policies"] if e["policy"] == policy_id), None)
 
@@ -62,7 +70,9 @@ def _req(cond, msg):
 def validate(doc: dict) -> None:
     from ..remediate.workitems import policy_by_id
     _req(isinstance(doc, dict), "scope must be a JSON object")
-    _req(set(doc) == _KEYS, f"scope keys must be exactly {sorted(_KEYS)}; got {sorted(doc)}")
+    _req(_KEYS <= set(doc) <= _KEYS | _OPTIONAL_KEYS,
+         f"scope keys must be {sorted(_KEYS)} plus optionally {sorted(_OPTIONAL_KEYS)}; got {sorted(doc)}")
+    _req(isinstance(doc.get("companions", False), bool), "companions must be true or false")
     for k in ("scope", "version", "title", "summary"):
         _req(isinstance(doc[k], str) and doc[k], f"{k} must be a non-empty string")
     _req(isinstance(doc["max_files_per_item"], int) and doc["max_files_per_item"] > 0,
@@ -121,14 +131,19 @@ def render_markdown(scope: Scope | None = None) -> str:
             out.append(f"| {pol.id} (`{policy_sha3(pol, p.language)[:16]}`) | {p.language} | `{p.id}`: {p.description} | "
                        f"`{p.match.replace('|', chr(92) + '|')}` | {deps} |")
     out += ["", "## Eligibility evidence", "",
-            "A work item reaches a model only if **every** finding in it passes all of these. Otherwise the item is "
-            "`HOLD` with the reason, and no model is called.", ""]
+            "A work item reaches a model only if it passes all of these. Otherwise the item is `HOLD` with the "
+            "reason, and no model is called.", ""]
     for e in d["policies"]:
         pol = policy_by_id(e["policy"])
-        out.append(f"- **{pol.id}**: rule `{', '.join(pol.accepted_rules)}`; languages {', '.join(e['languages'])}; "
-                   f"required evidence " + ", ".join(f"`{x}` ({EV[x]})" for x in pol.required_evidence)
-                   + "; none of " + ", ".join(f"`{x}`" for x in pol.forbidden_flags)
-                   + "; the matched code matches one of the patterns above.")
+        out.append(f"- **{pol.id}**: every finding has rule `{', '.join(pol.accepted_rules)}`, a language in "
+                   f"{', '.join(e['languages'])} and none of " + ", ".join(f"`{x}`" for x in pol.forbidden_flags)
+                   + "; at least one finding is an **anchor**: required evidence "
+                   + ", ".join(f"`{x}` ({EV[x]})" for x in pol.required_evidence)
+                   + " and matched code matching one of the patterns above.")
+    out += ["- Companion findings (code with no matching pattern, or string literals flagged "
+            + ", ".join(f"`{x}`" for x in sorted({f for e in d["policies"] for f in policy_by_id(e["policy"]).companion_flags}))
+            + "): " + ("allowed; they are migrated with the anchor and recorded with role `companion`."
+                       if sc.companions else "**not allowed** in this scope; an item that has any is `HOLD`.")]
     out += ["- Scope-wide evidence: " + ", ".join(f"`{x}`" for x in d["eligibility_evidence"])
             + f". At most {d['max_files_per_item']} files per work item.",
             "- Never targeted (inventoried only): " + ", ".join(f"`{g}`" for g in d["exclude_paths"]) + ".",

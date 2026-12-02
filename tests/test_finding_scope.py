@@ -135,14 +135,33 @@ def test_preconditions_pass_on_supported_pattern(tmp_path):
     assert r["policy"]["sha3"] == policy_sha3(w.policy, "Python")
 
 
-@pytest.mark.parametrize("src,reason", [
-    (PY_SRC + "\ndef sign_ed25519(m):\n    return m\n", "no supported pattern"),
-    (PY_SRC + '\nKIND = "ssh-ed25519"\n', "context string_literal"),
+@pytest.mark.parametrize("src", [
+    PY_SRC + "\ndef sign_ed25519(m):\n    return m\n",  # code with no matching pattern
+    PY_SRC + '\nKIND = "ssh-ed25519"\n',                   # string literal
 ])
-def test_precondition_failure_holds(tmp_path, src, reason):
+def test_companions_ride_with_an_anchor_only_where_scope_allows(tmp_path, src):
     inv, (w,), _ = _w(tmp_path, {"svc.py": src})
-    r = elig.check(w, inv, scopes.load(), override=True)  # an override never bypasses preconditions
-    assert not r["eligible"] and r["verdict"].startswith("HOLD - precondition failed") and reason in r["verdict"]
+    r = elig.check(w, inv, scopes.load())
+    assert r["preconditions_passed"], r["failures"]
+    assert not r["eligible"] and "out of pilot scope" in r["verdict"] and "companion finding" in r["verdict"]
+    q = elig.check(w, inv, scopes.load(scopes.QUALIFICATION_SCOPE))
+    assert q["eligible"], q["verdict"]
+    roles = {x["role"] for x in q["findings"]}
+    assert roles == {"anchor", "companion"}
+    assert all(x["pattern"] for x in q["findings"] if x["role"] == "anchor")
+
+
+def test_item_without_anchor_fails_preconditions(tmp_path):
+    inv, (w,), _ = _w(tmp_path, {"svc.py": 'KIND = "ssh-ed25519"\n'})
+    for sc in (scopes.load(), scopes.load(scopes.QUALIFICATION_SCOPE)):
+        r = elig.check(w, inv, sc, override=True)  # an override never bypasses preconditions
+        assert not r["eligible"] and r["verdict"].startswith("HOLD - precondition failed") and "no anchor" in r["verdict"]
+
+
+def test_scopes_shipped_with_the_engine_load():
+    pilot, qual = scopes.load(), scopes.load(scopes.QUALIFICATION_SCOPE)
+    assert not pilot.companions and qual.companions and pilot.sha3 != qual.sha3
+    assert "companions" not in pilot.document  # absent key: the pilot scope hash predates companions
 
 
 def test_unsupported_language_is_planned_and_held_out_of_scope(tmp_path):
@@ -169,7 +188,7 @@ def test_excluded_paths_and_max_files(tmp_path):
 
 def test_scope_loader_fails_closed(tmp_path):
     good = json.loads(Path(scopes.DEFAULT_SCOPE).read_text())
-    cases = [({**good, "extra": 1}, "keys must be exactly"),
+    cases = [({**good, "extra": 1}, "scope keys must be"), ({**good, "companions": "yes"}, "companions must be"),
              ({**good, "policies": [{**good["policies"][0], "patterns": ["PY-NOPE"]}]}, "unknown pattern"),
              ({**good, "policies": [{**good["policies"][0], "policy": "NOPE"}]}, "unknown policy"),
              ({**good, "policies": [{**good["policies"][0], "languages": ["Python"], "patterns": ["GO-ED25519-001"]}]},
@@ -236,7 +255,8 @@ def test_ineligible_item_holds_with_zero_model_calls(tmp_path):
     o, port = _orch([])
     rec = o.run(str(repo), str(tmp_path / "out"))
     (it,) = rec["items"]
-    assert it["verdict"].startswith("HOLD - precondition failed") and port.calls == []
+    assert it["verdict"].startswith("HOLD - out of pilot scope") and "companion finding" in it["verdict"]
+    assert port.calls == []
     assert rec["scope"]["sha3"] == scopes.load().sha3 and rec["scope"]["override"] is False
     assert set(rec["finding_ids"]) == set(it["findings"]) | {u["id"] for u in rec["unplanned"]}
 

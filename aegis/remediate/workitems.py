@@ -52,8 +52,12 @@ class Policy:
     patterns: tuple = ()
     required_evidence: tuple = ("code",)
     # Findings carrying any of these flags are never eligible. "test" and "comment" findings are not planned at
-    # all; "string_literal" and "unlexed" findings are planned and then HOLD the item.
-    forbidden_flags: tuple = ("test", "comment", "string_literal", "unlexed")
+    # all; "unlexed" findings are planned and then HOLD the item.
+    forbidden_flags: tuple = ("test", "comment", "unlexed")
+    # Companion findings ride along with an item that has at least one anchor (a code finding matching one of the
+    # patterns): code with no matching pattern (a class named after the algorithm, a registry dict) or a string
+    # literal carrying one of these flags (an algorithm-name default, a key file name). An item with no anchor HOLDs.
+    companion_flags: tuple = ("string_literal",)
 
     @property
     def accepted_rules(self) -> tuple:
@@ -115,6 +119,7 @@ def policy_definition(p: Policy, language: str) -> dict:
         "languages": list(p.languages),
         "required_evidence": list(p.required_evidence),
         "forbidden_flags": list(p.forbidden_flags),
+        "companion_flags": list(p.companion_flags),
         "patterns": [{"id": x.id, "language": x.language, "description": x.description, "match": x.match}
                      for x in p.patterns if x.language == language],
         "task": p.task,

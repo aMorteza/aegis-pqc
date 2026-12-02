@@ -2,8 +2,10 @@
 
 Two layers, both checked before any model call:
 1. Policy preconditions (intrinsic, never overridable): every finding of the item has an accepted rule id, a
-   supported language, the required evidence, no forbidden context flag, and its matched code is one of the
-   policy's exact patterns.
+   supported language and no forbidden context flag, and the item has at least one ANCHOR: a finding with the
+   required evidence whose matched code is one of the policy's exact patterns. The other findings are COMPANIONS
+   (code with no matching pattern, or a string literal with a companion flag); they are migrated with the
+   anchor, recorded with role "companion", and allowed only when the scope says so (`companions: true`).
 2. Pilot scope (the versioned allow-list): the policy, language and matched pattern are allowed by the scope file,
    no file is excluded, the item is small enough. An explicit override (with a reason) lets an out-of-scope item
    proceed; the override is recorded in the run record and in the signed bundle.
@@ -24,6 +26,7 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False)
     failures, scope_failures, matched = [], [], []
     if not item.findings:
         failures.append("work item has no findings")
+    anchors = 0
     for fid in item.findings:
         f = by_id.get(fid)
         if f is None:
@@ -33,27 +36,34 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False)
             failures.append(f"{where}: rule {f['rule']} not accepted by policy")
         if f["language"] not in pol.languages:
             failures.append(f"{where}: language {f['language']} not supported by policy")
-        missing = [e for e in pol.required_evidence if e not in f.get("evidence", ())]
-        if missing:
-            failures.append(f"{where}: missing evidence {', '.join(missing)}")
-        bad = [x for x in f.get("context_flags", ()) if x in pol.forbidden_flags]
+        flags = set(f.get("context_flags", ()))
+        bad = sorted(flags & set(pol.forbidden_flags))
         if bad:
             failures.append(f"{where}: context {', '.join(bad)}")
+        missing = [e for e in pol.required_evidence if e not in f.get("evidence", ())]
         pat = pol.pattern_for(f["language"], f.get("matched_text", ""))
-        if pat is None:
-            failures.append(f"{where}: no supported pattern matches `{f.get('matched_text', '')[:80]}`")
-        matched.append({"id": fid, "rule": f["rule"], "pattern": pat.id if pat else None})
+        anchor = pat is not None and not missing and not (flags & set(pol.companion_flags))
+        if missing and not (flags & set(pol.companion_flags)):
+            failures.append(f"{where}: missing evidence {', '.join(missing)}")
+        anchors += anchor
+        matched.append({"id": fid, "rule": f["rule"], "pattern": pat.id if anchor else None,
+                        "role": "anchor" if anchor else "companion"})
         # scope layer
         entry = scope.entry(pol.id)
         if entry is None:
             continue
         if f["language"] not in entry["languages"]:
             scope_failures.append(f"{where}: language {f['language']} not in scope")
-        if pat is not None and pat.id not in entry["patterns"]:
-            scope_failures.append(f"{where}: pattern {pat.id} not in scope")
-        sm = [e for e in scope.document["eligibility_evidence"] if e not in f.get("evidence", ())]
-        if sm:
-            scope_failures.append(f"{where}: scope requires evidence {', '.join(sm)}")
+        if anchor:
+            if pat.id not in entry["patterns"]:
+                scope_failures.append(f"{where}: pattern {pat.id} not in scope")
+            sm = [e for e in scope.document["eligibility_evidence"] if e not in f.get("evidence", ())]
+            if sm:
+                scope_failures.append(f"{where}: scope requires evidence {', '.join(sm)}")
+        elif not scope.companions:
+            scope_failures.append(f"{where}: companion finding (`{f.get('matched_text', '')[:60]}`) not allowed by scope")
+    if item.findings and not anchors:
+        failures.append("no anchor: no finding with code evidence matches a supported pattern")
     if scope.entry(pol.id) is None:
         scope_failures.insert(0, f"policy {pol.id} not in scope")
     for path in item.files:
