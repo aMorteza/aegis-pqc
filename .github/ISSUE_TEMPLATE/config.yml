@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/exocognosis/aegis-pqc/security/advisories/new
+    about: Report vulnerabilities privately.
+  - name: Questions and ideas
+    url: https://github.com/exocognosis/aegis-pqc/discussions
+    about: Ask questions and discuss ideas in GitHub Discussions.

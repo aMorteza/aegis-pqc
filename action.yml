@@ -1,5 +1,8 @@
 name: "Aegis-PQC Scan"
 description: "Scan a repository for quantum-vulnerable cryptography, generate a CBOM and a client migration dashboard (HNDL + TNFL axes, FIPS 203/204/205)."
+branding:
+  icon: "shield"
+  color: "purple"
 inputs:
   path:
     description: "Path to scan, relative to the workspace"

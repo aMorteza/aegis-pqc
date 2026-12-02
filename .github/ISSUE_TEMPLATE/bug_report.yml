@@ -1,0 +1,27 @@
+name: Bug report
+description: Something in Aegis-PQC behaves incorrectly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Security vulnerability? Please use private reporting instead (see SECURITY.md)."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected, and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Aegis-PQC version or commit
+  - type: input
+    id: env
+    attributes:
+      label: OS and Python version

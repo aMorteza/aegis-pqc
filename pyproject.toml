@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,11 +7,35 @@ name = "aegis-pqc"
 dynamic = ["version"]
 description = "Post-quantum cryptography inventory, hybrid migration and signed attestation engine"
 readme = "README.md"
+license = "BUSL-1.1 AND Apache-2.0"
+license-files = ["LICENSE", "LICENSE-APACHE-2.0", "NOTICE"]
+authors = [{ name = "The Aegis-PQC Authors" }]
 requires-python = ">=3.11"
+keywords = ["post-quantum", "pqc", "ml-kem", "ml-dsa", "slh-dsa", "fips-203", "fips-204", "fips-205",
+            "cryptography", "crypto-agility", "cbom", "attestation", "devsecops", "security"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security :: Cryptography",
+  "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
   "pqcrypto>=1.0.0,<2",
   "cryptography>=42",
 ]
+
+[project.urls]
+Homepage = "https://github.com/exocognosis/aegis-pqc"
+Source = "https://github.com/exocognosis/aegis-pqc"
+Issues = "https://github.com/exocognosis/aegis-pqc/issues"
+Changelog = "https://github.com/exocognosis/aegis-pqc/blob/main/CHANGELOG.md"
+Security = "https://github.com/exocognosis/aegis-pqc/security/policy"
 
 [project.optional-dependencies]
 kms = ["boto3>=1.34"]
