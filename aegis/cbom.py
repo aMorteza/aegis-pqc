@@ -4,10 +4,11 @@ algorithm, the NIST standard it transitions to, its risk axes, and every
 location. This is the inventory the PQC Topology model consumes: assets are
 the nodes' crypto, and the transition order ranks them."""
 import datetime
+from .findings import ranked
 from .standards import select
 def build_cbom(inventory, name="estate"):
     groups={}
-    for f in inventory["findings"]:
+    for f in ranked(inventory["findings"]):  # confirmed, non-test findings only (needs-review stays in the inventory)
         g=groups.setdefault(f["algorithm"], {"algorithm":f["algorithm"],"category":f["category"],
             "locations":[],"hndl":False,"tnfl":False,"tnfl_long_lived":False,"replacement":f["replacement"]})
         g["locations"].append(f"{f['file']}:{f['line']}")

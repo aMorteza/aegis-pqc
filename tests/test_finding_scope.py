@@ -91,7 +91,7 @@ def test_comment_string_and_code_classification(tmp_path):
     fl = {f["line"]: (f["evidence"], f["context_flags"]) for f in scan_path(str(tmp_path))["findings"]}
     assert fl[1][1] == ["comment"] and fl[2][1] == ["comment"]
     assert fl[3][1] == ["string_literal"] and "code" not in fl[3][0]
-    assert fl[4] == (["code", "syntactic_match"], [])
+    assert fl[4] == (["code", "import_resolved", "syntactic_match"], [])
 
 
 def test_go_symbols_and_comments(tmp_path):

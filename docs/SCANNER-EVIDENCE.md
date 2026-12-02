@@ -1,0 +1,87 @@
+# Scanner evidence, confidence and ranking
+
+How a match becomes a finding, what evidence it carries, and which findings rank. Source of truth:
+`aegis/findings.py` (`EVIDENCE`, `FLAGS`, `CONFIDENCE_POINTS`, `CONFIDENCE_THRESHOLD`) and `aegis/rules.py`
+(`RULES`, `RULE_IMPORTS`). A test fails if this page and the table in code drift.
+
+## Detection: one finding per line, chosen from code first
+
+Each line is lexed into code, comment and string characters (Python via `tokenize`/`ast`; C-like languages by a small
+lexer; other languages are `unlexed` and use the raw line). The first rule in `RULES` order that matches wins, tried in
+three tiers:
+
+1. code characters, plus string literals passed to a call (algorithm selectors such as
+   `KeyFactory.getInstance("Ed25519")`, `algorithm="RS256"`) and import paths (`import jwt from "jsonwebtoken"`).
+   Arguments of log, print, format and exception calls do not count;
+2. code and all string characters;
+3. the raw line (comments and docstrings).
+
+So a comment or log message on the same line can no longer claim the line from a real usage. Nothing is dropped:
+tier 2 and 3 findings stay in the inventory with low confidence, because remediation companions, suppressions and
+patch protection (`lost_findings`) need every finding.
+
+## Evidence
+
+- `syntactic_match`: the rule matched the source line
+- `code`: at least one match lies in code, not in a comment, docstring or string literal
+- `ast_call_resolved`: a Python AST call to the crypto API was resolved through the file's imports
+- `import_resolved`: the file imports a module bound to this rule (aegis/rules.py RULE_IMPORTS)
+- `call_argument`: the match is in a string literal passed to a call (an algorithm selector such as KeyFactory.getInstance("Ed25519") or algorithm="RS256"), not to a log/print/error call, or in the module path of an import statement
+
+Import binding: a finding is `import_resolved` when the file imports a module matching the rule's `RULE_IMPORTS`
+pattern (Python imports, Go/JS/TS import and require paths, Java imports, Rust `use` and inline crate paths, C/C++
+`#include`, C# `using`, Ruby `require`; commented-out imports do not count). Otherwise it is flagged
+`unresolved_import`: a bare-name match such as `"RSA": "Republic of South Africa"` or `tlsRetryLimit`.
+
+## Context flags
+
+- `test`: file is a test file
+- `comment`: every match lies in a comment or docstring: a mention, not a usage
+- `string_literal`: no match in code and at least one in a string literal
+- `unlexed`: the file could not be lexed for this language; code evidence unknown
+- `unresolved_import`: the file imports no module bound to this rule: a bare-name match (demoted, not dropped)
+- `already_hybrid`: an Ed25519/X25519 finding whose enclosing function or, failing that, file also uses ML-KEM/ML-DSA (or names a hybrid construction such as mlkem768x25519): already hybrid
+- `wire_identifier`: a matched string literal is a protocol or algorithm identifier (SSH key type or KEX name, JOSE crv/alg value); rewriting it breaks interoperability
+
+## Confidence
+
+Confidence is the sum of the points of the evidence a finding carries, capped at 1.0. A `comment` finding scores 0.
+
+| Evidence | Points |
+|---|---|
+| `syntactic_match` | 0.1 |
+| `code` | 0.4 |
+| `call_argument` | 0.4 |
+| `import_resolved` | 0.3 |
+| `ast_call_resolved` | 0.2 |
+
+`CONFIDENCE_THRESHOLD` = 0.8. A finding is **confirmed** at or above it: code (or a call argument)
+in a file that imports a bound module (0.8), or an AST-resolved call (1.0). A code match without a resolved import
+scores 0.5, a plain string literal with one 0.4; both need review.
+
+## Who consumes what
+
+- **Inventory** (`scan_path()["findings"]`, `finding_count`): every finding, with `confidence`. Remediation planning
+  and eligibility, suppressions and patch protection use all of them; remediation gates on the policy's declared
+  evidence (see `docs/PILOT-SCOPE.md`), not on this threshold.
+- **Ranked** (`aegis.findings.ranked`): confirmed and not in a test file. Exposure counts (`hndl_exposures`,
+  `tnfl_exposures`, `tnfl_long_lived`), `by_algorithm`, the dependency mapper's blast radius, call-graph hotspots, the
+  CBOM and the migration planner use only these.
+- The inventory also reports `confirmed_count`, `needs_review_count`, `ranked_count`, `confidence_threshold` and
+  `ast_pass` (`status` `ok` or `error` with the exception; the CLI warns on `error`).
+
+## Measured on the labelled corpus (`bench/scanner-corpus`, 251 positives, 123 labelled negatives)
+
+| Scanner | Findings | TP | FP | Precision | Recall |
+|---|---|---|---|---|---|
+| Inventory before P0 (`scan_path`) | 195 | 100 | 95 | 0.51 | 0.40 |
+| Inventory after P0 (`scan_path`) | 195 | 100 | 95 | 0.51 | 0.40 |
+| Confirmed after P0 (`aegis.scanner:scan_confirmed`) | 115 | 99 | 16 | **0.86** | 0.39 |
+
+Reproduce: `python -m aegis bench-scanner --scanner aegis.scanner:scan_confirmed`. The recall gate
+(`--gate`, label-level against `bench/scanner-baseline.json`) passes unchanged for the inventory.
+
+Known gaps: one-hop local wrappers (`keys.NewEd25519()` calling `crypto/ed25519` in another file) are not resolved, so
+such a call is `unresolved_import` (the one positive the confirmed view loses). Recall is bounded by the rule regexes
+(for example `RsaPrivateKey::new` is not an RSA pattern, so a trailing `// RSA` comment is all that matches) and by
+one finding per line; manifests, PEM files and configs are not scanned yet.

@@ -28,8 +28,9 @@ def build_callgraph(root, findings):
         for c in callers.get(n,()):
             if c not in seen: seen.add(c); transitive(c, seen)
         return seen
+    from .findings import ranked
     crypto_by_file={}
-    for f in findings: crypto_by_file.setdefault(f["file"],[]).append(f)
+    for f in ranked(findings): crypto_by_file.setdefault(f["file"],[]).append(f)  # confirmed, non-test only
     hotspots=[]
     for name,info in funcs.items():
         algs=sorted({f["algorithm"] for f in crypto_by_file.get(info["file"],[])})

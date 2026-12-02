@@ -26,3 +26,23 @@ RULES = [
 ]
 LANGUAGES = {".rs":"Rust",".go":"Go",".py":"Python",".ts":"TypeScript",".js":"JavaScript",".java":"Java",".cpp":"C++",".cc":"C++",".c":"C",".h":"C/C++ header",".rb":"Ruby",".cs":"C#"}
 SKIP_DIRS = {".git","node_modules","target","vendor","__pycache__",".venv","dist","build"}
+
+# Import / module binding required for a finding to be "import_resolved" (scanner P0 item 2). Applied,
+# case-insensitively, to the file's import text only (Python imports, Go/JS/TS import and require paths, Java
+# imports, Rust `use` and crate paths, C/C++ #include, C# using, Ruby require). A rule whose name also occurs in
+# everyday code (RSA, DSA, tls, MD5, x509) is demoted, not dropped, when its file imports none of these.
+_CRYPTO = (r"cryptography|\bcrypto\b|crypto/|\bCrypto(?:dome)?\b|openssl|bouncycastle|java\.security|javax\.crypto|"
+           r"security\.cryptography|\bring\b|sodium|nacl|node:crypto|webcrypto|subtle")
+RULE_IMPORTS = {
+    "RSA_KEYGEN":    _CRYPTO + r"|\brsa\b|pkcs|jose|jwt|jsonwebtoken|pycryptodome",
+    "ECDSA":         _CRYPTO + r"|ecdsa|elliptic|\bp256\b|\bp384\b|\bk256\b|secp256k1|coincurve|\becc\b",
+    "ED25519":       _CRYPTO + r"|ed25519|dalek|noble|paramiko|tweetnacl",
+    "ECDH_X25519":   _CRYPTO + r"|x25519|curve25519|ecdh|dalek|noble|tweetnacl",
+    "DSA_DH":        _CRYPTO + r"|\bdsa\b|\bdh\b|diffie",
+    "SHA1_MD5":      _CRYPTO + r"|hashlib|digest|\bsha1\b|\bmd5\b|commons\.codec|hashing",
+    "AES_WEAK_ECB":  _CRYPTO + r"|\baes\b|cipher",
+    "JWT_CLASSICAL": r"jwt|jose|jsonwebtoken|jwcrypto|authlib|nimbus|auth0",
+    "TLS_CLASSICAL": r"\bssl\b|\btls\b|crypto/tls|openssl|rustls|boring|javax\.net\.ssl|net\.security|node:tls|"
+                     r"node:https|^https$|hyper_tls|native_tls|urllib3",
+    "X509":          _CRYPTO + r"|x509|asn1|webpki|rustls|\bpem\b|\bder\b|java\.security\.cert",
+}
