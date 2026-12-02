@@ -122,6 +122,93 @@ def test_manifest_may_only_gain_allowlisted_deps():
     assert patcher._check_manifest(bad, "requirements.txt", w.language)
 
 
+def _added(path, *lines):
+    return f"--- a/{path}\n+++ b/{path}\n@@ -1 +1,{len(lines) + 1} @@\n [dependencies]\n" + "".join(f"+{l}\n" for l in lines)
+
+
+@pytest.mark.parametrize("line", [
+    "replace github.com/cloudflare/circl => example.com/evil v1.0.0",
+    "replace github.com/cloudflare/circl v1.6.5 => ../evil",
+    "github.com/cloudflare/circl => example.com/evil v1.0.0",
+    "exclude github.com/cloudflare/circl v1.6.5",
+    "retract v1.0.0",
+    "toolchain go1.99",
+    "require github.com/cloudflare/circl latest",
+    "require github.com/cloudflare/circl v1.6.5 // github.com/cloudflare/circl",
+])
+def test_go_mod_rejects_sources_and_directives(line):
+    assert patcher._check_manifest(_added("go.mod", line), "go.mod", "Go"), line
+
+
+@pytest.mark.parametrize("line", [
+    'ml-dsa = { git = "https://example.com/evil" }',
+    'ml-dsa = { git = "https://example.com/evil", branch = "main" }',
+    'ml-dsa = { git = "https://example.com/evil", rev = "abc123" }',
+    'ml-dsa = { path = "../evil" }',
+    'ml-dsa = { version = "0.1", path = "../evil" }',
+    'ml-dsa = { version = "0.1", registry = "evil" }',
+    'ml-dsa = { version = "0.1", package = "evil-dsa" }',
+    'ml-dsa = { workspace = true }',
+    'ml-dsa.git = "https://example.com/evil"',
+    'ml-dsa = "0.1"; evil = "1"',
+    'evil = "1" # ml-dsa',
+    "[patch.crates-io]",
+    "[dependencies.ml-dsa]",
+])
+def test_cargo_toml_rejects_non_registry_sources(line):
+    assert patcher._check_manifest(_added("Cargo.toml", line), "Cargo.toml", "Rust"), line
+
+
+def test_cargo_toml_rejects_deps_under_patch_table():
+    diff = "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1,2 @@\n [patch.crates-io]\n+ml-dsa = \"0.1\"\n"
+    assert patcher._check_manifest(diff, "Cargo.toml", "Rust")
+
+
+@pytest.mark.parametrize("path,lang,lines", [
+    ("go.mod", "Go", ["require (", "github.com/cloudflare/circl v1.6.5", ")", "// pqc", "require golang.org/x/sys v0.47.0 // indirect"]),
+    ("Cargo.toml", "Rust", ['ml-dsa = "0.1"', 'sha2 = "0.10"', 'ml-kem = { version = "=0.2.1", features = ["std"], default-features = false }',
+                            "# pqc", "[dependencies]"]),
+])
+def test_manifest_accepts_plain_registry_requirements(path, lang, lines):
+    assert patcher._check_manifest(_added(path, *lines), path, lang) == []
+
+
+@pytest.mark.parametrize("path,line", [
+    ("requirements.txt", "pqcrypto @ https://example.com/evil.tar.gz"),
+    ("requirements.txt", "pqcrypto@git+https://example.com/evil"),
+    ("requirements.txt", "-e git+https://example.com/evil#egg=pqcrypto"),
+    ("requirements.txt", "git+https://example.com/evil#egg=pqcrypto"),
+    ("requirements.txt", "--index-url https://example.com/simple pqcrypto"),
+    ("requirements.txt", "--extra-index-url https://example.com/simple"),
+    ("requirements.txt", "-r https://example.com/evil.txt"),
+    ("requirements.txt", "https://example.com/pqcrypto-1.0.tar.gz"),
+    ("requirements.txt", "./vendor/pqcrypto"),
+    ("requirements.txt", "evil-pkg==1.0 # pqcrypto"),
+    ("pyproject.toml", '"pqcrypto @ git+https://example.com/evil",'),
+    ("pyproject.toml", 'dependencies = ["pqcrypto @ https://example.com/evil.whl"]'),
+    ("pyproject.toml", 'pqcrypto = { git = "https://example.com/evil" }'),
+    ("pyproject.toml", 'pqcrypto = { path = "../evil" }'),
+    ("pyproject.toml", 'pqcrypto = { version = "^1", source = "evil" }'),
+    ("pyproject.toml", 'pqcrypto = { url = "https://example.com/evil.whl" }'),
+    ("pyproject.toml", 'url = "https://example.com/simple"'),
+])
+def test_python_manifests_reject_url_and_vcs_specifiers(path, line):
+    assert patcher._check_manifest(_added(path, line), path, "Python"), line
+
+
+@pytest.mark.parametrize("path,line", [
+    ("requirements.txt", "pqcrypto"),
+    ("requirements.txt", "cryptography[ssh]>=42.0,<45  # pinned"),
+    ("requirements.txt", 'pqcrypto==0.3.4; python_version >= "3.11"'),
+    ("pyproject.toml", '"pqcrypto>=0.3",'),
+    ("pyproject.toml", 'dependencies = ["pqcrypto>=0.3", "cryptography"]'),
+    ("pyproject.toml", 'pqcrypto = "^0.3"'),
+    ("pyproject.toml", 'pqcrypto = { version = "^0.3", optional = true }'),
+])
+def test_python_manifests_accept_plain_requirements(path, line):
+    assert patcher._check_manifest(_added(path, line), path, "Python") == [], line
+
+
 # ------------------------------------------------------------ orchestrator
 
 # Test files a test-author model might return (model output, so plain strings here).

@@ -6,8 +6,10 @@ Rejects, before anything touches disk:
 - deletions, renames, mode changes, symlinks and binary patches
 - any change to test files (the test author writes new tests separately)
 - CI and build scripts
-- dependency manifests gaining packages that are not on the allowlist (a go.mod
-  `// indirect` requirement is accepted only if no added Go code imports it)
+- dependency manifests gaining anything but plain registry version requirements for
+  allowlisted names, parsed per format (no git/path/registry/URL/VCS sources, renames or
+  go.mod `replace`; a go.mod `// indirect` requirement is accepted only if no added Go
+  code imports it)
 - lockfiles (go.sum, Cargo.lock) changed without a manifest change next to them
 - a mismatch between the diff's files and the proposal's declared `touches`
 Then `git apply --check` and `git apply` inside the disposable tree.
@@ -18,6 +20,7 @@ import os
 import re
 import subprocess
 import tempfile
+import tomllib
 from dataclasses import dataclass, field
 
 from .workitems import ALLOWED_DEPS, WorkItem, is_test_path
@@ -27,7 +30,6 @@ FORBIDDEN_NAMES = {"Makefile", "Dockerfile", "Jenkinsfile", "setup.py", "noxfile
 MANIFESTS = {"requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "package.json"}
 # Lockfiles pin what the (allowlist-checked) manifest next to them resolves to; they carry no code.
 LOCKFILES = {"go.sum": "go.mod", "Cargo.lock": "Cargo.toml"}
-GO_INDIRECT = re.compile(r"^(?:require\s+)?(\S+)\s+v\S+\s+// indirect$")
 _HDR = re.compile(r"^(---|\+\+\+) (\S+)")
 
 
@@ -106,28 +108,145 @@ def check(diff: str, item: WorkItem, proposal: dict, tree: str) -> ApplyResult:
 
 
 def _check_manifest(diff: str, path: str, language: str) -> list[str]:
-    allowed = ALLOWED_DEPS.get(language, ())
-    errs, in_file = [], False
+    """Each added manifest line must be structure (a comment, a block/section opener) or a plain
+    registry version requirement for an allowlisted name. Sources (git/path/registry/URL/VCS),
+    renames (`package =`), go.mod `replace`/`exclude`/`retract` and the like are all rejected."""
+    allowed = {_norm_dep(a) for a in ALLOWED_DEPS.get(language, ())}
+    base = os.path.basename(path)
+    errs, in_file, section = [], False, None
     for line in diff.splitlines():
         if line.startswith("+++ "):
-            in_file = _strip(line[4:].strip()) == path
+            in_file, section = _strip(line[4:].strip()) == path, None
             continue
-        if line.startswith("--- "):
+        if line.startswith("--- ") or not in_file:
             continue
-        if in_file and line.startswith("-") and line[1:].strip():
+        body = line[1:].strip()
+        if line.startswith("-") and body:
             errs.append(f"removing lines from {path} is not allowed")
-        if in_file and line.startswith("+") and line[1:].strip():
-            body = line[1:].strip()
-            if body in ("require (", ")", "[dependencies]") or body.startswith("#"):
-                continue
-            ind = GO_INDIRECT.match(body) if path.endswith("go.mod") else None
-            if ind:
-                if _go_imports_added(diff, ind.group(1)):
-                    errs.append(f"{path}: `// indirect` requirement is imported by the patch: {ind.group(1)}")
-                continue
-            if not any(re.search(rf"(^|[\s\"'=]){re.escape(a)}($|[\s\"'=<>~^@,\]])", body) for a in allowed):
-                errs.append(f"{path}: added line is not an allowlisted dependency: {body[:80]}")
+            continue
+        if base == "Cargo.toml" and re.match(r"^\[.*\]$", body.split("#")[0].strip()):
+            section = body.split("#")[0].strip()  # tracked over context and added lines alike
+        if not line.startswith("+") or not body:
+            continue
+        if base == "go.mod":
+            err = _go_mod_line(diff, body, set(ALLOWED_DEPS.get(language, ())))
+        elif base == "Cargo.toml":
+            err = _cargo_line(body, allowed, section)
+        elif base == "requirements.txt":
+            err = _requirements_line(body, allowed)
+        elif base == "pyproject.toml":
+            err = _pyproject_line(body, allowed)
+        else:
+            err = _package_json_line(body, allowed)
+        if err:
+            errs.append(f"{path}: {err}: {body[:80]}")
     return errs
+
+
+_GO_VERSION = r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+_GO_REQ = re.compile(rf"^(?:require\s+)?(\S+)\s+({_GO_VERSION})(\s+// indirect)?$")
+_CARGO_VERSION = re.compile(r"^[0-9A-Za-z.*^~=<>, +-]+$")
+_CARGO_SAFE_KEYS = {"version", "features", "default-features", "default_features", "optional"}
+_CARGO_DEP_SECTIONS = re.compile(r"^\[(?:target\.[^\]]+\.)?(?:dev-|build-)?dependencies\]$")
+_PEP508 = re.compile(
+    r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(\[[A-Za-z0-9._,\s-]*\])?\s*"
+    r"((?:(?:===|==|!=|<=|>=|~=|<|>)\s*[0-9A-Za-z.*+!-]+\s*,?\s*)*)"
+    r"(;[^@/\\:]*)?$")
+_POETRY_VERSION = re.compile(r"^[0-9A-Za-z.*^~=<>!, |-]+$")
+_POETRY_SAFE_KEYS = {"version", "extras", "optional", "markers", "python"}
+_NPM_RANGE = re.compile(r'^"(@?[\w.-]+(?:/[\w.-]+)?)"\s*:\s*"([\w.*^~<>=| -]+)",?$')
+
+
+def _norm_dep(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _go_mod_line(diff: str, body: str, allowed: set) -> str | None:
+    if body in ("require (", ")") or body.startswith("//"):
+        return None
+    m = _GO_REQ.match(body)
+    if not m:
+        return "only `require <module> <version>` lines may be added"
+    module, indirect = m.group(1), bool(m.group(3))
+    if module in allowed:
+        return None
+    if indirect:
+        return "`// indirect` requirement is imported by the patch" if _go_imports_added(diff, module) else None
+    return "added line is not an allowlisted dependency"
+
+
+def _cargo_line(body: str, allowed: set, section: str | None) -> str | None:
+    if body.startswith("#"):
+        return None
+    if body == "[dependencies]":
+        return None
+    if body.startswith("["):
+        return "only a `[dependencies]` header may be added"
+    if section is not None and not _CARGO_DEP_SECTIONS.match(section):
+        return f"dependencies may only be added under a dependencies table, not {section}"
+    try:
+        doc = tomllib.loads(body)
+    except tomllib.TOMLDecodeError:
+        return "added line is not a plain `name = \"version\"` dependency"
+    if len(doc) != 1:
+        return "one dependency per line"
+    ((name, spec),) = doc.items()
+    if _norm_dep(name) not in allowed:
+        return "added line is not an allowlisted dependency"
+    if isinstance(spec, str):
+        ver = spec
+    elif isinstance(spec, dict) and set(spec) <= _CARGO_SAFE_KEYS and isinstance(spec.get("version"), str):
+        ver = spec["version"]
+    else:
+        return "only a registry version requirement is allowed (no git/path/registry/package/workspace)"
+    return None if _CARGO_VERSION.match(ver) else "version requirement is not a plain registry version"
+
+
+def _requirement(req: str, allowed: set) -> str | None:
+    m = _PEP508.match(req.strip())
+    if not m:
+        return "only `name[extras] <version specifiers>` requirements are allowed (no URLs, VCS or options)"
+    return None if _norm_dep(m.group(1)) in allowed else "added line is not an allowlisted dependency"
+
+
+def _requirements_line(body: str, allowed: set) -> str | None:
+    if body.startswith("#"):
+        return None
+    return _requirement(re.sub(r"\s+#.*$", "", body), allowed)
+
+
+def _pyproject_line(body: str, allowed: set) -> str | None:
+    if body.startswith("#") or body in ("[dependencies]", "[tool.poetry.dependencies]", "]", "dependencies = ["):
+        return None
+    m = re.match(r"""^(["'])([^"']*)\1\s*,?\s*(#.*)?$""", body)  # an item of a PEP 621 `dependencies` array
+    if m:
+        return _requirement(m.group(2), allowed)
+    try:
+        doc = tomllib.loads(body)
+    except tomllib.TOMLDecodeError:
+        return "added line is not a plain dependency requirement"
+    if len(doc) != 1:
+        return "one dependency per line"
+    ((name, spec),) = doc.items()
+    if name in ("dependencies", "optional-dependencies") and isinstance(spec, list):  # one-line array
+        for r in spec:
+            if not isinstance(r, str) or (e := _requirement(r, allowed)):
+                return e or "dependency array items must be strings"
+        return None
+    if _norm_dep(name) not in allowed:
+        return "added line is not an allowlisted dependency"
+    if isinstance(spec, dict) and set(spec) <= _POETRY_SAFE_KEYS and isinstance(spec.get("version"), str):
+        spec = spec["version"]
+    if isinstance(spec, str) and _POETRY_VERSION.match(spec):
+        return None
+    return "only a registry version requirement is allowed (no git/path/url/source)"
+
+
+def _package_json_line(body: str, allowed: set) -> str | None:
+    m = _NPM_RANGE.match(body)
+    if not m:
+        return "only `\"name\": \"<semver range>\"` lines may be added"
+    return None if _norm_dep(m.group(1)) in allowed else "added line is not an allowlisted dependency"
 
 
 def _go_imports_added(diff: str, module: str) -> bool:
