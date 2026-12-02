@@ -1,7 +1,12 @@
-import sys, json, os
-from .scanner import scan_path
-from .planner import plan
+import json
+import os
+import sys
+
 from .attest import bundle
+from .planner import plan
+from .scanner import scan_path
+
+
 def main(argv=None):
     argv=argv or sys.argv[1:]
     if argv and argv[0]=="migrate":
@@ -45,16 +50,18 @@ def main(argv=None):
         return migrate_rs_cmd(argv[1:])
     if argv and argv[0]=="remediate":
         return remediate_cmd(argv[1:])
+    if argv and argv[0]=="qualify":
+        return qualify_cmd(argv[1:])
     if argv and argv[0]=="keygen":
         return keygen_cmd(argv[1:])
     if argv and argv[0]=="verify-bundle":
-        from .signing import verify_bundle, trusted_from_env
+        from .signing import trusted_from_env, verify_bundle
         trusted=_trust_args(argv[2:]) or trusted_from_env()
         with open(argv[1]) as f: data=json.load(f)
         ok,msg=verify_bundle(data.get("bundle", data), trusted)
         print(msg); return 0 if ok else 1
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -81,9 +88,10 @@ if __name__=="__main__": raise SystemExit(main())
 def migrate_cmd(argv):
     """scan -> map -> refactor (PY-ED25519-001) -> differential tests -> real mutation gate -> signed bundle"""
     import json as _json
+
     from .mapper import map_dependencies
-    from .refactor import refactor_py_ed25519
     from .mutate_run import run_mutation_gate
+    from .refactor import refactor_py_ed25519
     src=argv[0]; out_dir=argv[1] if len(argv)>1 else "reports/migrated"
     inv=scan_path(src); depmap=map_dependencies(inv)
     ref=refactor_py_ed25519(src, out_dir)
@@ -106,9 +114,10 @@ def migrate_cmd(argv):
 
 def migrate_rs_cmd(argv):
     import json as _json
+
     from .mapper import map_dependencies
+    from .mutate_run import RS_MUTANTS, run_mutation_gate_cmd
     from .refactor_rs import refactor_rs_ed25519
-    from .mutate_run import run_mutation_gate_cmd, RS_MUTANTS
     src=argv[0]; out_dir=argv[1] if len(argv)>1 else "reports/migrated-rs"
     inv=scan_path(src); depmap=map_dependencies(inv)
     ref=refactor_rs_ed25519(src, out_dir)
@@ -128,9 +137,10 @@ def migrate_rs_cmd(argv):
 
 def migrate_kex_cmd(argv):
     import json as _json
+
     from .mapper import map_dependencies
+    from .mutate_run import KEX_MUTANTS, run_mutation_gate_cmd
     from .refactor_kex import refactor_py_x25519
-    from .mutate_run import run_mutation_gate_cmd, KEX_MUTANTS
     src=argv[0]; out_dir=argv[1] if len(argv)>1 else "reports/migrated-kex"
     inv=scan_path(src); depmap=map_dependencies(inv)
     ref=refactor_py_x25519(src, out_dir)
@@ -150,9 +160,10 @@ def migrate_kex_cmd(argv):
 
 def migrate_go_cmd(argv):
     import json as _json
+
     from .mapper import map_dependencies
+    from .mutate_run import GO_MUTANTS, run_mutation_gate_cmd
     from .refactor_go import refactor_go_ed25519
-    from .mutate_run import run_mutation_gate_cmd, GO_MUTANTS
     src=argv[0]; out_dir=argv[1] if len(argv)>1 else "reports/migrated-go"
     inv=scan_path(src); depmap=map_dependencies(inv)
     ref=refactor_go_ed25519(src, out_dir)
@@ -172,6 +183,7 @@ def migrate_go_cmd(argv):
 
 def fuzz_cmd(argv):
     import json as _json
+
     from .fuzz import fuzz_tree
     tree=argv[0]; cases=500; seed=42
     if "--cases" in argv: cases=int(argv[argv.index("--cases")+1])
@@ -189,6 +201,7 @@ def fuzz_cmd(argv):
 
 def reanchor_cmd(argv):
     import json as _json
+
     from .reanchor import reanchor, verify_anchor
     if argv[0]=="verify":
         from .signing import trusted_from_env
@@ -204,7 +217,7 @@ def reanchor_cmd(argv):
     out=path+".anchor.json"; _json.dump(anchor, open(out,"w"), indent=2)
     print(f"Re-anchored {path} ({len(evidence)} bytes)")
     print(f"  evidence SHA3-256: {anchor['evidence_sha3_256'][:24]}...")
-    print(f"  ML-DSA-65 (FIPS 204): signed | SLH-DSA-SHA2-128f (FIPS 205): signed")
+    print("  ML-DSA-65 (FIPS 204): signed | SLH-DSA-SHA2-128f (FIPS 205): signed")
     print(f"  Anchor record: {out}")
     return 0
 
@@ -214,8 +227,8 @@ def _trust_args(argv):
 def keygen_cmd(argv):
     """Create signing keys explicitly. Never overwrites existing keys."""
     from . import keystore
-    from .signing import keygen as bundle_keygen
     from .reanchor import keygen as anchor_keygen
+    from .signing import keygen as bundle_keygen
     which=argv[0] if argv else "all"
     if which=="--show":
         return keygen_show()
@@ -244,38 +257,64 @@ def keygen_show():
     if not found: print(f"no keys under {keystore.home()}; run `python -m aegis keygen`")
     return 0 if found else 1
 
-def remediate_cmd(argv):
-    """aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat]
-       [--model M] [--base-url URL] [--region R] [--project P] [--sandbox docker|none] [--image IMG]
-       [--allow-unsandboxed] [--attempts N] [--no-fallbacks]"""
-    import argparse
-    ap=argparse.ArgumentParser(prog="aegis remediate")
-    ap.add_argument("repo"); ap.add_argument("--out", required=True)
+def _provider_args(ap):
     ap.add_argument("--provider", default="anthropic", choices=["anthropic","bedrock","vertex","foundry","openai-compat"])
     ap.add_argument("--model"); ap.add_argument("--base-url"); ap.add_argument("--region"); ap.add_argument("--project")
     ap.add_argument("--sandbox", default="docker", choices=["docker","none"])
     ap.add_argument("--image", default="python:3.12-slim-bookworm")
     ap.add_argument("--allow-unsandboxed", action="store_true")
     ap.add_argument("--attempts", type=int, default=4)
+    ap.add_argument("--test-attempts", type=int, default=3)
     ap.add_argument("--no-fallbacks", action="store_true")
-    a=ap.parse_args(argv)
-    from .remediate.orchestrator import Budgets, Orchestrator
-    from .sandbox import SandboxRunner
+
+
+def _make_port(a):
     if a.provider=="openai-compat":
         from .inference.adapters import OpenAICompatPort
         if not (a.base_url and a.model):
-            print("--provider openai-compat needs --base-url and --model"); return 2
-        port=OpenAICompatPort(a.base_url, a.model)
-    else:
-        from .inference.adapters import AnthropicPort
-        kw={}
-        if a.provider=="bedrock" and a.region: kw["aws_region"]=a.region
-        if a.provider=="vertex": kw.update({k:v for k,v in (("project_id",a.project),("region",a.region)) if v})
-        port=AnthropicPort(platform=a.provider, model=a.model, fallbacks=not a.no_fallbacks, **kw)
-    o=Orchestrator(port, SandboxRunner(backend=a.sandbox, image=a.image), Budgets(patch_attempts=a.attempts),
+            raise SystemExit("--provider openai-compat needs --base-url and --model")
+        return OpenAICompatPort(a.base_url, a.model)
+    from .inference.adapters import AnthropicPort
+    kw={}
+    if a.provider=="bedrock" and a.region: kw["aws_region"]=a.region
+    if a.provider=="vertex": kw.update({k:v for k,v in (("project_id",a.project),("region",a.region)) if v})
+    return AnthropicPort(platform=a.provider, model=a.model, fallbacks=not a.no_fallbacks, **kw)
+
+
+def remediate_cmd(argv):
+    """aegis remediate <repo> --out <dir> [provider options]"""
+    import argparse
+    ap=argparse.ArgumentParser(prog="aegis remediate")
+    ap.add_argument("repo"); ap.add_argument("--out", required=True); _provider_args(ap)
+    a=ap.parse_args(argv)
+    from .remediate.orchestrator import Budgets, Orchestrator
+    from .sandbox import SandboxRunner
+    o=Orchestrator(_make_port(a), SandboxRunner(backend=a.sandbox, image=a.image),
+                   Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts),
                    allow_unsandboxed=a.allow_unsandboxed)
     rec=o.run(a.repo, a.out)
     for it in rec["items"]:
         print(f"{it['id']}  {it['policy']}  {it['directory'] or '.'}  attempts={it['attempts']}  {it['verdict']}")
     print(f"Run record: {a.out}/remediation-run.json  |  patched tree: {a.out}/tree")
-    return 0 if rec["items"] and all(it["state"]=="PATCHED" for it in rec["items"]) else 1
+    return 0 if rec["items"] and all(it["verdict"]=="SHIP" for it in rec["items"]) else 1
+
+
+def qualify_cmd(argv):
+    """aegis qualify --out <dir> [--fixtures DIR] [--repo PATH ...] [provider options]
+    Calls the chosen model for every fixture: this spends tokens on the configured account."""
+    import argparse
+    ap=argparse.ArgumentParser(prog="aegis qualify")
+    ap.add_argument("--out", required=True); ap.add_argument("--fixtures")
+    ap.add_argument("--repo", action="append", default=[]); _provider_args(ap)
+    a=ap.parse_args(argv)
+    from .qualify import DEFAULT_FIXTURES, discover, qualify, summary
+    from .remediate.orchestrator import Budgets
+    from .sandbox import SandboxRunner
+    fx=a.fixtures or DEFAULT_FIXTURES
+    targets=(discover(fx) if os.path.isdir(fx) else [])+[(os.path.basename(os.path.abspath(r)), r) for r in a.repo]
+    if not targets:
+        print("no fixtures or repositories to qualify against (pass --fixtures or --repo)"); return 2
+    rep=qualify(lambda _name: _make_port(a), targets, a.out, SandboxRunner(backend=a.sandbox, image=a.image),
+                Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts), allow_unsandboxed=a.allow_unsandboxed)
+    print(summary(rep)); print(f"Report: {a.out}/qualification-report.json")
+    return 0
