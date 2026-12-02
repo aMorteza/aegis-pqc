@@ -30,6 +30,10 @@ EVIDENCE = {
     "syntactic_match": "the rule matched the source line",
     "code": "at least one match lies in code, not in a comment, docstring or string literal",
     "ast_call_resolved": "a Python AST call to the crypto API was resolved through the file's imports",
+    "import_resolved": "the file imports a module bound to this rule (aegis/rules.py RULE_IMPORTS)",
+    "call_argument": "the match is in a string literal passed to a call (an algorithm selector such as "
+                     "KeyFactory.getInstance(\"Ed25519\") or algorithm=\"RS256\"), not to a log/print/error call, "
+                     "or in the module path of an import statement",
 }
 # Context flags (classification, never a reason to drop a finding from the inventory).
 FLAGS = {
@@ -37,11 +41,154 @@ FLAGS = {
     "comment": "every match lies in a comment or docstring: a mention, not a usage",
     "string_literal": "no match in code and at least one in a string literal",
     "unlexed": "the file could not be lexed for this language; code evidence unknown",
+    "unresolved_import": "the file imports no module bound to this rule: a bare-name match (demoted, not dropped)",
     "already_hybrid": "an Ed25519/X25519 finding whose enclosing function or, failing that, file also uses "
                       "ML-KEM/ML-DSA (or names a hybrid construction such as mlkem768x25519): already hybrid",
     "wire_identifier": "a matched string literal is a protocol or algorithm identifier (SSH key type or KEX name, "
                        "JOSE crv/alg value); rewriting it breaks interoperability",
 }
+
+# Confidence (scanner P0 item 4): a published, reproducible points table over the evidence, capped at 1.0. A
+# `comment` finding scores 0. Consumers that rank or score (exposure counts, blast radius, call-graph hotspots, CBOM,
+# migration planner) use only `ranked(findings)`: confidence >= CONFIDENCE_THRESHOLD and not a test file. Every finding
+# stays in the inventory (remediation, suppression and patch protection need all of them).
+CONFIDENCE_POINTS = {
+    "syntactic_match": 0.1,
+    "code": 0.4,
+    "call_argument": 0.4,
+    "import_resolved": 0.3,
+    "ast_call_resolved": 0.2,
+}
+CONFIDENCE_THRESHOLD = 0.8
+
+
+def confidence(evidence, flags=()) -> float:
+    if "comment" in flags:
+        return 0.0
+    return round(min(1.0, sum(CONFIDENCE_POINTS.get(e, 0.0) for e in set(evidence))), 2)
+
+
+def is_confirmed(f) -> bool:
+    return f.get("confidence", 0.0) >= CONFIDENCE_THRESHOLD
+
+
+def ranked(findings) -> list:
+    """The findings that rank, score and feed topology: confirmed and not in a test file."""
+    return [f for f in findings if is_confirmed(f) and "test" not in f.get("context_flags", ())]
+
+
+# ------------------------------------------------------------------ string literals passed to calls
+
+_LOG_FN = re.compile(r"(?i)log|logf|print|printf|println|sprintf|format|warn|warning|warnf|error|errorf|info|infof|"
+                     r"debug|debugf|trace|fatal|fatalf|panic|panicf|exception|raise|assert\w*|fail|skip")
+_LOG_HEAD = {"log", "logger", "logging", "console", "fmt", "t", "slog", "lg", "logs"}
+
+
+def _is_log_call(callee: str) -> bool:
+    parts = callee.split(".")
+    return bool(_LOG_FN.fullmatch(parts[-1])) or parts[0].lower() in _LOG_HEAD or parts[-1].endswith(("Exception", "Error"))
+
+
+def call_arg_mask(lines, cls) -> list:
+    """Per line, a set of column indexes of string characters that are arguments of a (non-logging) call, or the
+    module path of an import statement. Paren depth is tracked over code characters across lines; the callee is the
+    dotted name before the `(` (a Go `import (` block counts as a call to `import`)."""
+    out, stack = [], []  # stack of callee names for open parens
+    for r, line in enumerate(lines):
+        row = cls[r] if r < len(cls) else []
+        code_part = "".join(c if (j < len(row) and row[j] == "c") else " " for j, c in enumerate(line))
+        # `import x from "lib"`, `import "crypto/ed25519"`, `export ... from "lib"`: the path is the import itself
+        import_line = bool(re.match(r"\s*(?:import|export)\b", code_part))
+        cols, i = set(), 0
+        while i < len(line):
+            k = row[i] if i < len(row) else "c"
+            ch = line[i]
+            if k == "c":
+                if ch == "(":
+                    before = "".join(c if (j < len(row) and row[j] == "c") else " " for j, c in enumerate(line[:i]))
+                    m = re.search(r"([\w.]+)\s*$", before)
+                    stack.append(m.group(1) if m else "")
+                elif ch == ")" and stack:
+                    stack.pop()
+            elif k == "s" and ((stack and stack[-1] and not _is_log_call(stack[-1])) or import_line):
+                cols.add(i)
+            i += 1
+        out.append(cols)
+    return out
+
+
+# ------------------------------------------------------------------ import / module binding
+
+_PY_IMPORT_LINE = re.compile(r"^\s*(?:from\s+(\S+)\s+import\s+(.+)|import\s+(.+))")
+_QUOTED_PATH = re.compile(r"[\"'`]([^\"'`]+)[\"'`]")
+_RUST_PATH = re.compile(r"\b([A-Za-z_][\w]*)::")
+
+
+def import_modules(text: str, language: str, cls=None) -> list[str]:
+    """The modules a file imports (best effort, per language). Comments are ignored."""
+    lines = text.splitlines()
+    code = ["".join(ch if (cls is None or i >= len(cls[r]) or cls[r][i] != "#") else " " for i, ch in enumerate(l))
+            for r, l in enumerate(lines)] if cls is not None else lines
+    out = []
+    if language == "Python":
+        try:
+            for node in ast.walk(ast.parse(text)):
+                if isinstance(node, ast.Import):
+                    out += [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    out += [f"{node.module or ''}.{a.name}" for a in node.names]
+            return out
+        except (SyntaxError, ValueError):
+            for l in code:
+                m = _PY_IMPORT_LINE.match(l)
+                if m:
+                    out += [x.strip() for x in re.split(r"[ ,()]+", " ".join(g for g in m.groups() if g)) if x.strip()]
+            return out
+    in_go_block = False
+    for l in code:
+        t = l.strip()
+        if language == "Go":
+            if t.startswith("import ("):
+                out += _QUOTED_PATH.findall(t)
+                in_go_block = ")" not in t; continue
+            if in_go_block:
+                if t.startswith(")"):
+                    in_go_block = False
+                out += _QUOTED_PATH.findall(t); continue
+            if t.startswith("import "):
+                out += _QUOTED_PATH.findall(t)
+        elif language in ("JavaScript", "TypeScript"):
+            if re.search(r"^\s*import\b|\brequire\s*\(|\bimport\s*\(|\bfrom\s+[\"'`]", l):
+                out += _QUOTED_PATH.findall(l)
+        elif language == "Java":
+            m = re.match(r"\s*import\s+(?:static\s+)?([\w.*]+)", l)
+            if m:
+                out.append(m.group(1))
+        elif language == "Rust":
+            m = re.match(r"\s*(?:pub\s+)?(?:use|extern\s+crate)\s+([^;{]+)", l)
+            if m:
+                out.append(m.group(1).strip())
+            out += _RUST_PATH.findall(l)  # fully qualified inline paths: ed25519_dalek::SigningKey
+        elif language in ("C", "C++", "C/C++ header"):
+            m = re.match(r"\s*#\s*include\s*[<\"]([^>\"]+)", l)
+            if m:
+                out.append(m.group(1))
+        elif language == "C#":
+            m = re.match(r"\s*using\s+(?:static\s+)?([\w.]+)\s*;", l)
+            if m:
+                out.append(m.group(1))
+        elif language == "Ruby":
+            m = re.match(r"\s*require(?:_relative)?\s+[\"']([^\"']+)", l)
+            if m:
+                out.append(m.group(1))
+    return out
+
+
+def import_resolved(rule: str, modules: list[str]) -> bool:
+    from .rules import RULE_IMPORTS
+    rx = RULE_IMPORTS.get(rule)
+    return rx is not None and any(re.search(rx, m, re.I) for m in modules)
+
 
 # ------------------------------------------------------------------ context: already-hybrid and wire identifiers
 
@@ -319,7 +466,7 @@ def enclosing_symbols(text: str, language: str, cls=None):
 
 # ------------------------------------------------------------------ annotate an inventory's findings
 
-def _line_evidence(f, line, row, rx):
+def _line_evidence(f, line, row, rx, args=frozenset()):
     if f.get("source") == "ast":
         return ["ast_call_resolved", "code", "syntactic_match"], []
     if row is None:
@@ -328,11 +475,12 @@ def _line_evidence(f, line, row, rx):
     if "c" in kinds or not kinds:
         return ["code", "syntactic_match"], []
     if "s" in kinds:
-        return ["syntactic_match"], ["string_literal"]
+        ev = ["syntactic_match"] + (["call_argument"] if rx and any(m.start() in args for m in rx.finditer(line)) else [])
+        return ev, ["string_literal"]
     return ["syntactic_match"], ["comment"]
 
 
-def annotate(root: str, findings: list, rule_regex: dict) -> list:
+def annotate(root: str, findings: list, rule_regex: dict, cache: dict | None = None) -> list:
     """Add id, symbol, evidence, context_flags to each finding (in place). Detection is unchanged."""
     from .rules import LANGUAGES
     by_file: dict[str, list] = {}
@@ -340,13 +488,18 @@ def annotate(root: str, findings: list, rule_regex: dict) -> list:
         by_file.setdefault(f["file"], []).append(f)
     for rel, fs in by_file.items():
         language = fs[0].get("language") or LANGUAGES.get(os.path.splitext(rel)[1].lower(), "")
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="ignore") as fh:
-                text = fh.read()
-        except OSError:
-            text = ""
+        if cache and rel in cache:
+            text, cls = cache[rel]
+        else:
+            try:
+                with open(os.path.join(root, rel), encoding="utf-8", errors="ignore") as fh:
+                    text = fh.read()
+            except OSError:
+                text = ""
+            cls = classify(text, language)
         lines = text.splitlines()
-        cls = classify(text, language)
+        modules = import_modules(text, language, cls)
+        argmask = call_arg_mask(lines, cls) if cls is not None else None
         syms = enclosing_symbols(text, language, cls)
         pq = _pq_scopes(lines, cls, syms) if cls is not None else {}
         seen: dict[tuple, int] = {}
@@ -360,16 +513,22 @@ def annotate(root: str, findings: list, rule_regex: dict) -> list:
             path = rel.replace("\\", "/")
             key = (f["rule"], path, symbol, text_key)
             ordinal = seen.get(key, 0); seen[key] = ordinal + 1
-            evidence, flags = _line_evidence(f, line, row, rule_regex.get(f["rule"]))
+            args = argmask[ln - 1] if argmask is not None and 0 < ln <= len(argmask) else frozenset()
+            evidence, flags = _line_evidence(f, line, row, rule_regex.get(f["rule"]), args)
             if is_test_path(path):
                 flags = flags + ["test"]
             if f["rule"] in HYBRID_RULES and "comment" not in flags and is_already_hybrid(symbol, pq):
                 flags = flags + ["already_hybrid"]
             if _wire_match(line, row, rule_regex.get(f["rule"])):
                 flags = flags + ["wire_identifier"]
+            if f.get("source") == "ast" or import_resolved(f["rule"], modules):
+                evidence = sorted(set(evidence) | {"import_resolved"})
+            elif "comment" not in flags:
+                flags = flags + ["unresolved_import"]
             f["id"] = finding_id(f["rule"], path, symbol, text_key, ordinal)
             f["symbol"] = symbol
             f["matched_text"] = text_key
             f["evidence"] = evidence
             f["context_flags"] = sorted(flags)
+            f["confidence"] = confidence(evidence, flags)
     return findings

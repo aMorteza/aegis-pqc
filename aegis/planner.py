@@ -1,8 +1,9 @@
+from .findings import ranked
 from .standards import select
 def plan(inventory):
     steps=[]
     for alg,count in inventory["by_algorithm"].items():
-        match=[f for f in inventory["findings"] if f["algorithm"]==alg]
+        match=[f for f in ranked(inventory["findings"]) if f["algorithm"]==alg]
         axes=[]
         if any(f["harvest_now_decrypt_later"] for f in match): axes.append("HNDL")
         if any(f.get("tnfl_horizon")=="long-lived" for f in match): axes.append("TNFL-long-lived")

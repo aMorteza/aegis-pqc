@@ -1,9 +1,10 @@
 """Dependency Mapper worker: groups findings into modules, ranks blast radius."""
 import os
 from collections import defaultdict
+from .findings import ranked as _ranked
 def map_dependencies(inventory):
     modules=defaultdict(lambda: {"files":set(),"algorithms":set(),"findings":0,"hndl":0,"max_severity":0})
-    for f in inventory["findings"]:
+    for f in _ranked(inventory["findings"]):  # confirmed, non-test findings only
         mod=os.path.dirname(f["file"]) or "(root)"
         m=modules[mod]; m["files"].add(f["file"]); m["algorithms"].add(f["algorithm"])
         m["findings"]+=1; m["hndl"]+= 1 if f["harvest_now_decrypt_later"] else 0
