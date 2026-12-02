@@ -1,0 +1,8 @@
+{
+  "_comment": "Gate for `aegis bench-scanner --gate`. production_rules is deliberately empty: no rule of today's regex scanner is promoted. Promote a rule only after it holds precision >= threshold on this corpus. Recall regression is label-level against `baseline`.",
+  "precision_threshold": 0.95,
+  "production_rules": [],
+  "rule_thresholds": {},
+  "recall_regression": true,
+  "baseline": "bench/scanner-baseline.json"
+}

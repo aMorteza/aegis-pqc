@@ -1,0 +1,2377 @@
+{
+  "corpus_digest": "f13efbfb7c56a8c04ee8dc48206ba4b508057df99ded54a19280aa742f56e563",
+  "detected": {
+    "AES_WEAK_ECB": [
+      "java/src/main/java/com/example/settle/VaultCipher.java#AES_WEAK_ECB.call.1",
+      "python/app/storage_cipher.py#AES_WEAK_ECB.call.1",
+      "python/app/storage_cipher.py#AES_WEAK_ECB.call.3",
+      "typescript/src/cipher.ts#AES_WEAK_ECB.call.1"
+    ],
+    "DSA_DH": [
+      "java/src/main/java/com/example/settle/Keys.java#DSA_DH.call.1",
+      "typescript/src/keys.ts#DSA_DH.call.1"
+    ],
+    "ECDH_X25519": [
+      "go/internal/keys/keys.go#ECDH_X25519.call.1",
+      "go/internal/keys/keys.go#ECDH_X25519.call.2",
+      "java/src/main/java/com/example/settle/Keys.java#ECDH_X25519.call.1",
+      "python/app/identity.py#ECDH_X25519.import.1",
+      "python/app/keys.py#ECDH_X25519.import.1",
+      "rust/src/keys.rs#ECDH_X25519.import.1",
+      "typescript/src/keys.ts#ECDH_X25519.call.3"
+    ],
+    "ECDSA": [
+      "go/internal/keys/keys.go#ECDSA.call.1",
+      "go/internal/keys/keys.go#ECDSA.call.2",
+      "go/internal/keys/keys.go#ECDSA.import.1",
+      "go/internal/keys/keys.go#ECDSA.type_use.1",
+      "go/internal/keys/keys.go#ECDSA.type_use.2",
+      "java/src/main/java/com/example/settle/Keys.java#ECDSA.call.2",
+      "java/src/main/java/com/example/settle/Keys.java#ECDSA.call.3",
+      "python/app/keys.py#ECDSA.call.1",
+      "python/app/keys.py#ECDSA.call.2",
+      "rust/src/keys.rs#ECDSA.import.1",
+      "rust/src/keys.rs#ECDSA.type_use.1"
+    ],
+    "ED25519": [
+      "go/internal/keys/keys.go#ED25519.call.1",
+      "go/internal/keys/keys.go#ED25519.import.1",
+      "go/internal/keys/keys.go#ED25519.type_use.1",
+      "go/internal/keys/keys_test.go#ED25519.call.1",
+      "go/internal/keys/keys_test.go#ED25519.call.2",
+      "go/internal/keys/keys_test.go#ED25519.call.3",
+      "go/internal/keys/keys_test.go#ED25519.import.1",
+      "go/internal/signer/signer.go#ED25519.wrapper_call.1",
+      "java/src/main/java/com/example/settle/Identity.java#ED25519.call.1",
+      "java/src/main/java/com/example/settle/Keys.java#ED25519.call.1",
+      "java/src/test/java/com/example/settle/KeysTest.java#ED25519.call.1",
+      "python/app/identity.py#ED25519.call.1",
+      "python/app/identity.py#ED25519.import.1",
+      "python/app/keys.py#ED25519.call.1",
+      "python/app/keys.py#ED25519.import.1",
+      "rust/src/keys.rs#ED25519.import.1",
+      "rust/tests/keys_test.rs#ED25519.import.1",
+      "typescript/src/identity.ts#ED25519.call.1",
+      "typescript/src/keys.ts#ED25519.call.1"
+    ],
+    "JWT_CLASSICAL": [
+      "go/internal/token/token.go#JWT_CLASSICAL.call.1",
+      "go/internal/token/token.go#JWT_CLASSICAL.call.2",
+      "java/src/main/java/com/example/settle/Tokens.java#JWT_CLASSICAL.call.1",
+      "java/src/main/java/com/example/settle/Tokens.java#JWT_CLASSICAL.import.1",
+      "java/src/main/java/com/example/settle/Tokens.java#JWT_CLASSICAL.import.2",
+      "python/app/tokens.py#JWT_CLASSICAL.call.1",
+      "python/app/tokens.py#JWT_CLASSICAL.call.2",
+      "rust/src/token.rs#JWT_CLASSICAL.call.2",
+      "rust/src/token.rs#JWT_CLASSICAL.call.3",
+      "rust/src/token.rs#JWT_CLASSICAL.import.1",
+      "typescript/src/__tests__/token.test.ts#JWT_CLASSICAL.import.1",
+      "typescript/src/token.ts#JWT_CLASSICAL.call.1",
+      "typescript/src/token.ts#JWT_CLASSICAL.call.2",
+      "typescript/src/token.ts#JWT_CLASSICAL.call.3",
+      "typescript/src/token.ts#JWT_CLASSICAL.call.4",
+      "typescript/src/token.ts#JWT_CLASSICAL.import.1"
+    ],
+    "RSA_KEYGEN": [
+      "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.call.1",
+      "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.call.4",
+      "python/app/keys.py#RSA_KEYGEN.call.1",
+      "python/tests/test_keys.py#RSA_KEYGEN.call.1",
+      "rust/src/keys.rs#RSA_KEYGEN.import.1",
+      "rust/src/signer.rs#RSA_KEYGEN.import.1",
+      "typescript/src/keys.ts#RSA_KEYGEN.call.1",
+      "typescript/src/keys.ts#RSA_KEYGEN.call.2"
+    ],
+    "SHA1_MD5": [
+      "java/src/main/java/com/example/settle/Hashing.java#SHA1_MD5.call.1",
+      "python/app/hashing.py#SHA1_MD5.call.1",
+      "python/app/hashing.py#SHA1_MD5.call.2",
+      "python/app/legacy.py#SHA1_MD5.call.1"
+    ],
+    "TLS_CLASSICAL": [
+      "go/internal/tlsx/server.go#TLS_CLASSICAL.call.1",
+      "go/internal/tlsx/server.go#TLS_CLASSICAL.call.2",
+      "go/internal/tlsx/server.go#TLS_CLASSICAL.call.3",
+      "go/internal/tlsx/server.go#TLS_CLASSICAL.import.1",
+      "go/internal/tlsx/server.go#TLS_CLASSICAL.type_use.1",
+      "go/internal/tlsx/server.go#TLS_CLASSICAL.type_use.2",
+      "go/internal/tlsx/server.go#TLS_CLASSICAL.type_use.3",
+      "java/src/main/java/com/example/settle/TlsConfig.java#TLS_CLASSICAL.call.1",
+      "python/app/net.py#TLS_CLASSICAL.call.2",
+      "python/app/net.py#TLS_CLASSICAL.type_use.1",
+      "rust/src/tls.rs#TLS_CLASSICAL.import.1",
+      "rust/src/tls.rs#TLS_CLASSICAL.import.2",
+      "typescript/src/tls.ts#TLS_CLASSICAL.call.1",
+      "typescript/src/tls.ts#TLS_CLASSICAL.call.2",
+      "typescript/src/tls.ts#TLS_CLASSICAL.import.2"
+    ],
+    "X509": [
+      "go/internal/tlsx/server.go#X509.call.1",
+      "go/internal/tlsx/server.go#X509.call.3",
+      "go/internal/tlsx/server.go#X509.import.1",
+      "go/internal/tlsx/server.go#X509.type_use.1",
+      "java/src/main/java/com/example/settle/TlsConfig.java#X509.call.2",
+      "java/src/main/java/com/example/settle/TlsConfig.java#X509.import.2",
+      "java/src/main/java/com/example/settle/TlsConfig.java#X509.type_use.1",
+      "python/app/net.py#X509.call.1",
+      "python/app/net.py#X509.import.1",
+      "python/app/pinning.py#X509.call.1",
+      "python/app/pinning.py#X509.import.1",
+      "rust/src/tls.rs#X509.call.1",
+      "typescript/src/tls.ts#X509.call.1",
+      "typescript/src/tls.ts#X509.import.1"
+    ]
+  },
+  "false_positives": [
+    {
+      "label": "go/internal/hashx/hash.go#SHA1_MD5.comment.1",
+      "line": 21,
+      "path": "go/internal/hashx/hash.go",
+      "pattern": "comment",
+      "rule": "SHA1_MD5",
+      "snippet": "// SHA-1 here is for git compatibility, not authentication."
+    },
+    {
+      "label": "go/internal/keys/keys.go#RSA_KEYGEN.comment.1",
+      "line": 2,
+      "path": "go/internal/keys/keys.go",
+      "pattern": "comment",
+      "rule": "RSA_KEYGEN",
+      "snippet": "// Note: the RSA path is deprecated; see ADR-0042."
+    },
+    {
+      "label": "go/internal/keys/keys.go#ECDSA.comment.1",
+      "line": 29,
+      "path": "go/internal/keys/keys.go",
+      "pattern": "comment",
+      "rule": "ECDSA",
+      "snippet": "// SignECDSA returns an ASN.1 DER signature, as ECDSA verifiers expect."
+    },
+    {
+      "label": "go/internal/keys/keys_test.go#ED25519.identifier.1",
+      "line": 8,
+      "path": "go/internal/keys/keys_test.go",
+      "pattern": "identifier",
+      "rule": "ED25519",
+      "snippet": "func TestEd25519Roundtrip(t *testing.T) {"
+    },
+    {
+      "label": "go/internal/legacy/legacy.go#ECDH_X25519.comment.1",
+      "line": 25,
+      "path": "go/internal/legacy/legacy.go",
+      "pattern": "comment",
+      "rule": "ECDH_X25519",
+      "snippet": "// x25519 session keys rotate daily; see the runbook."
+    },
+    {
+      "label": "go/internal/legacy/legacy.go#X509.string_literal.1",
+      "line": 30,
+      "path": "go/internal/legacy/legacy.go",
+      "pattern": "string_literal",
+      "rule": "X509",
+      "snippet": "const certDir = \"/etc/settle/x509\""
+    },
+    {
+      "label": "go/internal/report/report.go#RSA_KEYGEN.comment.1",
+      "line": 10,
+      "path": "go/internal/report/report.go",
+      "pattern": "comment",
+      "rule": "RSA_KEYGEN",
+      "snippet": "// regions maps codes used by the finance team; RSA is South Africa."
+    },
+    {
+      "label": "go/internal/report/report.go#RSA_KEYGEN.unrelated_word.1",
+      "line": 11,
+      "path": "go/internal/report/report.go",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "var regions = map[string]string{\"RSA\": \"Republic of South Africa\", \"UAE\": \"United Arab Emirates\"}"
+    },
+    {
+      "label": "go/internal/report/report.go#JWT_CLASSICAL.unrelated_word.1",
+      "line": 13,
+      "path": "go/internal/report/report.go",
+      "pattern": "unrelated_word",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "const thumbRES256 = 256"
+    },
+    {
+      "label": "go/internal/report/report.go#TLS_CLASSICAL.identifier.1",
+      "line": 15,
+      "path": "go/internal/report/report.go",
+      "pattern": "identifier",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "var tlsRetryLimit = 3"
+    },
+    {
+      "label": "go/internal/report/report.go#DSA_DH.unrelated_word.1",
+      "line": 19,
+      "path": "go/internal/report/report.go",
+      "pattern": "unrelated_word",
+      "rule": "DSA_DH",
+      "snippet": "func LoadModule(name string) error { return exec.Command(\"modprobe\", name).Run() }"
+    },
+    {
+      "label": "go/internal/report/report.go#TLS_CLASSICAL.log_message.1",
+      "line": 21,
+      "path": "go/internal/report/report.go",
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "func Summarize(n int) { log.Printf(\"tls handshake retries: %d\", n) }"
+    },
+    {
+      "label": "go/internal/report/report.go#TLS_CLASSICAL.unrelated_word.1",
+      "line": 23,
+      "path": "go/internal/report/report.go",
+      "pattern": "unrelated_word",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "func RtlsBeacons() []string { return []string{\"rtls-01\", \"rtls-02\"} }"
+    },
+    {
+      "label": "go/internal/report/report.go#ECDSA.comment.1",
+      "line": 25,
+      "path": "go/internal/report/report.go",
+      "pattern": "comment",
+      "rule": "ECDSA",
+      "snippet": "// TODO: drop ecdsa once ML-DSA lands everywhere."
+    },
+    {
+      "label": "go/internal/report/report.go#ED25519.string_literal.1",
+      "line": 26,
+      "path": "go/internal/report/report.go",
+      "pattern": "string_literal",
+      "rule": "ED25519",
+      "snippet": "func Describe() string { return fmt.Sprintf(\"receipts are signed with %s\", \"Ed25519\") }"
+    },
+    {
+      "label": "go/internal/tlsx/server.go#TLS_CLASSICAL.identifier.1",
+      "line": 1,
+      "path": "go/internal/tlsx/server.go",
+      "pattern": "identifier",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "package tlsx"
+    },
+    {
+      "label": "go/internal/tlsx/server.go#TLS_CLASSICAL.log_message.1",
+      "line": 35,
+      "path": "go/internal/tlsx/server.go",
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "log.Printf(\"tls: serving on %s\", addr)"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Hashing.java#SHA1_MD5.comment.1",
+      "line": 18,
+      "path": "java/src/main/java/com/example/settle/Hashing.java",
+      "pattern": "comment",
+      "rule": "SHA1_MD5",
+      "snippet": "// SHA-1 is retained for git object ids only."
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Identity.java#ECDH_X25519.string_literal.1",
+      "line": 10,
+      "path": "java/src/main/java/com/example/settle/Identity.java",
+      "pattern": "string_literal",
+      "rule": "ECDH_X25519",
+      "snippet": "static final String KEX_NOTE = \"ECDH keys are ephemeral\";"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Identity.java#X509.string_literal.1",
+      "line": 11,
+      "path": "java/src/main/java/com/example/settle/Identity.java",
+      "pattern": "string_literal",
+      "rule": "X509",
+      "snippet": "static final String CERT_DIR = \"/etc/settle/x509\";"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Identity.java#ECDSA.call.1",
+      "line": 16,
+      "path": "java/src/main/java/com/example/settle/Identity.java",
+      "pattern": "wrong_rule",
+      "rule": "X509",
+      "snippet": "return KeyFactory.getInstance(\"EC\").generatePublic(new X509EncodedKeySpec(der));"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Identity.java#ECDH_X25519.comment.1",
+      "line": 23,
+      "path": "java/src/main/java/com/example/settle/Identity.java",
+      "pattern": "comment",
+      "rule": "ECDH_X25519",
+      "snippet": "// X25519 is negotiated by the JSSE provider, not in this class."
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Identity.java#ECDH_X25519.log_message.1",
+      "line": 25,
+      "path": "java/src/main/java/com/example/settle/Identity.java",
+      "pattern": "log_message",
+      "rule": "ECDH_X25519",
+      "snippet": "LOG.fine(\"x25519 rekey complete\");"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.docstring.1",
+      "line": 9,
+      "path": "java/src/main/java/com/example/settle/Keys.java",
+      "pattern": "docstring",
+      "rule": "RSA_KEYGEN",
+      "snippet": "/** Key material for the settlement service. Previously RSA-only (see ADR-0042). */"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.string_literal.1",
+      "line": 16,
+      "path": "java/src/main/java/com/example/settle/Keys.java",
+      "pattern": "string_literal",
+      "rule": "RSA_KEYGEN",
+      "snippet": "if (g.getProvider() == null) throw new IllegalStateException(\"RSA provider missing\");"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#RSA_KEYGEN.comment.1",
+      "line": 9,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "comment",
+      "rule": "RSA_KEYGEN",
+      "snippet": "// Region code RSA = Republic of South Africa."
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#RSA_KEYGEN.unrelated_word.1",
+      "line": 10,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "static final Map<String, String> REGIONS = Map.of(\"RSA\", \"Republic of South Africa\");"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#JWT_CLASSICAL.unrelated_word.1",
+      "line": 11,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "unrelated_word",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "static final int[] THUMB_RES256 = {256, 256};"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#DSA_DH.unrelated_word.1",
+      "line": 12,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "unrelated_word",
+      "rule": "DSA_DH",
+      "snippet": "static final String EU_DSA_REPORT = \"EU DSA transparency report\";"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#TLS_CLASSICAL.identifier.1",
+      "line": 13,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "identifier",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "static int tlsRetryLimit = 3;"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#RSA_KEYGEN.unrelated_word.2",
+      "line": 17,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "static String generateUniversalLink(String slug) {"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#TLS_CLASSICAL.log_message.1",
+      "line": 22,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "LOG.info(\"TLS handshake took \" + ms + \"ms\");"
+    },
+    {
+      "label": "java/src/main/java/com/example/settle/Report.java#DSA_DH.unrelated_word.2",
+      "line": 26,
+      "path": "java/src/main/java/com/example/settle/Report.java",
+      "pattern": "unrelated_word",
+      "rule": "DSA_DH",
+      "snippet": "new ProcessBuilder(\"modprobe\", m).start();"
+    },
+    {
+      "label": "java/src/test/java/com/example/settle/KeysTest.java#ED25519.identifier.1",
+      "line": 12,
+      "path": "java/src/test/java/com/example/settle/KeysTest.java",
+      "pattern": "identifier",
+      "rule": "ED25519",
+      "snippet": "void ed25519Roundtrip() throws Exception {"
+    },
+    {
+      "label": "java/src/test/java/com/example/settle/KeysTest.java#RSA_KEYGEN.mock.1",
+      "line": 20,
+      "path": "java/src/test/java/com/example/settle/KeysTest.java",
+      "pattern": "mock",
+      "rule": "RSA_KEYGEN",
+      "snippet": "when(g.getAlgorithm()).thenReturn(\"RSA\");"
+    },
+    {
+      "label": "python/app/hashing.py#SHA1_MD5.comment.1",
+      "line": 27,
+      "path": "python/app/hashing.py",
+      "pattern": "comment",
+      "rule": "SHA1_MD5",
+      "snippet": "# MD5 is fine for cache keys but never for authentication."
+    },
+    {
+      "label": "python/app/hashing.py#SHA1_MD5.log_message.1",
+      "line": 28,
+      "path": "python/app/hashing.py",
+      "pattern": "log_message",
+      "rule": "SHA1_MD5",
+      "snippet": "log.warning(\"client offered MD5 digest auth (%s), rejecting\", offered)"
+    },
+    {
+      "label": "python/app/identity.py#ED25519.docstring.1",
+      "line": 1,
+      "path": "python/app/identity.py",
+      "pattern": "docstring",
+      "rule": "ED25519",
+      "snippet": "\"\"\"Device identity: Ed25519 today, ML-DSA after the PQC cut-over.\"\"\""
+    },
+    {
+      "label": "python/app/identity.py#X509.string_literal.1",
+      "line": 6,
+      "path": "python/app/identity.py",
+      "pattern": "string_literal",
+      "rule": "X509",
+      "snippet": "CERT_DIR = \"/etc/settle/x509\""
+    },
+    {
+      "label": "python/app/identity.py#ECDH_X25519.comment.1",
+      "line": 14,
+      "path": "python/app/identity.py",
+      "pattern": "comment",
+      "rule": "ECDH_X25519",
+      "snippet": "# ECDH shared secrets derived from this key are never logged."
+    },
+    {
+      "label": "python/app/identity.py#ECDH_X25519.string_literal.1",
+      "line": 19,
+      "path": "python/app/identity.py",
+      "pattern": "string_literal",
+      "rule": "ECDH_X25519",
+      "snippet": "return f\"peer {name} negotiated x25519\""
+    },
+    {
+      "label": "python/app/identity.py#ED25519.identifier.1",
+      "line": 22,
+      "path": "python/app/identity.py",
+      "pattern": "identifier",
+      "rule": "ED25519",
+      "snippet": "def parse_ed25519_header(header: str) -> list:"
+    },
+    {
+      "label": "python/app/keys.py#RSA_KEYGEN.docstring.1",
+      "line": 3,
+      "path": "python/app/keys.py",
+      "pattern": "docstring",
+      "rule": "RSA_KEYGEN",
+      "snippet": "Historically this module used RSA everywhere; see ADR-0042 for the move to"
+    },
+    {
+      "label": "python/app/keys.py#any.docstring.1",
+      "line": 4,
+      "path": "python/app/keys.py",
+      "pattern": "docstring",
+      "rule": "ECDSA",
+      "snippet": "hybrid ML-DSA. This docstring mentions ECDSA and Ed25519 for context only."
+    },
+    {
+      "label": "python/app/keys.py#RSA_KEYGEN.string_literal.1",
+      "line": 20,
+      "path": "python/app/keys.py",
+      "pattern": "string_literal",
+      "rule": "RSA_KEYGEN",
+      "snippet": "raise ValueError(\"RSA keys below 2048 bits are rejected\")"
+    },
+    {
+      "label": "python/app/net.py#TLS_CLASSICAL.unrelated_word.1",
+      "line": 5,
+      "path": "python/app/net.py",
+      "pattern": "unrelated_word",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "import tlsh"
+    },
+    {
+      "label": "python/app/net.py#TLS_CLASSICAL.identifier.1",
+      "line": 9,
+      "path": "python/app/net.py",
+      "pattern": "identifier",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "TLS_RETRY_LIMIT = 3"
+    },
+    {
+      "label": "python/app/net.py#TLS_CLASSICAL.comment.1",
+      "line": 25,
+      "path": "python/app/net.py",
+      "pattern": "comment",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "# mTLS is terminated at the sidecar; this only does client auth of the server."
+    },
+    {
+      "label": "python/app/net.py#TLS_CLASSICAL.log_message.1",
+      "line": 28,
+      "path": "python/app/net.py",
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "log.info(\"tls handshake with %s complete\", host)"
+    },
+    {
+      "label": "python/app/net.py#TLS_CLASSICAL.unrelated_word.2",
+      "line": 38,
+      "path": "python/app/net.py",
+      "pattern": "unrelated_word",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "return tlsh.diff(tlsh.hash(sample_a), tlsh.hash(sample_b))"
+    },
+    {
+      "label": "python/app/net.py#TLS_CLASSICAL.unrelated_word.3",
+      "line": 41,
+      "path": "python/app/net.py",
+      "pattern": "unrelated_word",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "def rtls_beacon_ids(site) -> list:"
+    },
+    {
+      "label": "python/app/net.py#TLS_CLASSICAL.unrelated_word.4",
+      "line": 42,
+      "path": "python/app/net.py",
+      "pattern": "unrelated_word",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "return [b.id for b in site.rtls_beacons]"
+    },
+    {
+      "label": "python/app/reporting.py#RSA_KEYGEN.unrelated_word.1",
+      "line": 7,
+      "path": "python/app/reporting.py",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "COUNTRY_NAMES = {\"RSA\": \"Republic of South Africa\", \"USA\": \"United States\"}"
+    },
+    {
+      "label": "python/app/reporting.py#DSA_DH.unrelated_word.1",
+      "line": 8,
+      "path": "python/app/reporting.py",
+      "pattern": "unrelated_word",
+      "rule": "DSA_DH",
+      "snippet": "EU_DSA_REPORT = \"EU DSA transparency report\""
+    },
+    {
+      "label": "python/app/reporting.py#JWT_CLASSICAL.unrelated_word.1",
+      "line": 9,
+      "path": "python/app/reporting.py",
+      "pattern": "unrelated_word",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "THUMB_RES256 = (256, 256)"
+    },
+    {
+      "label": "python/app/reporting.py#ECDSA.unrelated_word.1",
+      "line": 10,
+      "path": "python/app/reporting.py",
+      "pattern": "unrelated_word",
+      "rule": "ECDSA",
+      "snippet": "P256_SKU = \"P256-BLK\""
+    },
+    {
+      "label": "python/app/reporting.py#RSA_KEYGEN.unrelated_word.2",
+      "line": 14,
+      "path": "python/app/reporting.py",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "def generate_universal_link(slug: str) -> str:"
+    },
+    {
+      "label": "python/app/reporting.py#RSA_KEYGEN.unrelated_word.3",
+      "line": 18,
+      "path": "python/app/reporting.py",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "def generate_conversation_id(seq: int) -> str:"
+    },
+    {
+      "label": "python/app/reporting.py#DSA_DH.unrelated_word.2",
+      "line": 23,
+      "path": "python/app/reporting.py",
+      "pattern": "unrelated_word",
+      "rule": "DSA_DH",
+      "snippet": "subprocess.run([\"modprobe\", name], check=True)"
+    },
+    {
+      "label": "python/app/reporting.py#RSA_KEYGEN.log_message.1",
+      "line": 27,
+      "path": "python/app/reporting.py",
+      "pattern": "log_message",
+      "rule": "RSA_KEYGEN",
+      "snippet": "log.info(\"RSA Conference travel budget: %s\", rows)"
+    },
+    {
+      "label": "python/app/reporting.py#ECDSA.comment.1",
+      "line": 28,
+      "path": "python/app/reporting.py",
+      "pattern": "comment",
+      "rule": "ECDSA",
+      "snippet": "# TODO(ops): rotate the ECDSA keys before Q3"
+    },
+    {
+      "label": "python/app/storage_cipher.py#AES_WEAK_ECB.unrelated_word.1",
+      "line": 4,
+      "path": "python/app/storage_cipher.py",
+      "pattern": "unrelated_word",
+      "rule": "AES_WEAK_ECB",
+      "snippet": "MAESTRO_ECB_RATES_URL = \"https://rates.example.org/ecb/daily\""
+    },
+    {
+      "label": "python/app/storage_cipher.py#AES_WEAK_ECB.comment.1",
+      "line": 23,
+      "path": "python/app/storage_cipher.py",
+      "pattern": "comment",
+      "rule": "AES_WEAK_ECB",
+      "snippet": "# Do not use AES in ECB mode here: identical blocks leak structure."
+    },
+    {
+      "label": "python/app/tokens.py#JWT_CLASSICAL.comment.1",
+      "line": 23,
+      "path": "python/app/tokens.py",
+      "pattern": "comment",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "# tokens used to be HS256; RS256 is the current default"
+    },
+    {
+      "label": "python/app/tokens.py#JWT_CLASSICAL.string_literal.1",
+      "line": 24,
+      "path": "python/app/tokens.py",
+      "pattern": "string_literal",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "return f\"{token_type} tokens are signed with ES256 by the auth service\""
+    },
+    {
+      "label": "rust/src/keys.rs#RSA_KEYGEN.comment.1",
+      "line": 1,
+      "path": "rust/src/keys.rs",
+      "pattern": "comment",
+      "rule": "RSA_KEYGEN",
+      "snippet": "//! Signing identities. The old `ring` RSA path was removed in 2024."
+    },
+    {
+      "label": "rust/src/legacy.rs#ECDH_X25519.comment.1",
+      "line": 4,
+      "path": "rust/src/legacy.rs",
+      "pattern": "comment",
+      "rule": "ECDH_X25519",
+      "snippet": "// X25519 shared secrets are zeroized on drop by the dalek types."
+    },
+    {
+      "label": "rust/src/legacy.rs#X509.string_literal.1",
+      "line": 5,
+      "path": "rust/src/legacy.rs",
+      "pattern": "string_literal",
+      "rule": "X509",
+      "snippet": "pub const X509_DIR: &str = \"/etc/settle/x509\";"
+    },
+    {
+      "label": "rust/src/legacy.rs#ECDH_X25519.log_message.1",
+      "line": 14,
+      "path": "rust/src/legacy.rs",
+      "pattern": "log_message",
+      "rule": "ECDH_X25519",
+      "snippet": "log::info!(\"x25519 rekey with {peer} after {ecdh_rounds} rounds\");"
+    },
+    {
+      "label": "rust/src/legacy.rs#ECDSA.comment.1",
+      "line": 17,
+      "path": "rust/src/legacy.rs",
+      "pattern": "comment",
+      "rule": "ECDSA",
+      "snippet": "// ECDSA verification moved to the gateway in 2025."
+    },
+    {
+      "label": "rust/src/report.rs#RSA_KEYGEN.unrelated_word.1",
+      "line": 2,
+      "path": "rust/src/report.rs",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "pub const REGIONS: [(&str, &str); 2] = [(\"RSA\", \"Republic of South Africa\"), (\"UAE\", \"United Arab Emirates\")];"
+    },
+    {
+      "label": "rust/src/report.rs#JWT_CLASSICAL.unrelated_word.1",
+      "line": 3,
+      "path": "rust/src/report.rs",
+      "pattern": "unrelated_word",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "pub const THUMB_RES256: (u32, u32) = (256, 256);"
+    },
+    {
+      "label": "rust/src/report.rs#TLS_CLASSICAL.unrelated_word.1",
+      "line": 5,
+      "path": "rust/src/report.rs",
+      "pattern": "unrelated_word",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "pub struct RtlsBeacon {"
+    },
+    {
+      "label": "rust/src/report.rs#RSA_KEYGEN.unrelated_word.2",
+      "line": 9,
+      "path": "rust/src/report.rs",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "pub fn generate_universal_link(slug: &str) -> String {"
+    },
+    {
+      "label": "rust/src/report.rs#DSA_DH.unrelated_word.1",
+      "line": 14,
+      "path": "rust/src/report.rs",
+      "pattern": "unrelated_word",
+      "rule": "DSA_DH",
+      "snippet": "std::process::Command::new(\"modprobe\").arg(name).status()"
+    },
+    {
+      "label": "rust/src/report.rs#TLS_CLASSICAL.log_message.1",
+      "line": 18,
+      "path": "rust/src/report.rs",
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "log::warn!(\"tls handshake retries: {n}\");"
+    },
+    {
+      "label": "rust/src/report.rs#ED25519.comment.1",
+      "line": 21,
+      "path": "rust/src/report.rs",
+      "pattern": "comment",
+      "rule": "ED25519",
+      "snippet": "// Ed25519 to ML-DSA migration is tracked in PQC-12."
+    },
+    {
+      "label": "rust/src/report.rs#ECDSA.string_literal.1",
+      "line": 23,
+      "path": "rust/src/report.rs",
+      "pattern": "string_literal",
+      "rule": "ECDSA",
+      "snippet": "\"receipts are signed with ECDSA P-256 by the upstream service\""
+    },
+    {
+      "label": "rust/src/tls.rs#TLS_CLASSICAL.log_message.1",
+      "line": 15,
+      "path": "rust/src/tls.rs",
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "log::debug!(\"rustls client config ready\");"
+    },
+    {
+      "label": "rust/src/tls.rs#TLS_CLASSICAL.comment.1",
+      "line": 25,
+      "path": "rust/src/tls.rs",
+      "pattern": "comment",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "// TLS 1.2 fallback was removed after the 2025 audit."
+    },
+    {
+      "label": "rust/tests/keys_test.rs#ED25519.identifier.1",
+      "line": 4,
+      "path": "rust/tests/keys_test.rs",
+      "pattern": "identifier",
+      "rule": "ED25519",
+      "snippet": "fn ed25519_roundtrip() {"
+    },
+    {
+      "label": "typescript/src/__tests__/token.test.ts#JWT_CLASSICAL.mock.1",
+      "line": 4,
+      "path": "typescript/src/__tests__/token.test.ts",
+      "pattern": "mock",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "jest.mock(\"jsonwebtoken\");"
+    },
+    {
+      "label": "typescript/src/__tests__/token.test.ts#JWT_CLASSICAL.string_literal.1",
+      "line": 6,
+      "path": "typescript/src/__tests__/token.test.ts",
+      "pattern": "string_literal",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "test(\"issues RS256 tokens\", () => {"
+    },
+    {
+      "label": "typescript/src/__tests__/token.test.ts#JWT_CLASSICAL.mock.2",
+      "line": 7,
+      "path": "typescript/src/__tests__/token.test.ts",
+      "pattern": "mock",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "(jwt.sign as jest.Mock).mockReturnValue(\"t\");"
+    },
+    {
+      "label": "typescript/src/hash.ts#SHA1_MD5.comment.1",
+      "line": 9,
+      "path": "typescript/src/hash.ts",
+      "pattern": "comment",
+      "rule": "SHA1_MD5",
+      "snippet": "// MD5 is kept for S3 ETag compatibility only."
+    },
+    {
+      "label": "typescript/src/identity.ts#ECDH_X25519.comment.1",
+      "line": 14,
+      "path": "typescript/src/identity.ts",
+      "pattern": "comment",
+      "rule": "ECDH_X25519",
+      "snippet": "// x25519 keys are ephemeral; nothing here persists them."
+    },
+    {
+      "label": "typescript/src/identity.ts#ED25519.log_message.1",
+      "line": 16,
+      "path": "typescript/src/identity.ts",
+      "pattern": "log_message",
+      "rule": "ED25519",
+      "snippet": "console.debug(\"ed25519 device key loaded\");"
+    },
+    {
+      "label": "typescript/src/keys.ts#any.comment.1",
+      "line": 23,
+      "path": "typescript/src/keys.ts",
+      "pattern": "comment",
+      "rule": "RSA_KEYGEN",
+      "snippet": "// Prefer ed25519 over RSA for new device keys."
+    },
+    {
+      "label": "typescript/src/report.ts#RSA_KEYGEN.comment.1",
+      "line": 1,
+      "path": "typescript/src/report.ts",
+      "pattern": "comment",
+      "rule": "RSA_KEYGEN",
+      "snippet": "// Reporting helpers. RSA here means the Republic of South Africa."
+    },
+    {
+      "label": "typescript/src/report.ts#RSA_KEYGEN.unrelated_word.1",
+      "line": 2,
+      "path": "typescript/src/report.ts",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "export const REGIONS: Record<string, string> = { RSA: \"Republic of South Africa\", UAE: \"United Arab Emirates\" };"
+    },
+    {
+      "label": "typescript/src/report.ts#JWT_CLASSICAL.unrelated_word.1",
+      "line": 3,
+      "path": "typescript/src/report.ts",
+      "pattern": "unrelated_word",
+      "rule": "JWT_CLASSICAL",
+      "snippet": "export const THUMB_RES256 = [256, 256] as const;"
+    },
+    {
+      "label": "typescript/src/report.ts#TLS_CLASSICAL.identifier.1",
+      "line": 4,
+      "path": "typescript/src/report.ts",
+      "pattern": "identifier",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "export const tlsRetryLimit = 3;"
+    },
+    {
+      "label": "typescript/src/report.ts#X509.string_literal.1",
+      "line": 5,
+      "path": "typescript/src/report.ts",
+      "pattern": "string_literal",
+      "rule": "X509",
+      "snippet": "export const DOCS_URL = \"https://example.org/docs/x509-overview\";"
+    },
+    {
+      "label": "typescript/src/report.ts#RSA_KEYGEN.unrelated_word.2",
+      "line": 7,
+      "path": "typescript/src/report.ts",
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN",
+      "snippet": "export function generateUniversalLink(slug: string): string {"
+    },
+    {
+      "label": "typescript/src/report.ts#TLS_CLASSICAL.log_message.1",
+      "line": 12,
+      "path": "typescript/src/report.ts",
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL",
+      "snippet": "console.info(`TLS handshake took ${ms}ms`);"
+    }
+  ],
+  "fp_by_pattern": {
+    "comment": 24,
+    "docstring": 4,
+    "identifier": 9,
+    "log_message": 12,
+    "mock": 3,
+    "string_literal": 13,
+    "unrelated_word": 29,
+    "wrong_rule": 1
+  },
+  "label_count": 431,
+  "missed": [
+    {
+      "evidence": "pem_parsed",
+      "label": "config/certs/client-ec.crt#X509.pem_parsed.1",
+      "rule_id": "X509",
+      "snippet": "-----BEGIN CERTIFICATE-----"
+    },
+    {
+      "evidence": "pem_parsed",
+      "label": "config/certs/server-rsa.crt#X509.pem_parsed.1",
+      "rule_id": "X509",
+      "snippet": "-----BEGIN CERTIFICATE-----"
+    },
+    {
+      "evidence": "config_key",
+      "label": "config/k8s-ingress.yaml#TLS_CLASSICAL.config_key.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "nginx.ingress.kubernetes.io/ssl-redirect: \"true\""
+    },
+    {
+      "evidence": "config_key",
+      "label": "config/k8s-ingress.yaml#TLS_CLASSICAL.config_key.2",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "tls:"
+    },
+    {
+      "evidence": "pem_parsed",
+      "label": "config/keys/release-signing.pub.pem#RSA_KEYGEN.pem_parsed.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "-----BEGIN PUBLIC KEY-----"
+    },
+    {
+      "evidence": "config_key",
+      "label": "config/nginx.conf#ECDH_X25519.config_key.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "ssl_ecdh_curve X25519:prime256v1;"
+    },
+    {
+      "evidence": "config_key",
+      "label": "config/nginx.conf#TLS_CLASSICAL.config_key.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "listen 443 ssl;"
+    },
+    {
+      "evidence": "config_key",
+      "label": "config/nginx.conf#TLS_CLASSICAL.config_key.2",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "ssl_certificate     /etc/nginx/certs/server-rsa.crt;"
+    },
+    {
+      "evidence": "config_key",
+      "label": "config/nginx.conf#TLS_CLASSICAL.config_key.3",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "ssl_certificate_key /etc/nginx/certs/server-rsa.key;"
+    },
+    {
+      "evidence": "config_key",
+      "label": "config/nginx.conf#TLS_CLASSICAL.config_key.4",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "ssl_protocols TLSv1.2 TLSv1.3;"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "go/go.mod#JWT_CLASSICAL.manifest_dependency.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "github.com/golang-jwt/jwt/v5 v5.2.1"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/hashx/hash.go#SHA1_MD5.call.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "s := md5.Sum(b)"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/hashx/hash.go#SHA1_MD5.call.2",
+      "rule_id": "SHA1_MD5",
+      "snippet": "h := sha1.New()"
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/hashx/hash.go#SHA1_MD5.import.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "\"crypto/md5\""
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/hashx/hash.go#SHA1_MD5.import.2",
+      "rule_id": "SHA1_MD5",
+      "snippet": "\"crypto/sha1\""
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/keys/keys.go#ECDH_X25519.import.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "\"crypto/ecdh\""
+    },
+    {
+      "evidence": "type_use",
+      "label": "go/internal/keys/keys.go#ECDH_X25519.type_use.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "func Agree(peer *ecdh.PublicKey) ([]byte, error) {"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/keys/keys.go#RSA_KEYGEN.call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return rsa.GenerateKey(rand.Reader, 3072)"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/keys/keys.go#RSA_KEYGEN.call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return rsa.SignPSS(rand.Reader, k, crypto.SHA256, d[:], nil)"
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/keys/keys.go#RSA_KEYGEN.import.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "\"crypto/rsa\""
+    },
+    {
+      "evidence": "type_use",
+      "label": "go/internal/keys/keys.go#RSA_KEYGEN.type_use.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "func NewRSA() (*rsa.PrivateKey, error) {"
+    },
+    {
+      "evidence": "type_use",
+      "label": "go/internal/keys/keys.go#RSA_KEYGEN.type_use.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "func SignRSA(k *rsa.PrivateKey, msg []byte) ([]byte, error) {"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/legacy/legacy.go#DSA_DH.call.1",
+      "rule_id": "DSA_DH",
+      "snippet": "err := dsa.GenerateParameters(&params, rand.Reader, dsa.L2048N256)"
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/legacy/legacy.go#DSA_DH.import.1",
+      "rule_id": "DSA_DH",
+      "snippet": "\"crypto/dsa\""
+    },
+    {
+      "evidence": "type_use",
+      "label": "go/internal/legacy/legacy.go#DSA_DH.type_use.1",
+      "rule_id": "DSA_DH",
+      "snippet": "var params dsa.Parameters"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/legacy/legacy.go#RSA_KEYGEN.call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return cr.GenerateKey(rand.Reader, 2048)"
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/legacy/legacy.go#RSA_KEYGEN.import.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "cr \"crypto/rsa\""
+    },
+    {
+      "evidence": "type_use",
+      "label": "go/internal/legacy/legacy.go#RSA_KEYGEN.type_use.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "func Keypair() (*cr.PrivateKey, error) {"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/legacy/legacy.go#SHA1_MD5.call.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "return h1.Sum(b)"
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/legacy/legacy.go#SHA1_MD5.import.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "h1 \"crypto/sha1\""
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "go/internal/signer/signer.go#RSA_KEYGEN.wrapper_call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "k, err := keys.NewRSA()"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "go/internal/signer/signer.go#RSA_KEYGEN.wrapper_call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return keys.SignRSA(k, msg)"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/tlsx/server.go#X509.call.2",
+      "rule_id": "X509",
+      "snippet": "pool.AppendCertsFromPEM(pem)"
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/token/token.go#JWT_CLASSICAL.import.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "\"github.com/golang-jwt/jwt/v5\""
+    },
+    {
+      "evidence": "import",
+      "label": "go/internal/token/token.go#RSA_KEYGEN.import.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "\"crypto/rsa\""
+    },
+    {
+      "evidence": "type_use",
+      "label": "go/internal/token/token.go#RSA_KEYGEN.type_use.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "func Issue(k *rsa.PrivateKey, sub string) (string, error) {"
+    },
+    {
+      "evidence": "type_use",
+      "label": "go/internal/token/token.go#RSA_KEYGEN.type_use.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "func Parse(raw string, pub *rsa.PublicKey) (*jwt.Token, error) {"
+    },
+    {
+      "evidence": "call",
+      "label": "go/internal/vault/vault.go#AES_WEAK_ECB.call.1",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "block.Encrypt(dst[i:i+aes.BlockSize], src[i:i+aes.BlockSize])"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "java/pom.xml#JWT_CLASSICAL.manifest_dependency.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "<artifactId>jjwt-api</artifactId>"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Hashing.java#SHA1_MD5.call.2",
+      "rule_id": "SHA1_MD5",
+      "snippet": "return MessageDigest.getInstance(LEGACY_ALG).digest(b);"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Identity.java#ECDSA.call.1",
+      "rule_id": "ECDSA",
+      "snippet": "return KeyFactory.getInstance(\"EC\").generatePublic(new X509EncodedKeySpec(der));"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Keys.java#DSA_DH.call.2",
+      "rule_id": "DSA_DH",
+      "snippet": "return KeyAgreement.getInstance(\"DH\");"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Keys.java#ECDH_X25519.call.2",
+      "rule_id": "ECDH_X25519",
+      "snippet": "return KeyAgreement.getInstance(\"XDH\");"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Keys.java#ECDSA.call.1",
+      "rule_id": "ECDSA",
+      "snippet": "KeyPairGenerator g = KeyPairGenerator.getInstance(\"EC\");"
+    },
+    {
+      "evidence": "import",
+      "label": "java/src/main/java/com/example/settle/Keys.java#ECDSA.import.1",
+      "rule_id": "ECDSA",
+      "snippet": "import java.security.spec.ECGenParameterSpec;"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "Signature s = Signature.getInstance(\"SHA256withRSA\");"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.call.3",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "Signature s = Signature.getInstance(\"SHA1withRSA\");"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Keys.java#SHA1_MD5.call.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "Signature s = Signature.getInstance(\"SHA1withRSA\");"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "java/src/main/java/com/example/settle/Publisher.java#RSA_KEYGEN.wrapper_call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "KeyPair kp = Keys.rsa();"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "java/src/main/java/com/example/settle/Publisher.java#RSA_KEYGEN.wrapper_call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return Keys.rsaSign(kp, data);"
+    },
+    {
+      "evidence": "import",
+      "label": "java/src/main/java/com/example/settle/TlsConfig.java#TLS_CLASSICAL.import.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "import javax.net.ssl.SSLContext;"
+    },
+    {
+      "evidence": "import",
+      "label": "java/src/main/java/com/example/settle/TlsConfig.java#TLS_CLASSICAL.import.2",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "import javax.net.ssl.SSLSocketFactory;"
+    },
+    {
+      "evidence": "type_use",
+      "label": "java/src/main/java/com/example/settle/TlsConfig.java#TLS_CLASSICAL.type_use.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "public static SSLSocketFactory factory() throws Exception {"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/TlsConfig.java#X509.call.1",
+      "rule_id": "X509",
+      "snippet": "CertificateFactory cf = CertificateFactory.getInstance(\"X.509\");"
+    },
+    {
+      "evidence": "import",
+      "label": "java/src/main/java/com/example/settle/TlsConfig.java#X509.import.1",
+      "rule_id": "X509",
+      "snippet": "import java.security.cert.CertificateFactory;"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/Tokens.java#JWT_CLASSICAL.call.2",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "return Jwts.parserBuilder().setSigningKey(pub).build().parseClaimsJws(token).getBody();"
+    },
+    {
+      "evidence": "call",
+      "label": "java/src/main/java/com/example/settle/VaultCipher.java#AES_WEAK_ECB.call.2",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "Cipher c = Cipher.getInstance(\"AES\");"
+    },
+    {
+      "evidence": "config_key",
+      "label": "java/src/main/resources/application.yml#JWT_CLASSICAL.config_key.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "algorithm: RS256"
+    },
+    {
+      "evidence": "config_key",
+      "label": "java/src/main/resources/application.yml#TLS_CLASSICAL.config_key.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "enabled: true"
+    },
+    {
+      "evidence": "config_key",
+      "label": "java/src/main/resources/application.yml#TLS_CLASSICAL.config_key.2",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "enabled-protocols: TLSv1.2,TLSv1.3"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/hashing.py#SHA1_MD5.call.3",
+      "rule_id": "SHA1_MD5",
+      "snippet": "return hmac.new(key, msg, \"sha1\").digest()"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/identity.py#ECDH_X25519.call.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "return X25519PublicKey.from_public_bytes(raw)"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/keys.py#DSA_DH.call.1",
+      "rule_id": "DSA_DH",
+      "snippet": "return dsa.generate_private_key(key_size=2048)"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/keys.py#DSA_DH.call.2",
+      "rule_id": "DSA_DH",
+      "snippet": "return dh.generate_parameters(generator=2, key_size=2048)"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/keys.py#DSA_DH.import.1",
+      "rule_id": "DSA_DH",
+      "snippet": "from cryptography.hazmat.primitives.asymmetric import dsa, dh"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/keys.py#ECDH_X25519.call.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "ours = X25519PrivateKey.generate()"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/keys.py#ECDH_X25519.call.2",
+      "rule_id": "ECDH_X25519",
+      "snippet": "return ours.exchange(peer_public)"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/keys.py#ECDSA.import.1",
+      "rule_id": "ECDSA",
+      "snippet": "from cryptography.hazmat.primitives.asymmetric import ec"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/keys.py#RSA_KEYGEN.call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/keys.py#RSA_KEYGEN.import.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "from cryptography.hazmat.primitives.asymmetric import rsa, padding"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/legacy.py#RSA_KEYGEN.call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return rsa_mod.generate_private_key(public_exponent=65537, key_size=2048)"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/legacy.py#RSA_KEYGEN.import.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "import cryptography.hazmat.primitives.asymmetric.rsa as rsa_mod"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/legacy.py#SHA1_MD5.import.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "from hashlib import md5 as _digest"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "python/app/legacy.py#X509.wrapper_call.1",
+      "rule_id": "X509",
+      "snippet": "return pinned_ca()"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/net.py#TLS_CLASSICAL.call.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "ctx = ssl.create_default_context(cafile=ca_file)"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/net.py#TLS_CLASSICAL.call.3",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "ctx.load_cert_chain(certfile=cert, keyfile=key)"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/net.py#TLS_CLASSICAL.call.4",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "conn = ctx.wrap_socket(raw, server_hostname=host)"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/net.py#TLS_CLASSICAL.import.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "import ssl"
+    },
+    {
+      "evidence": "pem_parsed",
+      "label": "python/app/pinning.py#X509.pem_parsed.1",
+      "rule_id": "X509",
+      "snippet": "-----BEGIN CERTIFICATE-----"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/storage_cipher.py#AES_WEAK_ECB.call.2",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "mode = modes.ECB()"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/tokens.py#JWT_CLASSICAL.call.3",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "client = PyJWKClient(jwks_url)"
+    },
+    {
+      "evidence": "call",
+      "label": "python/app/tokens.py#JWT_CLASSICAL.call.4",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "key = client.get_signing_key_from_jwt(token).key"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/tokens.py#JWT_CLASSICAL.import.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "import jwt"
+    },
+    {
+      "evidence": "import",
+      "label": "python/app/tokens.py#JWT_CLASSICAL.import.2",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "from jwt import PyJWKClient"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "python/app/uploader.py#ED25519.wrapper_call.1",
+      "rule_id": "ED25519",
+      "snippet": "return keymod.new_device_identity()"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "python/app/uploader.py#RSA_KEYGEN.wrapper_call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "key = new_signing_key()"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "python/app/uploader.py#RSA_KEYGEN.wrapper_call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return sign_blob(key, artifact)"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "python/requirements.txt#ECDSA.manifest_dependency.1",
+      "rule_id": "ECDSA",
+      "snippet": "ecdsa==0.19.0"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "python/requirements.txt#JWT_CLASSICAL.manifest_dependency.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "PyJWT[crypto]==2.9.0"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "python/requirements.txt#RSA_KEYGEN.manifest_dependency.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "rsa==4.9"
+    },
+    {
+      "evidence": "import",
+      "label": "python/tests/test_keys.py#RSA_KEYGEN.import.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "from cryptography.hazmat.primitives.asymmetric import rsa"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "python/tests/test_keys.py#RSA_KEYGEN.wrapper_call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "assert keys.sign_blob(key, b\"payload\")"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#AES_WEAK_ECB.manifest_dependency.1",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "ecb = \"0.1\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#ECDH_X25519.manifest_dependency.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "x25519-dalek = \"2\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#ECDSA.manifest_dependency.1",
+      "rule_id": "ECDSA",
+      "snippet": "p256 = { version = \"0.13\", features = [\"ecdsa\"] }"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#ED25519.manifest_dependency.1",
+      "rule_id": "ED25519",
+      "snippet": "ed25519-dalek = \"2\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#JWT_CLASSICAL.manifest_dependency.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "jsonwebtoken = \"9\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#RSA_KEYGEN.manifest_dependency.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "rsa = \"0.9\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#SHA1_MD5.manifest_dependency.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "md-5 = \"0.10\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#SHA1_MD5.manifest_dependency.2",
+      "rule_id": "SHA1_MD5",
+      "snippet": "sha1 = \"0.10\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#TLS_CLASSICAL.manifest_dependency.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "rustls = \"0.23\""
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "rust/Cargo.toml#X509.manifest_dependency.1",
+      "rule_id": "X509",
+      "snippet": "x509-parser = \"0.16\""
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/hash.rs#SHA1_MD5.call.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "Md5::digest(b).to_vec()"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/hash.rs#SHA1_MD5.call.2",
+      "rule_id": "SHA1_MD5",
+      "snippet": "let mut h = Sha1::new();"
+    },
+    {
+      "evidence": "import",
+      "label": "rust/src/hash.rs#SHA1_MD5.import.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "use md5::Md5;"
+    },
+    {
+      "evidence": "import",
+      "label": "rust/src/hash.rs#SHA1_MD5.import.2",
+      "rule_id": "SHA1_MD5",
+      "snippet": "use sha1::Sha1;"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/keys.rs#ECDH_X25519.call.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "let secret = EphemeralSecret::random_from_rng(OsRng);"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/keys.rs#ECDH_X25519.call.2",
+      "rule_id": "ECDH_X25519",
+      "snippet": "secret.diffie_hellman(peer).to_bytes()"
+    },
+    {
+      "evidence": "type_use",
+      "label": "rust/src/keys.rs#ECDH_X25519.type_use.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "pub fn agree(peer: &PublicKey) -> [u8; 32] {"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/keys.rs#ED25519.call.1",
+      "rule_id": "ED25519",
+      "snippet": "SigningKey::generate(&mut OsRng)"
+    },
+    {
+      "evidence": "type_use",
+      "label": "rust/src/keys.rs#ED25519.type_use.1",
+      "rule_id": "ED25519",
+      "snippet": "pub fn device_key() -> SigningKey {"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/keys.rs#RSA_KEYGEN.call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "RsaPrivateKey::new(&mut OsRng, 3072).expect(\"rsa keygen\")"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/keys.rs#RSA_KEYGEN.call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "RsaSigner::<Sha256>::new(k)"
+    },
+    {
+      "evidence": "type_use",
+      "label": "rust/src/keys.rs#RSA_KEYGEN.type_use.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "pub fn rsa_key() -> RsaPrivateKey {"
+    },
+    {
+      "evidence": "type_use",
+      "label": "rust/src/keys.rs#RSA_KEYGEN.type_use.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "pub fn rsa_signer(k: RsaPrivateKey) -> RsaSigner<Sha256> {"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/legacy.rs#DSA_DH.call.1",
+      "rule_id": "DSA_DH",
+      "snippet": "let components = Components::generate(&mut OsRng, KeySize::DSA_2048_256);"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/legacy.rs#DSA_DH.call.2",
+      "rule_id": "DSA_DH",
+      "snippet": "DsaKey::generate(&mut OsRng, components)"
+    },
+    {
+      "evidence": "import",
+      "label": "rust/src/legacy.rs#DSA_DH.import.1",
+      "rule_id": "DSA_DH",
+      "snippet": "use dsa::{Components, KeySize, SigningKey as DsaKey};"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "rust/src/signer.rs#ED25519.wrapper_call.1",
+      "rule_id": "ED25519",
+      "snippet": "device_key().verifying_key().to_bytes()"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "rust/src/signer.rs#RSA_KEYGEN.wrapper_call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "let signer = rsa_signer(rsa_key());"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/tls.rs#TLS_CLASSICAL.call.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "ClientConfig::builder()"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/tls.rs#TLS_CLASSICAL.call.2",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "ServerConfig::builder()"
+    },
+    {
+      "evidence": "type_use",
+      "label": "rust/src/tls.rs#TLS_CLASSICAL.type_use.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "pub fn client(roots: RootCertStore) -> Arc<ClientConfig> {"
+    },
+    {
+      "evidence": "type_use",
+      "label": "rust/src/tls.rs#TLS_CLASSICAL.type_use.2",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "pub fn server(chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> ServerConfig {"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/token.rs#JWT_CLASSICAL.call.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "let key = EncodingKey::from_rsa_pem(pem).expect(\"pem\");"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/token.rs#JWT_CLASSICAL.call.4",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "decode::<Claims>(token, &DecodingKey::from_ec_pem(pem).expect(\"pem\"), &v).expect(\"decode\").claims"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/src/vault.rs#AES_WEAK_ECB.call.1",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "Aes128EcbEnc::new(key.into()).encrypt_padded_vec_mut::<Pkcs7>(data)"
+    },
+    {
+      "evidence": "import",
+      "label": "rust/src/vault.rs#AES_WEAK_ECB.import.1",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "use ecb::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyInit};"
+    },
+    {
+      "evidence": "type_use",
+      "label": "rust/src/vault.rs#AES_WEAK_ECB.type_use.1",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "type Aes128EcbEnc = ecb::Encryptor<Aes128>;"
+    },
+    {
+      "evidence": "call",
+      "label": "rust/tests/keys_test.rs#ED25519.call.1",
+      "rule_id": "ED25519",
+      "snippet": "let sk = SigningKey::from_bytes(&[7u8; 32]);"
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "typescript/package.json#JWT_CLASSICAL.manifest_dependency.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "\"jsonwebtoken\": \"^9.0.2\","
+    },
+    {
+      "evidence": "manifest_dependency",
+      "label": "typescript/package.json#JWT_CLASSICAL.manifest_dependency.2",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "\"jose\": \"^5.9.6\","
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/aliases.ts#RSA_KEYGEN.call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "export const legacyPair = () => genPair(\"rsa\", { modulusLength: 2048 });"
+    },
+    {
+      "evidence": "import",
+      "label": "typescript/src/aliases.ts#RSA_KEYGEN.import.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "import { generateKeyPairSync as genPair } from \"node:crypto\";"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/aliases.ts#SHA1_MD5.call.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "export const archiveKey = (b: Buffer) => nodeCrypto.createHash(\"md5\").update(b).digest(\"hex\");"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/cipher.ts#AES_WEAK_ECB.call.2",
+      "rule_id": "AES_WEAK_ECB",
+      "snippet": "const c = createCipheriv(LEGACY_MODE.toLowerCase(), key, null);"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/hash.ts#SHA1_MD5.call.1",
+      "rule_id": "SHA1_MD5",
+      "snippet": "export const legacyDigest = (b: Buffer) => createHash(\"md5\").update(b).digest(\"hex\");"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/hash.ts#SHA1_MD5.call.2",
+      "rule_id": "SHA1_MD5",
+      "snippet": "export const objectId = (b: Buffer) => createHash(\"sha1\").update(b).digest(\"hex\");"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/hash.ts#SHA1_MD5.call.3",
+      "rule_id": "SHA1_MD5",
+      "snippet": "export const legacyMac = (k: Buffer, b: Buffer) => createHmac(\"sha1\", k).update(b).digest();"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/hash.ts#SHA1_MD5.call.4",
+      "rule_id": "SHA1_MD5",
+      "snippet": "export const dynamicDigest = (b: Buffer) => createHash(LEGACY_ALGO).update(b).digest(\"hex\");"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/identity.ts#ECDSA.call.1",
+      "rule_id": "ECDSA",
+      "snippet": "export const ecdsaSign = (pem: string, msg: Buffer) => sign(\"sha256\", msg, { key: pem, dsaEncoding: \"ieee-p1363\" });"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/identity.ts#ECDSA.call.2",
+      "rule_id": "ECDSA",
+      "snippet": "export const p384Pair = () => generateKeyPairSync(\"ec\", { namedCurve: \"secp384r1\" });"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/keys.ts#DSA_DH.call.2",
+      "rule_id": "DSA_DH",
+      "snippet": "return crypto.generateKeyPairSync(\"dsa\", { modulusLength: 2048, divisorLength: 224 });"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/keys.ts#ECDH_X25519.call.1",
+      "rule_id": "ECDH_X25519",
+      "snippet": "const e = crypto.createECDH(\"prime256v1\");"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/keys.ts#ECDH_X25519.call.2",
+      "rule_id": "ECDH_X25519",
+      "snippet": "return e.computeSecret(peer);"
+    },
+    {
+      "evidence": "call",
+      "label": "typescript/src/keys.ts#ECDSA.call.1",
+      "rule_id": "ECDSA",
+      "snippet": "return crypto.generateKeyPairSync(\"ec\", { namedCurve: \"P-256\" });"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "typescript/src/publish.ts#JWT_CLASSICAL.wrapper_call.1",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "return issue({ sub }, pem);"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "typescript/src/publish.ts#RSA_KEYGEN.wrapper_call.1",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "const { privateKey } = rsaKeys();"
+    },
+    {
+      "evidence": "wrapper_call",
+      "label": "typescript/src/publish.ts#RSA_KEYGEN.wrapper_call.2",
+      "rule_id": "RSA_KEYGEN",
+      "snippet": "return rsaSign(privateKey.export({ type: \"pkcs8\", format: \"pem\" }).toString(), data);"
+    },
+    {
+      "evidence": "import",
+      "label": "typescript/src/tls.ts#TLS_CLASSICAL.import.1",
+      "rule_id": "TLS_CLASSICAL",
+      "snippet": "import * as https from \"node:https\";"
+    },
+    {
+      "evidence": "import",
+      "label": "typescript/src/token.ts#JWT_CLASSICAL.import.2",
+      "rule_id": "JWT_CLASSICAL",
+      "snippet": "import { SignJWT, importPKCS8 } from \"jose\";"
+    }
+  ],
+  "overall": {
+    "dropped": 0,
+    "duplicates": 2,
+    "findings": 195,
+    "fn": 151,
+    "fp": 95,
+    "ignored": 6,
+    "negatives_labelled": 123,
+    "positives": 251,
+    "precision": 0.5128,
+    "recall": 0.3984,
+    "tp": 100
+  },
+  "per_evidence": {
+    "call": {
+      "detected": 62,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 62,
+      "fp": 0,
+      "positives": 124,
+      "precision": null,
+      "recall": 0.5,
+      "tp": 0
+    },
+    "config_key": {
+      "detected": 0,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 10,
+      "fp": 0,
+      "positives": 10,
+      "precision": null,
+      "recall": 0.0,
+      "tp": 0
+    },
+    "import": {
+      "detected": 27,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 29,
+      "fp": 0,
+      "positives": 56,
+      "precision": null,
+      "recall": 0.4821,
+      "tp": 0
+    },
+    "manifest_dependency": {
+      "detected": 0,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 17,
+      "fp": 0,
+      "positives": 17,
+      "precision": null,
+      "recall": 0.0,
+      "tp": 0
+    },
+    "pem_parsed": {
+      "detected": 0,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 4,
+      "fp": 0,
+      "positives": 4,
+      "precision": null,
+      "recall": 0.0,
+      "tp": 0
+    },
+    "type_use": {
+      "detected": 10,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 15,
+      "fp": 0,
+      "positives": 25,
+      "precision": null,
+      "recall": 0.4,
+      "tp": 0
+    },
+    "wrapper_call": {
+      "detected": 1,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 14,
+      "fp": 0,
+      "positives": 15,
+      "precision": null,
+      "recall": 0.0667,
+      "tp": 0
+    }
+  },
+  "per_language": {
+    "config": {
+      "detected": 0,
+      "duplicates": 0,
+      "findings": 0,
+      "fn": 10,
+      "fp": 0,
+      "positives": 10,
+      "precision": null,
+      "recall": 0.0,
+      "tp": 0
+    },
+    "go": {
+      "detected": 28,
+      "duplicates": 0,
+      "findings": 45,
+      "fn": 28,
+      "fp": 17,
+      "positives": 56,
+      "precision": 0.6222,
+      "recall": 0.5,
+      "tp": 28
+    },
+    "java": {
+      "detected": 18,
+      "duplicates": 0,
+      "findings": 36,
+      "fn": 22,
+      "fp": 18,
+      "positives": 40,
+      "precision": 0.5,
+      "recall": 0.45,
+      "tp": 18
+    },
+    "python": {
+      "detected": 23,
+      "duplicates": 0,
+      "findings": 53,
+      "fn": 32,
+      "fp": 30,
+      "positives": 55,
+      "precision": 0.434,
+      "recall": 0.4182,
+      "tp": 23
+    },
+    "rust": {
+      "detected": 13,
+      "duplicates": 0,
+      "findings": 29,
+      "fn": 38,
+      "fp": 16,
+      "positives": 51,
+      "precision": 0.4483,
+      "recall": 0.2549,
+      "tp": 13
+    },
+    "typescript": {
+      "detected": 18,
+      "duplicates": 0,
+      "findings": 32,
+      "fn": 21,
+      "fp": 14,
+      "positives": 39,
+      "precision": 0.5625,
+      "recall": 0.4615,
+      "tp": 18
+    }
+  },
+  "per_rule": {
+    "AES_WEAK_ECB": {
+      "detected": 4,
+      "duplicates": 0,
+      "findings": 6,
+      "fn": 8,
+      "fp": 2,
+      "positives": 12,
+      "precision": 0.6667,
+      "recall": 0.3333,
+      "tp": 4
+    },
+    "DSA_DH": {
+      "detected": 2,
+      "duplicates": 0,
+      "findings": 8,
+      "fn": 11,
+      "fp": 6,
+      "positives": 13,
+      "precision": 0.25,
+      "recall": 0.1538,
+      "tp": 2
+    },
+    "ECDH_X25519": {
+      "detected": 7,
+      "duplicates": 0,
+      "findings": 16,
+      "fn": 13,
+      "fp": 9,
+      "positives": 20,
+      "precision": 0.4375,
+      "recall": 0.35,
+      "tp": 7
+    },
+    "ECDSA": {
+      "detected": 11,
+      "duplicates": 0,
+      "findings": 18,
+      "fn": 9,
+      "fp": 7,
+      "positives": 20,
+      "precision": 0.6111,
+      "recall": 0.55,
+      "tp": 11
+    },
+    "ED25519": {
+      "detected": 19,
+      "duplicates": 0,
+      "findings": 27,
+      "fn": 6,
+      "fp": 8,
+      "positives": 25,
+      "precision": 0.7037,
+      "recall": 0.76,
+      "tp": 19
+    },
+    "JWT_CLASSICAL": {
+      "detected": 16,
+      "duplicates": 0,
+      "findings": 26,
+      "fn": 17,
+      "fp": 10,
+      "positives": 33,
+      "precision": 0.6154,
+      "recall": 0.4848,
+      "tp": 16
+    },
+    "RSA_KEYGEN": {
+      "detected": 8,
+      "duplicates": 0,
+      "findings": 30,
+      "fn": 37,
+      "fp": 22,
+      "positives": 45,
+      "precision": 0.2667,
+      "recall": 0.1778,
+      "tp": 8
+    },
+    "SHA1_MD5": {
+      "detected": 4,
+      "duplicates": 0,
+      "findings": 9,
+      "fn": 21,
+      "fp": 5,
+      "positives": 25,
+      "precision": 0.4444,
+      "recall": 0.16,
+      "tp": 4
+    },
+    "TLS_CLASSICAL": {
+      "detected": 15,
+      "duplicates": 2,
+      "findings": 35,
+      "fn": 21,
+      "fp": 20,
+      "positives": 36,
+      "precision": 0.4286,
+      "recall": 0.4167,
+      "tp": 15
+    },
+    "X509": {
+      "detected": 14,
+      "duplicates": 0,
+      "findings": 20,
+      "fn": 8,
+      "fp": 6,
+      "positives": 22,
+      "precision": 0.7,
+      "recall": 0.6364,
+      "tp": 14
+    }
+  },
+  "scanner": "aegis.scanner:scan_path",
+  "schema": "aegis-scanner-bench/1",
+  "top_fp_patterns": [
+    {
+      "count": 10,
+      "examples": [
+        "go/internal/report/report.go:11  var regions = map[string]string{\"RSA\": \"Republic of South Africa\", \"UAE\": \"United Arab Emirates\"}",
+        "java/src/main/java/com/example/settle/Report.java:10  static final Map<String, String> REGIONS = Map.of(\"RSA\", \"Republic of South Africa\");",
+        "java/src/main/java/com/example/settle/Report.java:17  static String generateUniversalLink(String slug) {"
+      ],
+      "pattern": "unrelated_word",
+      "rule": "RSA_KEYGEN"
+    },
+    {
+      "count": 7,
+      "examples": [
+        "go/internal/report/report.go:21  func Summarize(n int) { log.Printf(\"tls handshake retries: %d\", n) }",
+        "go/internal/tlsx/server.go:35  log.Printf(\"tls: serving on %s\", addr)",
+        "java/src/main/java/com/example/settle/Report.java:22  LOG.info(\"TLS handshake took \" + ms + \"ms\");"
+      ],
+      "pattern": "log_message",
+      "rule": "TLS_CLASSICAL"
+    },
+    {
+      "count": 6,
+      "examples": [
+        "go/internal/keys/keys.go:2  // Note: the RSA path is deprecated; see ADR-0042.",
+        "go/internal/report/report.go:10  // regions maps codes used by the finance team; RSA is South Africa.",
+        "java/src/main/java/com/example/settle/Report.java:9  // Region code RSA = Republic of South Africa."
+      ],
+      "pattern": "comment",
+      "rule": "RSA_KEYGEN"
+    },
+    {
+      "count": 6,
+      "examples": [
+        "go/internal/report/report.go:19  func LoadModule(name string) error { return exec.Command(\"modprobe\", name).Run() }",
+        "java/src/main/java/com/example/settle/Report.java:12  static final String EU_DSA_REPORT = \"EU DSA transparency report\";",
+        "java/src/main/java/com/example/settle/Report.java:26  new ProcessBuilder(\"modprobe\", m).start();"
+      ],
+      "pattern": "unrelated_word",
+      "rule": "DSA_DH"
+    },
+    {
+      "count": 6,
+      "examples": [
+        "go/internal/report/report.go:23  func RtlsBeacons() []string { return []string{\"rtls-01\", \"rtls-02\"} }",
+        "python/app/net.py:5  import tlsh",
+        "python/app/net.py:38  return tlsh.diff(tlsh.hash(sample_a), tlsh.hash(sample_b))"
+      ],
+      "pattern": "unrelated_word",
+      "rule": "TLS_CLASSICAL"
+    },
+    {
+      "count": 5,
+      "examples": [
+        "go/internal/legacy/legacy.go:25  // x25519 session keys rotate daily; see the runbook.",
+        "java/src/main/java/com/example/settle/Identity.java:23  // X25519 is negotiated by the JSSE provider, not in this class.",
+        "python/app/identity.py:14  # ECDH shared secrets derived from this key are never logged."
+      ],
+      "pattern": "comment",
+      "rule": "ECDH_X25519"
+    },
+    {
+      "count": 5,
+      "examples": [
+        "go/internal/report/report.go:15  var tlsRetryLimit = 3",
+        "go/internal/tlsx/server.go:1  package tlsx",
+        "java/src/main/java/com/example/settle/Report.java:13  static int tlsRetryLimit = 3;"
+      ],
+      "pattern": "identifier",
+      "rule": "TLS_CLASSICAL"
+    },
+    {
+      "count": 5,
+      "examples": [
+        "go/internal/legacy/legacy.go:30  const certDir = \"/etc/settle/x509\"",
+        "java/src/main/java/com/example/settle/Identity.java:11  static final String CERT_DIR = \"/etc/settle/x509\";",
+        "python/app/identity.py:6  CERT_DIR = \"/etc/settle/x509\""
+      ],
+      "pattern": "string_literal",
+      "rule": "X509"
+    },
+    {
+      "count": 5,
+      "examples": [
+        "go/internal/report/report.go:13  const thumbRES256 = 256",
+        "java/src/main/java/com/example/settle/Report.java:11  static final int[] THUMB_RES256 = {256, 256};",
+        "python/app/reporting.py:9  THUMB_RES256 = (256, 256)"
+      ],
+      "pattern": "unrelated_word",
+      "rule": "JWT_CLASSICAL"
+    },
+    {
+      "count": 4,
+      "examples": [
+        "go/internal/keys/keys.go:29  // SignECDSA returns an ASN.1 DER signature, as ECDSA verifiers expect.",
+        "go/internal/report/report.go:25  // TODO: drop ecdsa once ML-DSA lands everywhere.",
+        "python/app/reporting.py:28  # TODO(ops): rotate the ECDSA keys before Q3"
+      ],
+      "pattern": "comment",
+      "rule": "ECDSA"
+    },
+    {
+      "count": 4,
+      "examples": [
+        "go/internal/hashx/hash.go:21  // SHA-1 here is for git compatibility, not authentication.",
+        "java/src/main/java/com/example/settle/Hashing.java:18  // SHA-1 is retained for git object ids only.",
+        "python/app/hashing.py:27  # MD5 is fine for cache keys but never for authentication."
+      ],
+      "pattern": "comment",
+      "rule": "SHA1_MD5"
+    },
+    {
+      "count": 4,
+      "examples": [
+        "go/internal/keys/keys_test.go:8  func TestEd25519Roundtrip(t *testing.T) {",
+        "java/src/test/java/com/example/settle/KeysTest.java:12  void ed25519Roundtrip() throws Exception {",
+        "python/app/identity.py:22  def parse_ed25519_header(header: str) -> list:"
+      ],
+      "pattern": "identifier",
+      "rule": "ED25519"
+    },
+    {
+      "count": 2,
+      "examples": [
+        "python/app/net.py:25  # mTLS is terminated at the sidecar; this only does client auth of the server.",
+        "rust/src/tls.rs:25  // TLS 1.2 fallback was removed after the 2025 audit."
+      ],
+      "pattern": "comment",
+      "rule": "TLS_CLASSICAL"
+    },
+    {
+      "count": 2,
+      "examples": [
+        "java/src/main/java/com/example/settle/Keys.java:9  /** Key material for the settlement service. Previously RSA-only (see ADR-0042). */",
+        "python/app/keys.py:3  Historically this module used RSA everywhere; see ADR-0042 for the move to"
+      ],
+      "pattern": "docstring",
+      "rule": "RSA_KEYGEN"
+    },
+    {
+      "count": 2,
+      "examples": [
+        "java/src/main/java/com/example/settle/Identity.java:25  LOG.fine(\"x25519 rekey complete\");",
+        "rust/src/legacy.rs:14  log::info!(\"x25519 rekey with {peer} after {ecdh_rounds} rounds\");"
+      ],
+      "pattern": "log_message",
+      "rule": "ECDH_X25519"
+    },
+    {
+      "count": 2,
+      "examples": [
+        "typescript/src/__tests__/token.test.ts:4  jest.mock(\"jsonwebtoken\");",
+        "typescript/src/__tests__/token.test.ts:7  (jwt.sign as jest.Mock).mockReturnValue(\"t\");"
+      ],
+      "pattern": "mock",
+      "rule": "JWT_CLASSICAL"
+    },
+    {
+      "count": 2,
+      "examples": [
+        "java/src/main/java/com/example/settle/Identity.java:10  static final String KEX_NOTE = \"ECDH keys are ephemeral\";",
+        "python/app/identity.py:19  return f\"peer {name} negotiated x25519\""
+      ],
+      "pattern": "string_literal",
+      "rule": "ECDH_X25519"
+    },
+    {
+      "count": 2,
+      "examples": [
+        "python/app/tokens.py:24  return f\"{token_type} tokens are signed with ES256 by the auth service\"",
+        "typescript/src/__tests__/token.test.ts:6  test(\"issues RS256 tokens\", () => {"
+      ],
+      "pattern": "string_literal",
+      "rule": "JWT_CLASSICAL"
+    },
+    {
+      "count": 2,
+      "examples": [
+        "java/src/main/java/com/example/settle/Keys.java:16  if (g.getProvider() == null) throw new IllegalStateException(\"RSA provider missing\");",
+        "python/app/keys.py:20  raise ValueError(\"RSA keys below 2048 bits are rejected\")"
+      ],
+      "pattern": "string_literal",
+      "rule": "RSA_KEYGEN"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/storage_cipher.py:23  # Do not use AES in ECB mode here: identical blocks leak structure."
+      ],
+      "pattern": "comment",
+      "rule": "AES_WEAK_ECB"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "rust/src/report.rs:21  // Ed25519 to ML-DSA migration is tracked in PQC-12."
+      ],
+      "pattern": "comment",
+      "rule": "ED25519"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/tokens.py:23  # tokens used to be HS256; RS256 is the current default"
+      ],
+      "pattern": "comment",
+      "rule": "JWT_CLASSICAL"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/keys.py:4  hybrid ML-DSA. This docstring mentions ECDSA and Ed25519 for context only."
+      ],
+      "pattern": "docstring",
+      "rule": "ECDSA"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/identity.py:1  \"\"\"Device identity: Ed25519 today, ML-DSA after the PQC cut-over.\"\"\""
+      ],
+      "pattern": "docstring",
+      "rule": "ED25519"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "typescript/src/identity.ts:16  console.debug(\"ed25519 device key loaded\");"
+      ],
+      "pattern": "log_message",
+      "rule": "ED25519"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/reporting.py:27  log.info(\"RSA Conference travel budget: %s\", rows)"
+      ],
+      "pattern": "log_message",
+      "rule": "RSA_KEYGEN"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/hashing.py:28  log.warning(\"client offered MD5 digest auth (%s), rejecting\", offered)"
+      ],
+      "pattern": "log_message",
+      "rule": "SHA1_MD5"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "java/src/test/java/com/example/settle/KeysTest.java:20  when(g.getAlgorithm()).thenReturn(\"RSA\");"
+      ],
+      "pattern": "mock",
+      "rule": "RSA_KEYGEN"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "rust/src/report.rs:23  \"receipts are signed with ECDSA P-256 by the upstream service\""
+      ],
+      "pattern": "string_literal",
+      "rule": "ECDSA"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "go/internal/report/report.go:26  func Describe() string { return fmt.Sprintf(\"receipts are signed with %s\", \"Ed25519\") }"
+      ],
+      "pattern": "string_literal",
+      "rule": "ED25519"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/storage_cipher.py:4  MAESTRO_ECB_RATES_URL = \"https://rates.example.org/ecb/daily\""
+      ],
+      "pattern": "unrelated_word",
+      "rule": "AES_WEAK_ECB"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "python/app/reporting.py:10  P256_SKU = \"P256-BLK\""
+      ],
+      "pattern": "unrelated_word",
+      "rule": "ECDSA"
+    },
+    {
+      "count": 1,
+      "examples": [
+        "java/src/main/java/com/example/settle/Identity.java:16  return KeyFactory.getInstance(\"EC\").generatePublic(new X509EncodedKeySpec(der));"
+      ],
+      "pattern": "wrong_rule",
+      "rule": "X509"
+    }
+  ]
+}
