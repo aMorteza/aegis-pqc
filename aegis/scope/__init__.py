@@ -1,6 +1,6 @@
 """Versioned pilot scope (allow-list) contract.
 
-The engine loads `pilot-v1.json` by default for `aegis remediate` (and anything else that builds an Orchestrator).
+The engine loads `pilot-v2.json` by default (`pilot-v1.json` stays loadable with `--scope`, unchanged) for `aegis remediate` (and anything else that builds an Orchestrator).
 Loading is strict and fails closed: unknown keys, unknown policies, patterns or evidence names, or a missing file
 are errors, never "allow everything". The scope hash is SHA3-256 over the canonical JSON of the parsed document,
 and every key is meaningful, so the scope cannot change without its signed hash changing (bundle format 1.2)."""
@@ -14,7 +14,9 @@ from dataclasses import dataclass
 
 from ..findings import EVIDENCE
 
-DEFAULT_SCOPE = os.path.join(os.path.dirname(__file__), "pilot-v1.json")
+# v2: companions allowed (wire identifiers and already-hybrid code are policy preconditions now), `_vendor/` excluded.
+DEFAULT_SCOPE = os.path.join(os.path.dirname(__file__), "pilot-v2.json")
+PILOT_V1 = os.path.join(os.path.dirname(__file__), "pilot-v1.json")
 # Model qualification measures capability, not the pilot allow-list: every policy, language and pattern, companions on.
 QUALIFICATION_SCOPE = os.path.join(os.path.dirname(__file__), "qualification-v1.json")
 _KEYS = {"scope", "version", "title", "summary", "policies", "eligibility_evidence", "exclude_paths",
@@ -35,6 +37,7 @@ def canonical_json(obj) -> bytes:
 class Scope:
     document: dict
     sha3: str
+    path: str = ""  # where it was loaded from (not hashed)
 
     @property
     def id(self) -> str:
@@ -106,7 +109,7 @@ def load(path: str | None = None) -> Scope:
     except (OSError, json.JSONDecodeError) as e:
         raise ScopeError(f"cannot load scope file {os.path.basename(path)}: {type(e).__name__}") from None
     validate(doc)
-    return Scope(doc, hashlib.sha3_256(canonical_json(doc)).hexdigest())
+    return Scope(doc, hashlib.sha3_256(canonical_json(doc)).hexdigest(), path)
 
 
 def render_markdown(scope: Scope | None = None) -> str:
@@ -118,7 +121,7 @@ def render_markdown(scope: Scope | None = None) -> str:
     sc = scope or load()
     d = sc.document
     out = ["# Pilot scope: what Aegis will and will not migrate", "",
-           "<!-- Generated from aegis/scope/pilot-v1.json by `python -m aegis.scope`. Do not edit by hand. -->", "",
+           f"<!-- Generated from aegis/scope/{os.path.basename(sc.path)} by `python -m aegis.scope`. Do not edit by hand. -->", "",
            f"**{d['title']}**  ", f"Scope `{sc.id}` version `{sc.version}`, scope hash (SHA3-256) `{sc.sha3}`.", "",
            d["summary"], "", "## Supported migrations and exact patterns", "",
            "| Policy (hash) | Language | Pattern | Matches (regex on the finding's code text) | Allowed new dependencies |",
@@ -142,12 +145,13 @@ def render_markdown(scope: Scope | None = None) -> str:
                    + " and matched code matching one of the patterns above.")
     out += ["- Companion findings (code with no matching pattern, or string literals flagged "
             + ", ".join(f"`{x}`" for x in sorted({f for e in d["policies"] for f in policy_by_id(e["policy"]).companion_flags}))
-            + "): " + ("allowed; they are migrated with the anchor and recorded with role `companion`."
+            + "): " + ("allowed; they are migrated with the anchor and recorded with role `companion`. A string "
+                       "literal flagged `wire_identifier` is never a companion: the item is `HOLD` (precondition)."
                        if sc.companions else "**not allowed** in this scope; an item that has any is `HOLD`.")]
     out += ["- Scope-wide evidence: " + ", ".join(f"`{x}`" for x in d["eligibility_evidence"])
             + f". At most {d['max_files_per_item']} files per work item.",
             "- Never targeted (inventoried only): " + ", ".join(f"`{g}`" for g in d["exclude_paths"]) + ".",
-            "- Findings flagged " + ", ".join(f"`{k}` ({v})" for k, v in FLAGS.items() if k in ("test", "comment"))
+            "- Findings flagged " + ", ".join(f"`{k}` ({v})" for k, v in FLAGS.items() if k in ("test", "comment", "already_hybrid"))
             + " are listed in the run record as unplanned, with the reason.",
             "- Each finding has a stable ID: SHA3-256 over (rule, path, enclosing symbol, normalised code text, "
             "ordinal). It survives line shifts and changes when the symbol or the code changes.",
