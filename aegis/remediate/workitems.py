@@ -7,7 +7,7 @@ dependencies a patch may add. `policy_definition` is the canonical form whose SH
 (format 1.2), so no precondition, pattern, example or dependency can change without changing a signed hash.
 
 Planning never silently drops a finding: findings that cannot become work (no policy for the rule, test files,
-mentions in comments/docstrings) are returned by `plan` as `unplanned` with a reason. Unsupported languages ARE
+mentions in comments/docstrings, code that is already hybrid) are returned by `plan` as `unplanned` with a reason. Unsupported languages ARE
 planned, and the eligibility check (aegis/remediate/eligibility.py) HOLDs them before any model call."""
 from __future__ import annotations
 
@@ -51,9 +51,10 @@ class Policy:
     examples: dict  # language -> (example path, example source)
     patterns: tuple = ()
     required_evidence: tuple = ("code",)
-    # Findings carrying any of these flags are never eligible. "test" and "comment" findings are not planned at
-    # all; "unlexed" findings are planned and then HOLD the item.
-    forbidden_flags: tuple = ("test", "comment", "unlexed")
+    # Findings carrying any of these flags are never eligible. "test", "comment" and "already_hybrid" findings are
+    # not planned at all; "unlexed" and "wire_identifier" findings are planned and then HOLD the item (a wire
+    # identifier is never rewritten as a companion: the item HOLDs on a precondition, not on model refusal).
+    forbidden_flags: tuple = ("test", "comment", "unlexed", "already_hybrid", "wire_identifier")
     # Companion findings ride along with an item that has at least one anchor (a code finding matching one of the
     # patterns): code with no matching pattern (a class named after the algorithm, a registry dict) or a string
     # literal carrying one of these flags (an algorithm-name default, a key file name). An item with no anchor HOLDs.
@@ -160,7 +161,9 @@ def plan(inventory: dict) -> tuple[list[WorkItem], list[dict]]:
         reason = ("no remediation policy for rule " + f["rule"] if not pol else
                   "test file: tests are updated by the item that migrates the code they test" if
                   ("test" in flags or _is_test(f["file"])) else
-                  "mention in a comment or docstring, not a usage" if "comment" in flags else None)
+                  "mention in a comment or docstring, not a usage" if "comment" in flags else
+                  "already hybrid: ML-KEM / ML-DSA is used in the same function, class or file" if
+                  "already_hybrid" in flags else None)
         if reason:
             unplanned.append({"id": f.get("id"), "rule": f["rule"], "file": f["file"], "line": f["line"],
                               "reason": reason})

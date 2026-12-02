@@ -37,7 +37,91 @@ FLAGS = {
     "comment": "every match lies in a comment or docstring: a mention, not a usage",
     "string_literal": "no match in code and at least one in a string literal",
     "unlexed": "the file could not be lexed for this language; code evidence unknown",
+    "already_hybrid": "an Ed25519/X25519 finding whose enclosing function or, failing that, file also uses "
+                      "ML-KEM/ML-DSA (or names a hybrid construction such as mlkem768x25519): already hybrid",
+    "wire_identifier": "a matched string literal is a protocol or algorithm identifier (SSH key type or KEX name, "
+                       "JOSE crv/alg value); rewriting it breaks interoperability",
 }
+
+# ------------------------------------------------------------------ context: already-hybrid and wire identifiers
+
+HYBRID_RULES = ("ED25519", "ECDH_X25519")
+# ML-KEM / ML-DSA use (and their pre-standard names), matched on code and string characters only (not comments).
+PQ_USE = re.compile(r"(?i)(?<![a-z])ml[-_]?(?:kem|dsa)|kyber|dilithium")
+# A name for a hybrid (composite) construction: mlkem768x25519, X25519MLKEM768, ML-DSA-65-Ed25519, Ed25519-ML-DSA ...
+HYBRID_MARK = re.compile(r"(?i)(?:ml[-_]?kem|kyber)[-_]?\d*[-_]?x25519|x25519[-_]?(?:ml[-_]?kem|kyber)"
+                         r"|ml[-_]?dsa[-_]?\d*[-_]?ed25519|ed25519[-_]?ml[-_]?dsa")
+
+_WIRE_EXACT = re.compile(
+    r"(?:sk-)?ssh-(?:ed25519|ed448|rsa|dss)(?:-cert-v0\d@openssh\.com|@openssh\.com)?"  # SSH key / cert types
+    r"|(?:sk-)?ecdsa-sha2-nistp\d+(?:-cert-v0\d@openssh\.com|@openssh\.com)?"
+    r"|rsa-sha2-(?:256|512)(?:-cert-v0\d@openssh\.com)?"
+    r"|curve(?:25519|448)-sha\d+(?:@libssh\.org)?"  # SSH KEX names
+    r"|(?:sntrup761|mlkem\d+)x25519-sha\d+(?:@openssh\.com)?"
+    r"|[\w.-]+@openssh\.com")
+# SSH wire key encoding: "ssh-ed25519 AAAA..." (authorized_keys / known_hosts lines).
+_WIRE_PREFIX = re.compile(r"(?:sk-)?ssh-(?:ed25519|ed448)(?:-cert-v0\d@openssh\.com)?\s")
+# JOSE / COSE values are wire identifiers only where the line is about JOSE (crv/alg/kty/curve or an OKP key type).
+_JOSE_VALUE = re.compile(r"Ed25519|Ed448|X25519|X448|EdDSA")
+_JOSE_CONTEXT = re.compile(r"\b(?:crv|alg|kty|curve)\b|\bOKP\b")
+_QUOTED = re.compile(r"^[rRbBuUfF]{0,2}(\"\"\"|'''|\"|'|`)?(.*?)(\"\"\"|'''|\"|'|`)?$", re.S)
+
+
+def literal_value(raw: str) -> str:
+    """The text of a string literal token (prefix and quotes removed)."""
+    return _QUOTED.match(raw.strip()).group(2)
+
+
+def is_wire_identifier(value: str, line: str = "") -> bool:
+    return bool(_WIRE_EXACT.fullmatch(value) or _WIRE_PREFIX.match(value)
+                or (_JOSE_VALUE.fullmatch(value) and _JOSE_CONTEXT.search(line)))
+
+
+def _string_spans(row) -> list[tuple[int, int]]:
+    spans, i = [], 0
+    while i < len(row):
+        if row[i] == "s":
+            j = i
+            while j < len(row) and row[j] == "s":
+                j += 1
+            spans.append((i, j)); i = j
+        else:
+            i += 1
+    return spans
+
+
+def _wire_match(line: str, row, rx) -> bool:
+    """Does any match of the rule lie in a string literal whose value is a protocol/algorithm identifier?"""
+    if row is None or rx is None:
+        return False
+    spans = _string_spans(row)
+    for m in rx.finditer(line):
+        for a, b in spans:
+            if a <= m.start() < b and is_wire_identifier(literal_value(line[a:b]), line):
+                return True
+    return False
+
+
+def _pq_scopes(lines, cls, syms) -> dict:
+    """Per file: the enclosing symbols of lines that use ML-KEM/ML-DSA or name a hybrid construction, and whether any
+    line does ("file"). Comments and docstrings are ignored."""
+    pq = set()
+    for r, line in enumerate(lines):
+        row = cls[r]
+        code = "".join(ch if row[i] != "#" else " " for i, ch in enumerate(line))
+        if PQ_USE.search(code) or HYBRID_MARK.search(code):
+            pq.add(syms[r + 1] if r + 1 < len(syms) else "<module>")
+    return {"pq": pq, "file": bool(pq)}
+
+
+def is_already_hybrid(symbol: str, scopes: dict) -> bool:
+    """The enclosing function uses ML-KEM/ML-DSA or, failing that, the file does.
+
+    File scope is needed: in a migrated module the classical half often sits in its own helper (a key loader,
+    `_x25519_exchange`) that never mentions ML-KEM/ML-DSA, and planning it would re-migrate hybrid code. The cost
+    is recall in files that offer ML-DSA only as an alternative scheme next to classical code (securesystemslib):
+    those findings are flagged too, stay inventoried with the reason, and are never patched."""
+    return bool(scopes) and (symbol in scopes["pq"] or scopes["file"])
 
 
 def normalize_text(s: str) -> str:
@@ -264,6 +348,7 @@ def annotate(root: str, findings: list, rule_regex: dict) -> list:
         lines = text.splitlines()
         cls = classify(text, language)
         syms = enclosing_symbols(text, language, cls)
+        pq = _pq_scopes(lines, cls, syms) if cls is not None else {}
         seen: dict[tuple, int] = {}
         for f in sorted(fs, key=lambda x: (x["line"], x["rule"], x.get("source", ""))):
             ln = f["line"]
@@ -278,6 +363,10 @@ def annotate(root: str, findings: list, rule_regex: dict) -> list:
             evidence, flags = _line_evidence(f, line, row, rule_regex.get(f["rule"]))
             if is_test_path(path):
                 flags = flags + ["test"]
+            if f["rule"] in HYBRID_RULES and "comment" not in flags and is_already_hybrid(symbol, pq):
+                flags = flags + ["already_hybrid"]
+            if _wire_match(line, row, rule_regex.get(f["rule"])):
+                flags = flags + ["wire_identifier"]
             f["id"] = finding_id(f["rule"], path, symbol, text_key, ordinal)
             f["symbol"] = symbol
             f["matched_text"] = text_key
