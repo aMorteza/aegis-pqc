@@ -15,15 +15,18 @@ repository's own tests in the sandbox, and decides.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 
 from .. import attest
-from ..inference import PatchRequest, TestRequest, call_or_hold
+from ..inference import PatchRequest, PRRequest, TestRequest, call_or_hold
 from ..inference.port import CodeFile
 from ..planner import plan as make_plan
 from ..sandbox import SandboxResult, SandboxRunner
@@ -64,6 +67,8 @@ class ItemRun:
     survivors: list = field(default_factory=list)
     gate: dict | None = None
     bundle: dict | None = None
+    pr: dict | None = None
+    usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
 
     def to(self, state: str, note: str = ""):
         self.state = state
@@ -111,6 +116,7 @@ class Orchestrator:
         if os.path.exists(tree):
             shutil.rmtree(tree)
         shutil.copytree(repo, tree, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "target", "node_modules"))
+        self.repo_ref, self.base_commit = _repo_ref(repo)
         inv = scan_path(tree)
         items = [ItemRun(w.id, w.policy.id, w.language, w.directory, list(w.files)) for w in plan_work_items(inv)]
         works = {w.id: w for w in plan_work_items(inv)}
@@ -139,6 +145,7 @@ class Orchestrator:
         with tempfile.TemporaryDirectory() as keep:
             pre = os.path.join(keep, "pre")
             shutil.copytree(tree, pre)
+            base_tree = tree_sha3(pre)
             diff = self._patch_phase(tree, w, it, cmd)
             if diff is None:
                 return
@@ -154,11 +161,34 @@ class Orchestrator:
         if gate is None:
             return
         it.gate = gate
+        self._describe(tree, w, it, diff, gate)
         item_inv = _item_inventory(inv, w)
-        b = attest.bundle(item_inv, make_plan(item_inv), gate)
+        item_plan = make_plan(item_inv)
+        subject = {"repo": self.repo_ref, "work_item": w.id, "policy": w.policy.id,
+                   "base": {"git_commit": self.base_commit, "tree_sha3": base_tree},
+                   "head": {"tree_sha3": tree_sha3(tree)}}
+        b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject)
         it.bundle = b
         it.verdict = b["verdict"]
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
+        # Verifiable run record (bundle + everything needed to recompute it), shipped inside the PR.
+        record = {"inventory": item_inv, "plan": item_plan, "inference": it.inference, "bundle": b}
+        dst = os.path.join(tree, ".aegis", "attestations", f"{w.id}.json")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w") as fh:
+            json.dump(record, fh, indent=2)
+
+    def _describe(self, tree, w, it, diff, gate):
+        """PR author: informative only. Failure never changes the verdict."""
+        tests_diff = "".join(_new_file_diff(tree, p) for p in gate["new_tests"])
+        summary = (f"Mutation gate: {gate['killed']}/{gate['total_mutants'] - len(gate['equivalent_mutants'])} killed, "
+                   f"{len(gate['equivalent_mutants'])} marked equivalent. New tests: {', '.join(gate['new_tests'])}.")
+        inferred, hold = call_or_hold(self.port.describe_change, PRRequest(w.id, diff + tests_diff, summary))
+        if hold:
+            it.pr = {"error": hold}
+            return
+        it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
+        it.pr = inferred.value
 
     def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str]) -> str | None:
         feedback = ""
@@ -176,7 +206,7 @@ class Orchestrator:
             inferred, hold = call_or_hold(self.port.propose_patch, req)
             if hold:
                 it.to("HOLD", hold); it.verdict = hold; return None
-            it.inference.append(inferred.meta.leaf(w.id))
+            it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
             proposal = inferred.value
             it.to("PATCH_PROPOSED")
 
@@ -229,7 +259,7 @@ class Orchestrator:
             inferred, hold = call_or_hold(self.port.propose_tests, req)
             if hold:
                 it.to("HOLD", hold); it.verdict = hold; return None
-            it.inference.append(inferred.meta.leaf(w.id))
+            it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
             tp = inferred.value
             it.to("TESTS_PROPOSED", ", ".join(f["path"] for f in tp["files"]))
             if not all(tp["covers"].values()):
@@ -288,6 +318,51 @@ class Orchestrator:
                       "needs human review" if n else
                       f"HOLD - budget: {self.budgets.test_attempts} test attempts failed")
         return None
+
+
+def _track(it: ItemRun, meta) -> None:
+    u = it.usage
+    u["calls"] += 1
+    u["latency_ms"] += meta.latency_ms
+    u["input_tokens"] += int(meta.usage.get("input_tokens", meta.usage.get("prompt_tokens", 0)) or 0)
+    u["output_tokens"] += int(meta.usage.get("output_tokens", meta.usage.get("completion_tokens", 0)) or 0)
+
+
+def tree_sha3(root: str) -> str:
+    """Content hash of a tree: SHA3-256 over sorted (path, SHA3-256(content)), excluding .aegis/ and caches."""
+    h = hashlib.sha3_256()
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x not in (".aegis", ".git", "__pycache__", ".pytest_cache"))
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            rel = os.path.relpath(p, root).replace("\\", "/")
+            with open(p, "rb") as fh:
+                h.update(rel.encode() + b"\0" + hashlib.sha3_256(fh.read()).digest())
+    return h.hexdigest()
+
+
+def _repo_ref(repo: str) -> tuple[str, str | None]:
+    """(repository reference without credentials, HEAD commit or None)."""
+    def git(*args):
+        try:
+            r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=30, check=False)
+            return r.stdout.strip() if r.returncode == 0 else None
+        except OSError:
+            return None
+    top = git("rev-parse", "--show-toplevel")
+    if not top or os.path.realpath(top) != os.path.realpath(repo):
+        # Not a repository root (or inside someone else's repo): describe the directory only.
+        return os.path.basename(os.path.abspath(repo)), None
+    remote = git("config", "--get", "remote.origin.url")
+    if remote:
+        remote = re.sub(r"^(https?://)[^/@]+@", r"\1", remote)  # drop any embedded credentials
+    return remote or os.path.basename(os.path.abspath(repo)), git("rev-parse", "HEAD")
+
+
+def _new_file_diff(tree: str, rel: str) -> str:
+    with open(os.path.join(tree, rel), encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    return f"--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{x}\n" for x in lines)
 
 
 def _write_files(root: str, files: list):

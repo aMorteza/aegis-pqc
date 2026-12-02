@@ -11,9 +11,12 @@ Format v1.0:
 - Verification requires a pinned signer fingerprint (SHA3-256 of the raw
   ML-DSA public key). A key embedded in the bundle is never trusted on its own.
 """
-import datetime, hashlib, json
+import datetime
+import hashlib
+import json
 
 BUNDLE_VERSION = "1.0"
+BUNDLE_VERSION_REMEDIATION = "1.1"  # adds subject + inference leaves
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
 
 
@@ -42,8 +45,10 @@ def merkle_root(leaves):
     return mth(data).hex()
 
 
-def leaves_for(inventory, plan):
-    return [canonical_json(f) for f in inventory["findings"]] + [canonical_json(s) for s in plan["steps"]]
+def leaves_for(inventory, plan, inference=()):
+    """Evidence leaves in order: findings, plan steps, then (format 1.1) inference records."""
+    return ([canonical_json(f) for f in inventory["findings"]] + [canonical_json(s) for s in plan["steps"]]
+            + [canonical_json(i) for i in inference])
 
 
 def signing_message(body):
@@ -54,11 +59,12 @@ def fingerprint(public_key: bytes) -> str:
     return hashlib.sha3_256(public_key).hexdigest()
 
 
-def bundle(inventory, plan, mutation_result=None):
+def bundle(inventory, plan, mutation_result=None, inference=None, subject=None):
     """Build and sign a bundle. mutation_result=None means no migration ran
     (inventory-only scan): the verdict can never be SHIP in that case."""
     from . import __version__
-    leaves = leaves_for(inventory, plan)
+    v11 = inference is not None or subject is not None
+    leaves = leaves_for(inventory, plan, inference or ())
     if mutation_result is None:
         verdict = "INVENTORY-ONLY - no migration executed, nothing to ship"
     elif mutation_result.get("passed"):
@@ -66,10 +72,10 @@ def bundle(inventory, plan, mutation_result=None):
     else:
         verdict = "HOLD - mutation gate not passed"
     body = {
-        "bundle_version": BUNDLE_VERSION,
+        "bundle_version": BUNDLE_VERSION_REMEDIATION if v11 else BUNDLE_VERSION,
         "tool": "aegis-pqc",
         "tool_version": __version__,
-        "created_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "created_at_utc": datetime.datetime.now(datetime.UTC).isoformat(),
         "merkle_tree": "RFC6962-SHA3-256",
         "merkle_root": merkle_root(leaves),
         "leaf_count": len(leaves),
@@ -83,6 +89,10 @@ def bundle(inventory, plan, mutation_result=None):
         "mutation_gate": mutation_result,
         "verdict": verdict,
     }
+    if v11:
+        # Informative records of every model call: integrity-protected, never used to derive the verdict.
+        body["inference_leaf_count"] = len(inference or ())
+        body["subject"] = subject
     try:
         from .signing import sign_message
         sig = sign_message(signing_message(body))

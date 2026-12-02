@@ -375,3 +375,60 @@ def test_unisolated_runs_refused_by_default(tmp_path):
     o = Orchestrator(RecordedPort([]), SandboxRunner(backend="none"))
     with pytest.raises(PermissionError):
         o.run(os.path.join(FIX, "wrapper", "before"), str(tmp_path / "out"))
+
+
+PR_DESC = {"title": "Migrate request signing to hybrid Ed25519 + ML-DSA-65",
+           "summary": "Signer now dual-signs; ML-DSA-65 key persisted in KeyStore.",
+           "risk_notes": ["Signatures grow from 64 B to 3,389 B"], "touched_files": ["auth/signer.py", "auth/hybrid.py"],
+           "new_dependencies": [{"ecosystem": "pypi", "name": "pqcrypto", "version": "1.0.0"}]}
+
+
+def test_bundle_v11_binds_subject_and_inference_and_verifies_standalone(tmp_path, aegis_home):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("aegis_verify", Path(__file__).parent.parent / "tools" / "aegis-verify.py")
+    verifier = importlib.util.module_from_spec(spec); spec.loader.exec_module(verifier)
+    w, p = good_script("wrapper")
+    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG), PR_DESC])
+    (it,) = rec["items"]
+    b = it["bundle"]
+    assert it["verdict"] == "SHIP" and b["bundle_version"] == "1.1"
+    assert it["pr"]["title"].startswith("Migrate request signing")
+    assert [i["op"] for i in it["inference"]] == ["propose_patch", "propose_tests", "describe_change"]
+    assert b["inference_leaf_count"] == 3
+    subj = b["subject"]
+    assert subj["work_item"] == w.id and subj["policy"] == w.policy.id and subj["repo"] == "before"
+    assert subj["base"]["tree_sha3"] != subj["head"]["tree_sha3"] and subj["base"]["git_commit"] is None
+    record_path = tmp_path / "out" / "tree" / ".aegis" / "attestations" / f"{w.id}.json"
+    record = json.loads(record_path.read_text())
+    ok, checks = verifier.verify_bundle(record, {aegis_home["bundle"]})
+    assert ok and checks["inference_leaf_count_matches"] and checks["merkle_root_recomputed_matches"], checks
+    record["inference"][0]["model_answered"] = "some-other-model"
+    ok, checks = verifier.verify_bundle(record, {aegis_home["bundle"]})
+    assert not ok and checks["merkle_root_recomputed_matches"] is False
+    record["inference"] = record["inference"][1:]
+    assert not verifier.verify_bundle(record, {aegis_home["bundle"]})[0]
+
+
+def test_pr_author_failure_never_blocks_ship(tmp_path):
+    w, p = good_script("wrapper")
+    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG), {"__stop__": "refusal"}])
+    (it,) = rec["items"]
+    assert it["verdict"] == "SHIP" and it["pr"]["error"].startswith("HOLD - refusal")
+    assert it["bundle"]["inference_leaf_count"] == 2
+
+
+def test_repo_ref_strips_credentials_and_ignores_parent_repos(tmp_path):
+    import subprocess
+
+    from aegis.remediate.orchestrator import _repo_ref
+    r = tmp_path / "svc"
+    r.mkdir(); (r / "a.py").write_text("x = 1\n")
+    git = ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q", str(r)], check=True)
+    subprocess.run([*git, "-C", str(r), "remote", "add", "origin", "https://user:s3cr3t@git.example.com/org/svc.git"], check=True)
+    subprocess.run([*git, "-C", str(r), "add", "."], check=True)
+    subprocess.run([*git, "-C", str(r), "commit", "-qm", "init"], check=True)
+    ref, commit = _repo_ref(str(r))
+    assert ref == "https://git.example.com/org/svc.git" and len(commit) == 40
+    (r / "sub").mkdir()
+    assert _repo_ref(str(r / "sub")) == ("sub", None)

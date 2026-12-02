@@ -13,10 +13,15 @@ verifies: a key embedded in the record proves nothing about who signed it.
 
 Bundle checks: ML-DSA-65 signature over the full canonical bundle body (any
 edited field fails), signer pinned, and when the run record carries them,
-inventory hash, plan hash and RFC 6962 Merkle root recomputed. By default the
+inventory hash, plan hash and RFC 6962 Merkle root recomputed (format 1.1:
+including the inference records). Inference records never affect the verdict. By default the
 verdict must also be SHIP; --any-verdict checks authenticity only.
 Exit code 0 = verified, 1 = failed, 2 = usage."""
-import base64, hashlib, json, os, sys
+import base64
+import hashlib
+import json
+import os
+import sys
 
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
 
@@ -59,6 +64,10 @@ def verify_bundle(data, trusted, any_verdict=False):
         checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
     if inv is not None and pl is not None:
         leaves = [canonical_json(f) for f in inv["findings"]] + [canonical_json(s) for s in pl["steps"]]
+        if b.get("bundle_version") == "1.1":
+            inf = run.get("inference", [])
+            checks["inference_leaf_count_matches"] = len(inf) == b.get("inference_leaf_count")
+            leaves += [canonical_json(i) for i in inf]
         checks["merkle_root_recomputed_matches"] = merkle_root(leaves) == b.get("merkle_root")
     authentic = all(v is True for v in checks.values())
     checks["verdict"] = b.get("verdict")
