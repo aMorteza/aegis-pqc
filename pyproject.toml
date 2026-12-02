@@ -45,8 +45,11 @@ test = ["pytest>=8"]
 [project.scripts]
 aegis = "aegis.cli:main"
 
-[tool.setuptools]
-packages = ["aegis"]
+[tool.setuptools.packages.find]
+include = ["aegis*"]
+
+[tool.setuptools.package-data]
+"aegis.scope" = ["*.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "aegis.__version__" }

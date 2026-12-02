@@ -391,7 +391,7 @@ def test_bundle_v11_binds_subject_and_inference_and_verifies_standalone(tmp_path
     rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG), PR_DESC])
     (it,) = rec["items"]
     b = it["bundle"]
-    assert it["verdict"] == "SHIP" and b["bundle_version"] == "1.1"
+    assert it["verdict"] == "SHIP" and b["bundle_version"] == "1.2"
     assert it["pr"]["title"].startswith("Migrate request signing")
     assert [i["op"] for i in it["inference"]] == ["propose_patch", "propose_tests", "describe_change"]
     assert b["inference_leaf_count"] == 3

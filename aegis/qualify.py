@@ -23,6 +23,7 @@ import tempfile
 from collections import Counter
 from dataclasses import asdict
 
+from . import scope as scopes
 from .remediate.orchestrator import Budgets, Orchestrator
 
 DEFAULT_FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -56,6 +57,9 @@ def qualify(port_factory, targets: list[tuple[str, str]], out_dir: str, sandbox,
             allow_unsandboxed: bool = False, **orchestrator_options) -> dict:
     """port_factory(name) -> InferencePort. A fresh port per target keeps runs independent."""
     os.makedirs(out_dir, exist_ok=True)
+    # Qualification measures the model across every supported policy, not the pilot allow-list (see
+    # aegis/scope/qualification-v1.json); the scope used is recorded in the report.
+    orchestrator_options.setdefault("scope", scopes.load(scopes.QUALIFICATION_SCOPE))
     rows, holds, model, fixtures = [], Counter(), None, []
     for name, path in targets:
         port = port_factory(name)
@@ -80,7 +84,7 @@ def qualify(port_factory, targets: list[tuple[str, str]], out_dir: str, sandbox,
     report = {
         "tool": "aegis-pqc", "kind": "qualification-report",
         "generated_utc": datetime.datetime.now(datetime.UTC).isoformat(),
-        "model": model, "targets": len(targets), "items": n,
+        "model": model, "scope": orchestrator_options["scope"].ref(), "targets": len(targets), "items": n,
         "shipped": sum(r["shipped"] for r in items),
         "pass_rate": round(sum(r["shipped"] for r in items) / n, 3) if n else 0.0,
         "mean_patch_attempts": round(sum(r["patch_attempts"] for r in items) / n, 2) if n else 0.0,
