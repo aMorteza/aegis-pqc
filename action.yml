@@ -12,6 +12,10 @@ inputs:
     description: "Estate name shown on the dashboard"
     required: false
     default: "Repository"
+  upload-sarif:
+    description: "Upload aegis-report/aegis.sarif to GitHub code scanning (needs `permissions: security-events: write`)"
+    required: false
+    default: "false"
 runs:
   using: "composite"
   steps:
@@ -32,6 +36,11 @@ runs:
       run: |
         aegis scan "$AEGIS_PATH" --out aegis-report
         aegis dashboard "$AEGIS_PATH" --name "$AEGIS_NAME" --out aegis-dashboard.html
+    - if: ${{ inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ github.workspace }}/aegis-report/aegis.sarif
+        category: aegis-pqc
     - uses: actions/upload-artifact@v7
       with:
         name: aegis-pqc-report

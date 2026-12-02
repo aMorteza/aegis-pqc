@@ -66,7 +66,7 @@ def main(argv=None):
         ok,msg=verify_bundle(data.get("bundle", data), trusted)
         print(msg); return 0 if ok else 1
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir]   (writes inventory, plan, bundle, REPORT.md, aegis.sarif)\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -75,7 +75,8 @@ def main(argv=None):
     inv=scan_path(root); pl=plan(inv); b=bundle(inv,pl)
     if inv["ast_pass"]["status"]!="ok":
         print(f"WARNING: AST pass failed ({inv['ast_pass'].get('error')}); Python call resolution is missing from this scan.", file=sys.stderr)
-    for name,data in [("inventory.json",inv),("migration-plan.json",pl),("attestation-bundle.json",b)]:
+    from .sarif import to_sarif
+    for name,data in [("inventory.json",inv),("migration-plan.json",pl),("attestation-bundle.json",b),("aegis.sarif",to_sarif(inv))]:
         open(os.path.join(out,name),"w").write(json.dumps(data,indent=2))
     md=["# Aegis-PQC Migration Report","",f"Repo: `{inv['root']}`  |  Files scanned: {inv['files_scanned']}  |  Lines: {inv['lines_scanned']}",
         f"**Findings: {inv['finding_count']}** ({inv['confirmed_count']} confirmed at confidence >= {inv['confidence_threshold']}, {inv['needs_review_count']} need review; exposures and the breakdown below count confirmed non-test findings)  |  Harvest-now-decrypt-later exposures: **{inv['hndl_exposures']}**  |  Trust-now-forge-later exposures: **{inv.get('tnfl_exposures',0)}** (long-lived: **{inv.get('tnfl_long_lived',0)}**)","",
