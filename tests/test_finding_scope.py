@@ -137,7 +137,7 @@ def test_preconditions_pass_on_supported_pattern(tmp_path):
 
 @pytest.mark.parametrize("src", [
     PY_SRC + "\ndef sign_ed25519(m):\n    return m\n",  # code with no matching pattern
-    PY_SRC + '\nKIND = "ssh-ed25519"\n',                   # string literal
+    PY_SRC + '\nKEY_FILE = "ed25519.key"\n',               # string literal (not a wire identifier)
 ])
 def test_companions_ride_with_an_anchor_only_where_scope_allows(tmp_path, src):
     inv, (w,), _ = _w(tmp_path, {"svc.py": src})
@@ -253,7 +253,7 @@ def test_ineligible_item_holds_with_zero_model_calls(tmp_path):
     repo = tmp_path / "repo"
     shutil.copytree(FIX / "wrapper" / "before", repo)
     (repo / "auth" / "signer.py").write_text((repo / "auth" / "signer.py").read_text()
-                                             + '\nKIND = "ssh-ed25519"\n')
+                                             + '\nKEY_FILE = "ed25519.key"\n')
     o, port = _orch([])
     rec = o.run(str(repo), str(tmp_path / "out"))
     (it,) = rec["items"]
