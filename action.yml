@@ -32,7 +32,7 @@ runs:
       run: |
         aegis scan "$AEGIS_PATH" --out aegis-report
         aegis dashboard "$AEGIS_PATH" --name "$AEGIS_NAME" --out aegis-dashboard.html
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: aegis-pqc-report
         path: |
