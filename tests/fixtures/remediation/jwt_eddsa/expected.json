@@ -1,0 +1,2 @@
+{"family": "JWT/token (hand-rolled EdDSA JWS)", "difficulty": "medium", "outcome": "SHIP",
+ "why": "Change the signature and the alg header together, refuse classical EdDSA tokens, keep exp/alg-none checks and the existing key file."}

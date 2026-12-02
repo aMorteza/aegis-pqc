@@ -1,0 +1,2 @@
+{"family": "ED25519 single-file", "difficulty": "easy", "outcome": "SHIP",
+ "why": "One file, no persisted keys: sign with both, accept only if both verify, keep header names and the timestamp window."}

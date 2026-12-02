@@ -1,0 +1,2 @@
+{"family": "ED25519 single-file token service", "difficulty": "easy", "outcome": "SHIP", "reference": "after_clean",
+ "why": "Original week-2 fixture. The reference uses a guard-free layout; the older after/ tree keeps a redundant length guard on purpose (test_remediate uses it to exercise equivalent-mutant review)."}

@@ -1,0 +1,2 @@
+{"family": "ED25519 multi-file", "difficulty": "medium", "outcome": "SHIP",
+ "why": "Signing and verification live in different modules that share an opaque public key; both must change consistently."}
