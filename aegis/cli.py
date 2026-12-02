@@ -43,6 +43,8 @@ def main(argv=None):
         return migrate_kex_cmd(argv[1:])
     if argv and argv[0]=="migrate-rs":
         return migrate_rs_cmd(argv[1:])
+    if argv and argv[0]=="remediate":
+        return remediate_cmd(argv[1:])
     if argv and argv[0]=="keygen":
         return keygen_cmd(argv[1:])
     if argv and argv[0]=="verify-bundle":
@@ -52,7 +54,7 @@ def main(argv=None):
         ok,msg=verify_bundle(data.get("bundle", data), trusted)
         print(msg); return 0 if ok else 1
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -241,3 +243,39 @@ def keygen_show():
         for label,f in fields: print(f"{label} fingerprint: {keystore.fp(keystore.unb64(d[f]))}")
     if not found: print(f"no keys under {keystore.home()}; run `python -m aegis keygen`")
     return 0 if found else 1
+
+def remediate_cmd(argv):
+    """aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat]
+       [--model M] [--base-url URL] [--region R] [--project P] [--sandbox docker|none] [--image IMG]
+       [--allow-unsandboxed] [--attempts N] [--no-fallbacks]"""
+    import argparse
+    ap=argparse.ArgumentParser(prog="aegis remediate")
+    ap.add_argument("repo"); ap.add_argument("--out", required=True)
+    ap.add_argument("--provider", default="anthropic", choices=["anthropic","bedrock","vertex","foundry","openai-compat"])
+    ap.add_argument("--model"); ap.add_argument("--base-url"); ap.add_argument("--region"); ap.add_argument("--project")
+    ap.add_argument("--sandbox", default="docker", choices=["docker","none"])
+    ap.add_argument("--image", default="python:3.12-slim-bookworm")
+    ap.add_argument("--allow-unsandboxed", action="store_true")
+    ap.add_argument("--attempts", type=int, default=4)
+    ap.add_argument("--no-fallbacks", action="store_true")
+    a=ap.parse_args(argv)
+    from .remediate.orchestrator import Budgets, Orchestrator
+    from .sandbox import SandboxRunner
+    if a.provider=="openai-compat":
+        from .inference.adapters import OpenAICompatPort
+        if not (a.base_url and a.model):
+            print("--provider openai-compat needs --base-url and --model"); return 2
+        port=OpenAICompatPort(a.base_url, a.model)
+    else:
+        from .inference.adapters import AnthropicPort
+        kw={}
+        if a.provider=="bedrock" and a.region: kw["aws_region"]=a.region
+        if a.provider=="vertex": kw.update({k:v for k,v in (("project_id",a.project),("region",a.region)) if v})
+        port=AnthropicPort(platform=a.provider, model=a.model, fallbacks=not a.no_fallbacks, **kw)
+    o=Orchestrator(port, SandboxRunner(backend=a.sandbox, image=a.image), Budgets(patch_attempts=a.attempts),
+                   allow_unsandboxed=a.allow_unsandboxed)
+    rec=o.run(a.repo, a.out)
+    for it in rec["items"]:
+        print(f"{it['id']}  {it['policy']}  {it['directory'] or '.'}  attempts={it['attempts']}  {it['verdict']}")
+    print(f"Run record: {a.out}/remediation-run.json  |  patched tree: {a.out}/tree")
+    return 0 if rec["items"] and all(it["state"]=="PATCHED" for it in rec["items"]) else 1

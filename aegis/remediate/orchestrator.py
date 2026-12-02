@@ -1,0 +1,163 @@
+"""Remediation orchestrator: one deterministic state machine per work item.
+
+    PLANNED -> CONTEXT_BUILT -> PATCH_PROPOSED -> PATCH_APPLIED -> TESTS_PASS -> PATCHED
+    any failure -> RETRY (deterministic feedback only, within budget) -> HOLD
+
+Week 2 scope: the refactor role. Differential tests, mutants derived from the
+patch and the mutation gate land in week 3, so a PATCHED item still carries
+verdict "HOLD - gate pending" and nothing here can produce SHIP.
+
+The model is called only through the InferencePort. The orchestrator owns the
+loop: it builds context, applies proposals through the patch applier, runs the
+repository's own tests in the sandbox, and decides.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import shutil
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, field
+
+from ..inference import PatchRequest, call_or_hold
+from ..inference.port import CodeFile
+from ..sandbox import SandboxResult, SandboxRunner
+from ..scanner import scan_path
+from . import patch as patcher
+from .context import ContextTooLarge, build_context
+from .workitems import ALLOWED_DEPS, WorkItem, plan_work_items
+
+GATE_PENDING = "HOLD - gate pending (differential tests and mutation gate arrive in week 3)"
+
+
+@dataclass
+class Budgets:
+    patch_attempts: int = 4
+
+
+@dataclass
+class ItemRun:
+    id: str
+    policy: str
+    language: str
+    directory: str
+    files: list
+    state: str = "PLANNED"
+    attempts: int = 0
+    verdict: str = ""
+    transitions: list = field(default_factory=list)
+    inference: list = field(default_factory=list)
+    applied_diff: str = ""
+
+    def to(self, state: str, note: str = ""):
+        self.state = state
+        self.transitions.append({"state": state, "attempt": self.attempts, "note": note[:300]})
+
+
+def test_command(tree: str, backend: str) -> list[str] | None:
+    py = "python" if backend == "docker" else sys.executable
+    if os.path.exists(os.path.join(tree, "go.mod")):
+        return ["go", "test", "./..."]
+    if os.path.exists(os.path.join(tree, "Cargo.toml")):
+        return ["cargo", "test", "--quiet"]
+    for dirpath, dirnames, files in os.walk(tree):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "target", "venv")]
+        if any(f.startswith("test_") and f.endswith(".py") or f.endswith("_test.py") for f in files):
+            return [py, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    return None
+
+
+def _tail(r: SandboxResult, n: int = 4000) -> str:
+    text = (r.stdout + "\n" + r.stderr).strip()
+    return ("timed out\n" if r.timed_out else "") + text[-n:]
+
+
+class Orchestrator:
+    def __init__(self, port, sandbox: SandboxRunner, budgets: Budgets | None = None,
+                 allow_unsandboxed: bool = False):
+        self.port, self.sandbox = port, sandbox
+        self.budgets = budgets or Budgets()
+        self.allow_unsandboxed = allow_unsandboxed
+
+    # -- sandbox wrapper: refuse unisolated results unless the operator opted in
+    def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
+        r = self.sandbox.run(tree, cmd)
+        if not r.isolated and not self.allow_unsandboxed:
+            raise PermissionError("test run was not isolated; pass allow_unsandboxed=True to accept")
+        return r
+
+    def run(self, repo: str, out_dir: str) -> dict:
+        os.makedirs(out_dir, exist_ok=True)
+        tree = os.path.join(out_dir, "tree")
+        if os.path.exists(tree):
+            shutil.rmtree(tree)
+        shutil.copytree(repo, tree, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "target", "node_modules"))
+        inv = scan_path(tree)
+        items = [ItemRun(w.id, w.policy.id, w.language, w.directory, list(w.files)) for w in plan_work_items(inv)]
+        works = {w.id: w for w in plan_work_items(inv)}
+        record = {"tool": "aegis-pqc", "kind": "remediation-run", "started_utc": _now(),
+                  "model": asdict(self.port.describe()), "sandbox": self.sandbox.backend, "items": items}
+
+        cmd = test_command(tree, self.sandbox.backend)
+        baseline = None if cmd is None else self._run_tests(tree, cmd)
+        record["test_command"] = cmd
+        record["baseline_tests_pass"] = bool(baseline and baseline.passed)
+        if cmd is None or not baseline.passed:
+            reason = "no existing tests found" if cmd is None else "existing tests fail before any change"
+            for it in items:
+                it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
+        else:
+            for it in items:
+                self._run_item(tree, works[it.id], it, cmd)
+
+        record["finished_utc"] = _now()
+        record["items"] = [asdict(i) for i in items]
+        with open(os.path.join(out_dir, "remediation-run.json"), "w") as f:
+            json.dump(record, f, indent=2)
+        return record
+
+    def _run_item(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str]):
+        feedback = ""
+        ex_path, ex_src = w.policy.examples[w.language]
+        while it.attempts < self.budgets.patch_attempts:
+            it.attempts += 1
+            try:
+                files = build_context(tree, w)
+            except ContextTooLarge as e:
+                it.to("HOLD", str(e)); it.verdict = f"HOLD - context too large: {e}"; return
+            it.to("CONTEXT_BUILT", f"{len(files)} files")
+            req = PatchRequest(work_item=w.id, task=w.policy.task, policy=w.policy.id, files=files,
+                               allowed_paths=w.allowed_paths, allowed_dependencies=ALLOWED_DEPS.get(w.language, ()),
+                               feedback=feedback, examples=(CodeFile(ex_path, ex_src),))
+            inferred, hold = call_or_hold(self.port.propose_patch, req)
+            if hold:
+                it.to("HOLD", hold); it.verdict = hold; return
+            it.inference.append(inferred.meta.leaf(w.id))
+            proposal = inferred.value
+            it.to("PATCH_PROPOSED")
+
+            with tempfile.TemporaryDirectory() as td:
+                scratch = os.path.join(td, "tree")
+                shutil.copytree(tree, scratch)
+                res = patcher.apply(proposal["diff"], w, proposal, scratch)
+                if not res.ok:
+                    feedback = res.feedback(); it.to("RETRY", feedback); continue
+                it.to("PATCH_APPLIED", ", ".join(res.paths))
+                r = self._run_tests(scratch, cmd)
+                if not r.passed:
+                    feedback = "Existing tests failed after applying your patch:\n" + _tail(r)
+                    it.to("RETRY", "tests failed"); continue
+                it.to("TESTS_PASS")
+                # Promote the scratch result into the working tree.
+                shutil.rmtree(tree); shutil.copytree(scratch, tree)
+            it.applied_diff = proposal["diff"]
+            it.to("PATCHED"); it.verdict = GATE_PENDING
+            return
+        it.to("HOLD", "patch attempt budget exhausted")
+        it.verdict = f"HOLD - budget: {self.budgets.patch_attempts} patch attempts failed"
+
+
+def _now() -> str:
+    return datetime.datetime.now(datetime.UTC).isoformat()
