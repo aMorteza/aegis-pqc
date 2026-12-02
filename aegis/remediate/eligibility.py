@@ -5,7 +5,8 @@ Two layers, both checked before any model call:
    supported language and no forbidden context flag, and the item has at least one ANCHOR: a finding with the
    required evidence whose matched code is one of the policy's exact patterns. The other findings are COMPANIONS
    (code with no matching pattern, or a string literal with a companion flag); they are migrated with the
-   anchor, recorded with role "companion", and allowed only when the scope says so (`companions: true`).
+   anchor, recorded with role "companion", and allowed only when the scope says so (`companions: true`);
+   an override never admits them.
 2. Pilot scope (the versioned allow-list): the policy, language and matched pattern are allowed by the scope file,
    no file is excluded, the item is small enough. An explicit override (with a reason) lets an out-of-scope item
    proceed; the override is recorded in the run record and in the signed bundle.
@@ -26,7 +27,7 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False)
     failures, scope_failures, matched = [], [], []
     if not item.findings:
         failures.append("work item has no findings")
-    anchors = 0
+    anchors, companion_blocked = 0, []
     for fid in item.findings:
         f = by_id.get(fid)
         if f is None:
@@ -61,7 +62,7 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False)
             if sm:
                 scope_failures.append(f"{where}: scope requires evidence {', '.join(sm)}")
         elif not scope.companions:
-            scope_failures.append(f"{where}: companion finding (`{f.get('matched_text', '')[:60]}`) not allowed by scope")
+            companion_blocked.append(f"{where}: companion finding (`{f.get('matched_text', '')[:60]}`) not allowed by scope")
     if item.findings and not anchors:
         failures.append("no anchor: no finding with code evidence matches a supported pattern")
     if scope.entry(pol.id) is None:
@@ -73,17 +74,21 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False)
     if len(item.files) > scope.document["max_files_per_item"]:
         scope_failures.append(f"{len(item.files)} files exceeds max_files_per_item {scope.document['max_files_per_item']}")
     pre_ok = not failures
-    in_scope = not scope_failures
-    eligible = pre_ok and (in_scope or override)
+    in_scope = not scope_failures and not companion_blocked
+    # Companions are admitted only by a scope that sets companions: true, never by an override: they are often
+    # wire identifiers (SSH key types, JOSE crv/alg) whose rewrite breaks interoperability.
+    eligible = pre_ok and not companion_blocked and (in_scope or override)
     if not pre_ok:
         verdict = "HOLD - precondition failed: " + "; ".join(failures[:5])
+    elif companion_blocked:
+        verdict = f"HOLD - out of pilot scope {scope.id}@{scope.version}: " + "; ".join(companion_blocked[:5])
     elif not eligible:
         verdict = f"HOLD - out of pilot scope {scope.id}@{scope.version}: " + "; ".join(scope_failures[:5])
     else:
         verdict = ""
     return {"eligible": eligible, "preconditions_passed": pre_ok, "in_scope": in_scope,
-            "scope_overridden": bool(override and pre_ok and not in_scope),
-            "failures": failures, "scope_failures": scope_failures,
+            "scope_overridden": bool(override and eligible and not in_scope),
+            "failures": failures, "scope_failures": scope_failures + companion_blocked,
             "findings": sorted(matched, key=lambda x: x["id"]),
             "policy": {"id": pol.id, "language": item.language, "sha3": policy_sha3(pol, item.language)}, "verdict": verdict}
 

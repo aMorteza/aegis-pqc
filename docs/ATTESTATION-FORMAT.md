@@ -128,8 +128,8 @@ eligibility = {
   - The ID survives line shifts. It changes when the symbol or the code changes.
 - **Finding role.** `"anchor"`: code evidence, and `pattern` names the exact policy pattern it matched. `"companion"`:
   migrated together with an anchor (code no pattern matches, or a string literal flagged with a companion flag), with
-  `pattern` null. Every item has at least one anchor. Companions appear only when the scope sets `companions: true`
-  (or the item was overridden).
+  `pattern` null. Every item has at least one anchor. Companions appear only when the scope sets `companions: true`;
+  a scope override never admits them.
 - **Policy definition.** The policy's id, language, accepted rule ids, required evidence, forbidden context flags,
   companion flags, exact patterns (id, regex), task text, the example's path and hash, and the allowed new dependencies.
 - **Scope document.** The pilot allow-list (`aegis/scope/pilot-v1.json` by default). Every key is meaningful, and

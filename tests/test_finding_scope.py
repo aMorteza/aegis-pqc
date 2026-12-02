@@ -144,6 +144,8 @@ def test_companions_ride_with_an_anchor_only_where_scope_allows(tmp_path, src):
     r = elig.check(w, inv, scopes.load())
     assert r["preconditions_passed"], r["failures"]
     assert not r["eligible"] and "out of pilot scope" in r["verdict"] and "companion finding" in r["verdict"]
+    o = elig.check(w, inv, scopes.load(), override=True)  # an override never admits companions
+    assert not o["eligible"] and not o["scope_overridden"] and "companion finding" in o["verdict"]
     q = elig.check(w, inv, scopes.load(scopes.QUALIFICATION_SCOPE))
     assert q["eligible"], q["verdict"]
     roles = {x["role"] for x in q["findings"]}
