@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Aegis-PQC standalone verifier. Single file, no Aegis install required.
 Requires only: pip install pqcrypto
 

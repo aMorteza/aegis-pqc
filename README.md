@@ -1,129 +1,186 @@
-# Aegis-PQC
+<div align="center">
 
-Autonomous Cryptographic Remediation and Formal Verification Engine.
+# 🛡️ Aegis-PQC
 
-Scanners find classical cryptography and dump a backlog. Aegis-PQC fixes it:
-it inventories RSA, ECDSA, Ed25519, X25519/ECDH and friends, plans a hybrid
-migration to NIST PQC (ML-KEM, FIPS 203; ML-DSA, FIPS 204; SLH-DSA, FIPS 205),
-and refuses to ship anything that does not pass a mutation gate and produce a
-Merkle-committed, ML-DSA-65 signed attestation bundle.
+**Find quantum-vulnerable cryptography, migrate it to hybrid post-quantum, and prove the fix.**
 
-## v0.9: trust model (breaking)
+[![CI](https://github.com/exocognosis/aegis-pqc/actions/workflows/ci.yml/badge.svg)](https://github.com/exocognosis/aegis-pqc/actions/workflows/ci.yml)
+[![License: BSL 1.1](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
+[![Verifier: Apache-2.0](https://img.shields.io/badge/verifier%20%26%20spec-Apache--2.0-blue.svg)](LICENSE-APACHE-2.0)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+[![NIST FIPS 203 · 204 · 205](https://img.shields.io/badge/NIST-FIPS%20203%20%C2%B7%20204%20%C2%B7%20205-6f42c1.svg)](#which-standard-goes-where)
+[![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#project-status)
 
-    pip install -e .                       # or: pip install -r requirements.txt
-    python -m aegis keygen                 # explicit; prints signer fingerprints, never overwrites
-    python -m aegis migrate examples/py-token-service out/py
-    python -m aegis verify-bundle out/py/aegis-run.json --trust <bundle-fingerprint>
-    python tools/aegis-verify.py bundle out/py/aegis-run.json --trust <bundle-fingerprint>
+[Quickstart](#quickstart) · [How it works](#how-it-works) · [GitHub Action](#github-action) · [Verify evidence](#verifying-evidence) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
-- Bundle format 1.0: the ML-DSA-65 signature covers the whole canonical bundle
-  (verdict, mutation gate, hashes, version, time), not just the Merkle root.
-- Verifiers require a pinned signer fingerprint (`--trust` or
-  `AEGIS_TRUSTED_KEYS`). A key embedded in a bundle proves nothing on its own.
-- Merkle tree per RFC 6962 (leaf/node domain separation, no odd-node duplication).
-- Re-anchor records bind the evidence hash, timestamp and label into the signed
-  payload; both FIPS 204 and FIPS 205 keys must be pinned. The anchor time is
-  the signer's own clock: pair it with an RFC 3161 timestamp for third-party time.
-- `aegis scan` attests an inventory only and can never say SHIP; only a
-  migration whose real mutation gate passed can.
-- Keys live in `$AEGIS_HOME` (default `~/.aegis`), are created only by
-  `aegis keygen`, atomically with mode 0600. Plaintext on disk: use
-  `AEGIS_SIGNER=kms` (KMS key spec ML_DSA_65, algorithm ML_DSA_SHAKE_256) for production.
-- Bundles under `reports/` predate format 1.0 and will not verify with the v0.9 verifiers.
-- "FIPS 203/204/205" means the algorithms; `pqcrypto` is not a CMVP-validated module.
+</div>
 
-## Run v0.8
+---
 
-The Month 1 engine list is complete. Standalone verifier
-(tools/aegis-verify.py, single file, needs only pqcrypto) checks any
-bundle or anchor record: signatures, Merkle root recomputation,
-inventory and plan hashes; tampered records fail with exit 1. The
-scanner gained an AST pass for Python (alias-resolved API detection,
-no comment or string false positives, deduped against the regex
-pass), and `aegis map` builds a real call graph with crypto hotspots
-ranked by transitive caller blast radius. Bundle signing is
-backend-pluggable: local key file by default, AWS KMS when
-AEGIS_SIGNER=kms (KMS-shaped transport, exercised in tests; bundles
-record which backend actually signed). Packaging: Dockerfile,
-composite GitHub Action (action.yml), self-scan workflow, and
-`aegis bench` (reports/benchmarks.json: ML-KEM encaps 0.107 ms,
-ML-DSA-65 sign 14.5 ms median on this VM, SLH-DSA sig 17,088 B,
-hybrid Ed25519+ML-DSA signature 3,373 B vs 64 B classical).
+Most post-quantum tools stop at a scan and leave you with a backlog. Aegis-PQC goes three steps further:
 
-## Run v0.7
+1. 🔍 **Find.** Inventory RSA, ECDSA, Ed25519, X25519/ECDH, DH, weak hashes and TLS usage across Python, Go, Rust, JS/TS, Java and C/C++, ranked by two quantum risk axes.
+2. 🔧 **Fix.** Rewrite supported code to **hybrid** classical + PQC (ML-KEM-768, ML-DSA-65) behind the same public API, with differential tests against the original.
+3. ✅ **Prove.** Ship only when a **mutation gate** shows the tests catch the fix being removed. Every run produces an ML-DSA-65-signed attestation bundle that anyone can verify against a pinned key.
 
-The client-facing layer. `aegis dashboard <repo> --name "Client" --out page.html`
-emits a self-contained dashboard plus a CycloneDX CBOM: risk cards (HNDL,
-TNFL, P0, progress), the sunk vs remediable split from the PQC Topology
-model, a topology-ranked transition order (TNFL long-lived re-anchors first
-because that window closes permanently, then HNDL key exchange, then
-signatures), the full CBOM table (what each asset changes to, under which
-FIPS standard, and where it lives), and progress bars fed by real migration
-run records with SHIP bundles. A generated demo lives in
-reports/client-dashboard-demo.html.
+> **Why now?** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/ipd) deprecates quantum-vulnerable public-key crypto after **2030** and disallows it after **2035**. Traffic recorded today can be decrypted later, and signatures trusted today can be forged later. Long-lived systems need to move first.
 
-## Run v0.6
+## Quickstart
 
-All three NIST PQC standards are now load-bearing, each where it belongs:
-FIPS 203 ML-KEM-768 for key establishment, FIPS 204 ML-DSA-65 for general
-signatures and bundle signing, FIPS 205 SLH-DSA (hash-based, stateless) for
-the longest-lived signatures: firmware, root/offline CA, code signing, and
-re-anchors. The registry in aegis/standards.py is the single source of truth
-the planner and reports draw from. New: `aegis reanchor <evidence-file>`
-countersigns existing evidence under BOTH FIPS 204 and FIPS 205, and
-`aegis reanchor verify <anchor.json> <file>` checks it.
+```bash
+pip install "git+https://github.com/exocognosis/aegis-pqc"
 
-## Run v0.5
+aegis scan path/to/your/repo --out aegis-report        # inventory + plan + REPORT.md
+aegis dashboard path/to/your/repo --out dashboard.html  # self-contained HTML + CycloneDX CBOM
+```
 
-Every finding now carries both risk axes. HNDL (harvest now, decrypt later)
-covers confidentiality: key agreement and encrypted data recorded today,
-decrypted after CRQC. TNFL (trust now, forge later) covers authenticity:
-classical signatures trusted today become forgeable after CRQC, and for
-long-lived signed evidence (certificates, checkpoints, audit logs, finalized
-history) the forgery rewrites the past. The fixes differ: HNDL migrates key
-exchange to hybrid ML-KEM; TNFL additionally RE-ANCHORS existing evidence by
-countersigning it with ML-DSA-65 now, while the classical signature is still
-unforgeable. Sample scan: 9 HNDL and 12 TNFL exposures, 2 long-lived.
+Or with Docker:
 
-## Run v0.4
+```bash
+docker build -t aegis-pqc . && docker run --rm -v "$PWD:/src" aegis-pqc scan /src --out /tmp/report
+```
 
-    .venv/bin/python -m aegis migrate-kex examples/py-key-exchange reports/migrated-key-exchange
-    .venv/bin/python -m aegis migrate-go examples/go-token-service reports/migrated-go-token-service
-    .venv/bin/python -m aegis fuzz reports/migrated-token-service --cases 500
+<details>
+<summary><b>Example output</b> (from <code>examples/vuln-sample</code>)</summary>
 
-Four refactor pattern families now ship: PY-ED25519-001, RS-ED25519-001,
-GO-ED25519-001 (signatures, hybrid ML-DSA-65) and PY-X25519-001 (key
-agreement, hybrid ML-KEM-768, the harvest-now-decrypt-later fix). Every
-family ends in differential tests, a real mutation gate at a 100% kill
-requirement, and an ML-DSA-65 signed attestation bundle.
+```text
+Findings: 16  |  Harvest-now-decrypt-later exposures: 9  |  Trust-now-forge-later exposures: 12 (long-lived: 2)
 
-## Run v0.3
+## Migration plan
+- [P0 - HNDL] X25519/ECDH x2 -> Hybrid X25519 + ML-KEM-768
+- [P0 - HNDL + TNFL] ECDSA/ECDH x4 -> ML-DSA-65 / ML-KEM-768 hybrid
+- [P0 - HNDL + TNFL] RSA x2 -> ML-DSA-65 (sign) / ML-KEM-768 (enc)
+- [P0 - TNFL-long-lived] X.509 / ASN.1 x2 -> Hybrid X.509: ML-DSA-65 end-entity, SLH-DSA root/offline CA
+```
 
-    .venv/bin/python -m aegis migrate-rs examples/rs-token-service reports/migrated-rs-token-service
-    rust/aegis-migrate/target/release/aegis-migrate scan <repo>   # Rust scanner, parity with Python (16/16 on the sample)
+Full sample: [docs/demo/scan-report.md](docs/demo/scan-report.md). Dashboard: [docs/demo/dashboard.html](docs/demo/dashboard.html) (download and open it locally).
 
-Two refactor pattern families now ship: PY-ED25519-001 (Python) and
-RS-ED25519-001 (Rust, real ML-DSA-65 via RustCrypto ml-dsa). Both end in a
-real mutation gate and an ML-DSA-65 signed attestation bundle.
+</details>
 
-## Run v0.2 (reference engine, Python)
+### Run a full migration, end to end
 
-    .venv/bin/python -m aegis migrate examples/py-token-service reports/migrated-token-service
-    .venv/bin/python -m aegis verify-bundle reports/sample-run-v2/attestation-bundle.json
+```bash
+git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
+pip install -e .
 
-The migrate pipeline: scan, dependency map, refactor to hybrid Ed25519 + ML-DSA-65,
-differential tests, real mutation gate (downgrade / bit-flip / accept-all mutants
-executed, 100% kill required), ML-DSA-65 signed attestation bundle.
+aegis keygen                                            # creates your signing keys and prints their fingerprints
+aegis migrate examples/py-token-service out/py          # refactor -> tests -> mutation gate -> signed bundle
+aegis verify-bundle out/py/aegis-run.json --trust <fingerprint>
+```
 
-## Run v0.1 scan (zero dependencies)
+```text
+Baseline tests pass: True
+  mutant downgrade-strip-ml-dsa-verify: KILLED
+  mutant bitflip-signature-slice: KILLED
+  mutant accept-all-verify: KILLED
+Mutation gate: PASSED (3/3)
+Bundle: verdict SHIP | signature SIGNED
+```
 
-    python3 -m aegis scan <repo-path> --out reports/<name>
+## How it works
 
-Outputs: `inventory.json`, `migration-plan.json`, `attestation-bundle.json`, `REPORT.md`.
-Demo target included: `examples/vuln-sample` (16 findings, 9 harvest-now-decrypt-later).
+```mermaid
+flowchart LR
+    A[Scan<br/>regex + Python AST] --> B[Plan<br/>HNDL / TNFL ranking]
+    B --> C[Refactor<br/>hybrid, same API]
+    C --> D[Differential tests<br/>vs. original]
+    D --> E{Mutation gate<br/>100% kill?}
+    E -- yes --> F[Signed bundle<br/>verdict SHIP]
+    E -- no --> G[HOLD]
+```
 
-## Production track
+### Two risk axes
 
-Rust CLI in `rust/aegis-migrate/`, Claude agent swarm workers per `docs/SPEC.md`.
-Runs inside the customer VPC / CI runner as a binary. No custody, no PII, no
-payments, no tokens: pure B2B DevSecOps software.
+| Axis | Threat | What breaks | Fix |
+|---|---|---|---|
+| **HNDL**: harvest now, decrypt later | Recorded traffic is decrypted once a quantum computer exists | Confidentiality: key exchange, encrypted data | Hybrid X25519 + ML-KEM-768 |
+| **TNFL**: trust now, forge later | Classical signatures become forgeable | Authenticity: certificates, audit logs, releases, ledgers | Hybrid signatures now, and **re-anchor** long-lived evidence while the classical signature still holds |
+
+### Which standard goes where
+
+| Use | Algorithm | Standard |
+|---|---|---|
+| Key establishment | ML-KEM-768 | FIPS 203 |
+| General signatures and bundle signing | ML-DSA-65 | FIPS 204 |
+| Long-lived signatures (root CA, firmware, code signing, re-anchors) | SLH-DSA-SHA2-128f | FIPS 205 |
+
+### Supported migration patterns
+
+| Pattern | Language | From → To | Gate |
+|---|---|---|---|
+| `PY-ED25519-001` | Python | Ed25519 → Ed25519 + ML-DSA-65 | pytest + 3 mutants |
+| `PY-X25519-001` | Python | X25519 → X25519 + ML-KEM-768 | pytest + 3 mutants |
+| `GO-ED25519-001` | Go | Ed25519 → Ed25519 + ML-DSA-65 (CIRCL) | `go test` + 3 mutants |
+| `RS-ED25519-001` | Rust | Ed25519 → Ed25519 + ML-DSA-65 (RustCrypto) | `cargo test` + 3 mutants |
+
+## GitHub Action
+
+```yaml
+- uses: actions/checkout@v4
+- uses: exocognosis/aegis-pqc@v0.9.0
+  with:
+    path: .
+    name: My Service
+```
+
+Uploads `aegis-report/`, `aegis-dashboard.html` and a CycloneDX CBOM as a build artifact.
+
+## Verifying evidence
+
+Bundles are signed with ML-DSA-65 over the **entire** canonical bundle: verdict, mutation-gate result, inventory and plan hashes, tool version and time. Findings and plan steps are committed in an RFC 6962 Merkle tree. A verifier only accepts a signer whose fingerprint you pinned; a key embedded in a bundle proves nothing on its own. The format is specified in [docs/ATTESTATION-FORMAT.md](docs/ATTESTATION-FORMAT.md), so you can write your own verifier.
+
+```bash
+aegis keygen --show                                      # fingerprints to publish
+python tools/aegis-verify.py bundle out/py/aegis-run.json --trust <fingerprint>   # standalone, needs only pqcrypto
+aegis reanchor evidence.log                              # countersign under FIPS 204 + FIPS 205
+aegis reanchor verify evidence.log.anchor.json evidence.log --trust <ml-dsa-fp> --trust <slh-dsa-fp>
+```
+
+For production signing, keep the key in AWS KMS: `AEGIS_SIGNER=kms`, `AEGIS_KMS_KEY_ID=...`, key spec `ML_DSA_65`.
+
+## Benchmarks
+
+Measured with `aegis bench` on an arm64 macOS laptop ([raw](docs/demo/benchmarks.json)):
+
+| Operation | Size | Median |
+|---|---|---|
+| ML-KEM-768 encapsulate | 1,184 B public key | 0.03 ms |
+| ML-DSA-65 sign / verify | 3,309 B signature | 4.1 / 4.2 ms |
+| SLH-DSA-SHA2-128f sign | 17,088 B signature | 7.0 ms |
+| Hybrid Ed25519 + ML-DSA-65 | 3,373 B signature (vs. 64 B Ed25519) | n/a |
+
+## Project status
+
+Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
+
+- The scanner uses line regexes, plus an AST pass for Python only. Expect false positives on TLS and curve-name mentions.
+- Migrations cover the four patterns above, and only on services shaped like those in `examples/`. A general remediation engine is the main item on the [roadmap](docs/ROADMAP.md).
+- `pqcrypto` implements the FIPS 203/204/205 algorithms but is **not** a CMVP-validated module. Aegis makes no compliance-certification claims.
+- `migrate` runs the target tree's own test suite. Only run it on code you trust, or inside a sandbox.
+- Re-anchor timestamps come from the signer's own clock. Pair them with RFC 3161 or a transparency log if you need third-party time.
+
+## Repository layout
+
+```text
+aegis/                 engine: scanner, planner, refactorers, mutation gate, attestation, CLI
+tools/aegis-verify.py  standalone single-file verifier
+rust/aegis-migrate/    Rust port of the scanner
+examples/              reference services used by the migration patterns
+docs/                  spec, roadmap, demo output
+tests/                 unit + adversarial trust-model tests
+```
+
+## Contributing
+
+New detection rules, migration patterns and real-world false-positive reports are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md); code contributions require signing a Contributor License Agreement. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Aegis-PQC is **source-available** under the [Business Source License 1.1](LICENSE):
+
+- ✅ Free to read, modify and run, including in production to scan, migrate and attest your own organization's software.
+- ❌ Not allowed without a commercial license: offering Aegis-PQC, or a product built on it, to third parties as a competing paid product or hosted service.
+- 🔓 Each version becomes Apache-2.0 four years after release.
+- 🔓 The verifier ([`tools/aegis-verify.py`](tools/aegis-verify.py)) and the [attestation format spec](docs/ATTESTATION-FORMAT.md) are Apache-2.0 today, so anyone can check Aegis evidence.
+
+For commercial licensing, contact the maintainers via [GitHub](https://github.com/exocognosis).

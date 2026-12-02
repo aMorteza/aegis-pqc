@@ -1,0 +1,9 @@
+Aegis-PQC
+Copyright 2026 Exocognosis
+
+The Aegis-PQC engine is licensed under the Business Source License 1.1 (see LICENSE).
+Each version converts to the Apache License, Version 2.0 four years after it is published.
+
+tools/aegis-verify.py and docs/ATTESTATION-FORMAT.md are licensed under the
+Apache License, Version 2.0 (see LICENSE-APACHE-2.0), so anyone can implement
+and verify the attestation format freely.
