@@ -72,11 +72,17 @@ Format 1.1 is format 1.0 plus two body fields and one leaf type. It is produced 
 
 | Field | Meaning |
 |---|---|
-| `subject` | `{repo, work_item, policy, base: {git_commit, tree_sha3}, head: {tree_sha3}}`: what was changed, from which state to which |
+| `subject` | `{repo, work_item, policy, base: {git_commit, tree_sha3}, head: {tree_sha3}, dependencies?}`: what was changed, from which state to which, and against which resolved dependencies |
 | `inference_leaf_count` | Number of inference records appended to the leaves |
 
 - **`repo`** is the remote URL with any embedded credentials removed, or the directory name. `git_commit` is null unless the target is itself a git repository root.
 - **`tree_sha3`** is SHA3-256 over the sorted `(path, SHA3-256(content))` pairs of the tree, excluding `.aegis/`, `.git/` and caches.
+- **`dependencies`** is present only when the repository declared dependencies and they were resolved before the tests ran: `{mode, manifest_sha3, resolved_sha3, package_count}`.
+  - `resolved_sha3` is SHA3-256 of `canonical_json(packages)`, where `packages` is the sorted list of `{name, version, hash}` in the run record.
+  - `mode` says how much that hash pins:
+    - `locked-hashes`: every file was hash-pinned by the lock;
+    - `pinned`: top-level `==` pins, with the transitive set resolved at run time;
+    - `unpinned-resolved`: ranges resolved at run time.
 
 **Leaves**, in order: findings, plan steps, then one `canonical_json(record)` per model call. Each record is:
 
@@ -88,7 +94,8 @@ Format 1.1 is format 1.0 plus two body fields and one leaf type. It is produced 
 
 **The run record** (`.aegis/attestations/<work_item>.json` in the patched tree) carries:
 - the item's `inventory`, `plan` and `inference`;
-- the `bundle`.
+- the `bundle`;
+- `dependencies`, when resolved: the full package list, the index (credentials removed), the image digest and the cache key, so `resolved_sha3` can be recomputed.
 
 **A verifier recomputing a 1.1 bundle must:**
 - check that `len(inference) == inference_leaf_count`;
