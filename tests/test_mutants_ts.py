@@ -1,0 +1,544 @@
+"""Go and Rust patch-derived mutants (tree-sitter backend) and their mutation gate."""
+import difflib
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("tree_sitter")
+pytest.importorskip("tree_sitter_go")
+pytest.importorskip("tree_sitter_rust")
+
+from aegis import scope as scopes
+from aegis.go_template import HYBRID_GO
+from aegis.remediate import mutants as mutgen
+from aegis.remediate import mutants_ts
+from aegis.remediate import patch as patcher
+from aegis.rs_template import HYBRID_RS
+
+FIX = os.path.join(os.path.dirname(__file__), "fixtures", "remediation")
+ALL = set(range(1, 1000))
+needs_go = pytest.mark.skipif(shutil.which("go") is None, reason="go toolchain not installed")
+needs_cargo = pytest.mark.skipif(shutil.which("cargo") is None, reason="cargo toolchain not installed")
+
+
+def muts(lang, src, lines=ALL):
+    return mutants_ts.mutants(lang, src, lines)
+
+
+def ops(ms):
+    return sorted(m[0] for m in ms)
+
+
+def changed(src, new):
+    return [l[1:].strip() for l in difflib.unified_diff(src.splitlines(), new.splitlines(), lineterm="", n=0)
+            if l.startswith("+") and not l.startswith("+++")]
+
+
+def only(ms, op):
+    return [m for m in ms if m[0] == op]
+
+
+# ------------------------------------------------------------------ the shipped templates
+
+def test_templates_strip_the_ml_dsa_verify_and_not_the_ed25519_one():
+    for lang, src in (("go", HYBRID_GO), ("rust", HYBRID_RS)):
+        ms = muts(lang, src)
+        strip = only(ms, "strip-pqc-verify")
+        assert len(strip) == 1, (lang, strip)
+        (line,) = changed(src, strip[0][2])
+        assert ("mldsa65.Verify" in line or "ml_pk.verify_digest" in line) and "(true || " in line
+        assert not any("ed25519.Verify" in changed(src, m[2])[0] or "ed_pk.verify" in changed(src, m[2])[0]
+                       for m in strip)
+        assert {"accept-all", "skip-length-check", "slice-off-by-one"} <= set(ops(ms)), lang
+        for m in ms:  # every mutant re-parses cleanly
+            assert not mutants_ts.parse(lang, m[2].encode()).root_node.has_error
+
+
+def test_only_added_lines_are_mutated():
+    lines = HYBRID_GO.splitlines()
+    verify_line = next(i for i, l in enumerate(lines, 1) if "mldsa65.Verify(" in l)
+    ms = muts("go", HYBRID_GO, {verify_line})
+    assert ops(ms) == ["accept-all", "strip-pqc-verify"]  # the enclosing Verify func touches the line too
+    assert muts("go", HYBRID_GO, set()) == []
+
+
+# ------------------------------------------------------------------ Go operators
+
+GO = '''package x
+
+import (
+	"bytes"
+	mld "github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	"crypto/ed25519"
+)
+
+type V struct{ pk *mld.PublicKey; ed ed25519.PublicKey }
+
+func (v *V) VerifyBool(m, sig []byte) bool {
+	if len(sig) < 64 {
+		return false
+	}
+	if !bytes.HasPrefix(sig, hdr) {
+		panic("bad header")
+	}
+	if err := check(m); err != nil {
+		return false
+	}
+	if !ed25519.Verify(v.ed, m, sig[:64]) {
+		return false
+	}
+	return mld.Verify(v.pk, m, nil, sig[64:])
+}
+
+func (v *V) VerifyErr(m, sig []byte) error {
+	scheme := mld.Scheme()
+	if err := scheme.VerifyCtx(v.pk, m, sig); err != nil {
+		return err
+	}
+	ok := scheme.Verify(v.pk, m, sig, nil)
+	_ = ok
+	return nil
+}
+
+func (v *V) VerifyBoth(m []byte) (bool, error) { return true, nil }
+
+func (v *V) Verified() int { return 1 }
+
+func combine(classical, kemSS, ct []byte) []byte {
+	h := newHash()
+	h.Write(classical)
+	h.Write(kemSS)
+	return append(classical, kemSS...)
+}
+'''
+
+
+def test_go_strip_pqc_verify_contexts():
+    ms = only(muts("go", GO), "strip-pqc-verify")
+    lines = sorted(changed(GO, m[2])[0] for m in ms)
+    assert lines == sorted([
+        "return (true || mld.Verify(v.pk, m, nil, sig[64:]))",                     # bool, via import alias
+        "if err := func() error { _ = scheme.VerifyCtx(v.pk, m, sig); return nil }(); err != nil {",  # error
+        "ok := (true || scheme.Verify(v.pk, m, sig, nil))",                         # receiver typed by initializer
+    ])
+
+
+def test_go_accept_all_matches_result_type():
+    ms = only(muts("go", GO), "accept-all")
+    got = {m[3].split("`")[1]: changed(GO, m[2])[0] for m in ms}
+    assert set(got) == {"VerifyBool", "VerifyErr", "VerifyBoth"}  # `Verified() int` has no success value
+    assert "{ return true; /* MUTANT" in got["VerifyBool"]
+    assert "{ return nil; /* MUTANT" in got["VerifyErr"]
+    assert "{ return true, nil; /* MUTANT" in got["VerifyBoth"]
+
+
+def test_go_guards_slices_and_combiner():
+    ms = muts("go", GO)
+    guards = sorted(changed(GO, m[2])[0] for m in only(ms, "skip-length-check"))
+    assert guards == ["if false && (!bytes.HasPrefix(sig, hdr)) {", "if false && (len(sig) < 64) {"]
+    # neither the bare `err != nil` guard nor the classical verify guard is a length/header check
+    slices = sorted(changed(GO, m[2])[0] for m in only(ms, "slice-off-by-one"))
+    assert any("sig[:(64) + 1]" in s for s in slices) and any("sig[(64) + 1:]" in s for s in slices)
+    comb = sorted(changed(GO, m[2])[0] for m in only(ms, "drop-pqc-from-combiner"))
+    assert comb == ["h.Write(kemSS[:0])", "return append(classical, kemSS[:0]...)"]
+
+
+# ------------------------------------------------------------------ Rust operators
+
+RS = '''use ml_dsa::{MlDsa65, VerifyingKey as MlPk, Signature as MlSig};
+use ed25519_dalek::VerifyingKey as EdPk;
+use aws_lc_rs::signature::{UnparsedPublicKey, ML_DSA_65};
+
+pub struct V { ml_pk: MlPk<MlDsa65>, ed_pk: EdPk }
+
+impl V {
+    pub fn verify(&self, m: &[u8], signature: &[u8]) -> bool {
+        if signature.len() != 64 + 3309 { return false; }
+        if !signature.starts_with(HDR) { panic!("bad header"); }
+        let Ok(arr) = signature.try_into() else { return false };
+        let (ed_part, ml_part) = signature.split_at(64);
+        if self.ed_pk.verify(m, ed_part).is_err() { return false; }
+        let sig = &signature[HDR.len()..];
+        self.ml_pk.verify_digest(m, &sig).is_ok()
+    }
+    pub fn verify_strict(&self, m: &[u8], sig: &[u8]) -> Result<(), Error> {
+        let pk = UnparsedPublicKey::new(&ML_DSA_65, &self.raw);
+        pk.verify(m, sig)?;
+        if self.ml_pk.verify(m, sig).is_err() { return Err(Error); }
+        Ok(())
+    }
+    pub fn verify_count(&self) -> usize { 0 }
+}
+
+fn combine(classical: &[u8], ml_ss: &[u8; 32]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(classical);
+    out.extend_from_slice(ml_ss);
+    Sha3_256::digest([classical, &ml_ss[..]].concat()).to_vec()
+}
+'''
+
+
+def test_rust_strip_pqc_verify_contexts():
+    ms = only(muts("rust", RS), "strip-pqc-verify")
+    lines = sorted(changed(RS, m[2])[0] for m in ms)
+    assert lines == sorted([
+        "(true || self.ml_pk.verify_digest(m, &sig).is_ok())",                            # field typed via alias
+        "pk.verify(m, sig).or_else(|e| if true { Ok(Default::default()) } else { Err(e) })?;",  # `?`, let-bound
+        "if (false && self.ml_pk.verify(m, sig).is_err()) { return Err(Error); }",
+    ])
+
+
+def test_rust_accept_all_guards_slices_and_combiner():
+    ms = muts("rust", RS)
+    acc = {m[3].split("`")[1]: changed(RS, m[2])[0] for m in only(ms, "accept-all")}
+    assert set(acc) == {"verify", "verify_strict"}  # `verify_count -> usize` has no success value
+    assert "{ return true; /* MUTANT" in acc["verify"] and "{ return Ok(()); /* MUTANT" in acc["verify_strict"]
+    guards = sorted(changed(RS, m[2])[0] for m in only(ms, "skip-length-check"))
+    assert guards == ["if false && (!signature.starts_with(HDR)) { panic!(\"bad header\"); }",
+                      "if false && (signature.len() != 64 + 3309) { return false; }"]
+    slices = sorted(changed(RS, m[2])[0] for m in only(ms, "slice-off-by-one"))
+    assert slices == ["let (ed_part, ml_part) = signature.split_at((64) + 1);",
+                      "let sig = &signature[(HDR.len()) + 1..];"]
+    comb = sorted(changed(RS, m[2])[0] for m in only(ms, "drop-pqc-from-combiner"))
+    assert comb == ["out.extend_from_slice(&(ml_ss)[..0]);"]
+
+
+def test_no_tree_sitter_means_no_mutants(monkeypatch):
+    def missing(lang):
+        raise ImportError("tree_sitter")
+    monkeypatch.setattr(mutants_ts, "_language", missing)
+    assert muts("go", HYBRID_GO) == [] and muts("rust", HYBRID_RS) == []
+
+
+# ------------------------------------------------------------------ generate() and the applier
+
+def _tree_with(tmp_path, rel, text):
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    return str(tmp_path)
+
+
+def test_generate_dispatches_go_and_rust_and_comment_patch_yields_none(tmp_path):
+    for rel, src in (("svc/hybrid.go", HYBRID_GO), ("src/hybrid.rs", HYBRID_RS)):
+        tree = _tree_with(tmp_path, rel, src)
+        diff = "".join(difflib.unified_diff([], src.splitlines(True), "/dev/null", f"b/{rel}"))
+        ms = mutgen.generate(tree, diff)
+        assert ms and all(m.path == rel for m in ms) and "strip-pqc-verify" in {m.operator for m in ms}
+        lines = src.splitlines(True)
+        comment = "// PQC migration pending review\n"
+        (tmp_path / rel).write_text("".join([lines[0], comment, *lines[1:]]))
+        diff = "".join(difflib.unified_diff(lines, [lines[0], comment, *lines[1:]], f"a/{rel}", f"b/{rel}"))
+        assert mutgen.generate(tree, diff) == []
+
+
+GO_MOD_DIFF = '''--- a/go.mod
++++ b/go.mod
+@@ -1,3 +1,7 @@
+ module tokenservice
+
+ go 1.25.0
++
++require github.com/cloudflare/circl v1.6.5
++
++require golang.org/x/sys v0.47.0 // indirect
+'''
+
+
+def test_go_mod_indirect_requirements_only_when_not_imported():
+    assert patcher._check_manifest(GO_MOD_DIFF, "go.mod", "Go") == []
+    imports = GO_MOD_DIFF + '--- /dev/null\n+++ b/evil.go\n@@ -0,0 +1,2 @@\n+package x\n+import "golang.org/x/sys/unix"\n'
+    assert any("imported by the patch" in e for e in patcher._check_manifest(imports, "go.mod", "Go"))
+    other = GO_MOD_DIFF.replace("golang.org/x/sys v0.47.0 // indirect", "example.com/evil v1.0.0")
+    assert any("not an allowlisted dependency" in e for e in patcher._check_manifest(other, "go.mod", "Go"))
+
+
+def test_lockfile_needs_a_manifest_change_next_to_it(tmp_path):
+    from aegis.remediate.workitems import POLICIES, WorkItem
+    w = WorkItem("wi-x", POLICIES[0], "Rust", "src", ("src/lib.rs",))
+    lock = "--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1,2 @@\n version = 3\n+# x\n"
+    res = patcher.check(lock, w, {"touches": ["Cargo.lock"]}, str(tmp_path))
+    assert any("lockfile changed without a change to Cargo.toml" in e for e in res.errors)
+
+
+# ------------------------------------------------------------------ end to end (needs the toolchains)
+
+GO_TESTS = '''package tokenservice
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"testing"
+)
+
+func seedOf(b byte) (s [32]byte) {
+	for i := range s {
+		s[i] = b
+	}
+	return
+}
+
+var corpus = [][]byte{{}, []byte("hello"), []byte(`{"sub":"alice"}`), bytes.Repeat([]byte{0xab}, 300)}
+
+func flip(sig []byte, i int) []byte {
+	out := append([]byte(nil), sig...)
+	out[i] ^= 1
+	return out
+}
+
+func TestHybridEquivalenceAndTamper(t *testing.T) {
+	s := NewFromSeed(seedOf(9))
+	for _, m := range corpus {
+		sig := s.Sign(m)
+		if !s.Verify(m, sig) {
+			t.Fatal("valid token rejected")
+		}
+		if s.Verify(append(append([]byte(nil), m...), 'x'), sig) {
+			t.Fatal("token accepted for another payload")
+		}
+		for _, i := range []int{0, 13, 14, 14 + 63, 14 + 64, len(sig) - 1} {
+			if s.Verify(m, flip(sig, i)) {
+				t.Fatalf("tampered byte %d accepted", i)
+			}
+		}
+		for _, n := range []int{0, 13, 14, 14 + 10, 14 + 64, len(sig) - 1} {
+			if s.Verify(m, sig[:n]) {
+				t.Fatalf("truncated token (%d bytes) accepted", n)
+			}
+		}
+		if s.Verify(m, append(append([]byte(nil), sig...), 0)) {
+			t.Fatal("token with trailing byte accepted")
+		}
+	}
+}
+
+func TestClassicalOnlySignatureRejected(t *testing.T) {
+	s := NewFromSeed(seedOf(9))
+	seed := seedOf(9)
+	classical := ed25519.NewKeyFromSeed(seed[:])
+	for _, m := range corpus {
+		if s.Verify(m, ed25519.Sign(classical, m)) {
+			t.Fatal("classical-only signature accepted")
+		}
+	}
+}
+'''
+
+RS_TESTS = '''use ed25519_dalek::{Signer, SigningKey};
+use token_service::TokenService;
+
+fn corpus() -> Vec<Vec<u8>> {
+    vec![b"".to_vec(), b"hello".to_vec(), b"{\\"sub\\":\\"alice\\"}".to_vec(), vec![0xab; 300]]
+}
+
+fn flip(sig: &[u8], i: usize) -> Vec<u8> {
+    let mut out = sig.to_vec();
+    out[i] ^= 1;
+    out
+}
+
+#[test]
+fn hybrid_equivalence_and_tamper() {
+    let s = TokenService::from_seed([9u8; 32]);
+    for m in corpus() {
+        let sig = s.sign(&m);
+        assert!(s.verify(&m, &sig), "valid token rejected");
+        let mut other = m.clone();
+        other.push(b'x');
+        assert!(!s.verify(&other, &sig), "token accepted for another payload");
+        for i in [0, 13, 14, 14 + 63, 14 + 64, sig.len() - 1] {
+            assert!(!s.verify(&m, &flip(&sig, i)), "tampered byte {i} accepted");
+        }
+        for n in [0, 13, 14, 14 + 10, 14 + 64, sig.len() - 1] {
+            assert!(!s.verify(&m, &sig[..n]), "truncated token ({n} bytes) accepted");
+        }
+        let mut long = sig.clone();
+        long.push(0);
+        assert!(!s.verify(&m, &long), "token with trailing byte accepted");
+    }
+}
+
+#[test]
+fn classical_only_signature_rejected() {
+    let s = TokenService::from_seed([9u8; 32]);
+    let classical = SigningKey::from_bytes(&[9u8; 32]);
+    for m in corpus() {
+        assert!(!s.verify(&m, &classical.sign(&m).to_bytes()), "classical-only signature accepted");
+    }
+}
+'''
+
+
+def _script(name, test_path, test_content, deps):
+    from test_remediate import items_for, make_diff, make_test_proposal
+    (w,) = items_for(name)
+    diff, touches = make_diff(os.path.join(FIX, name, "before"), os.path.join(FIX, name, "after"))
+    eco = "go" if name.startswith("go") else "crates"
+    p = {"work_item": w.id, "diff": diff, "touches": touches,
+         "new_dependencies": [{"ecosystem": eco, "name": d, "version": "1"} for d in deps],
+         "key_material_changes": [{"kind": "new-keypair", "algorithm": "ML-DSA-65", "persisted_via": "seed"}],
+         "api_preserved": True, "rationale": "hybrid"}
+    return w, p, make_test_proposal(w.id, test_content, path=test_path)
+
+
+def _run(tmp_path, name, script, out="out"):
+    # Go and Rust are outside the pilot scope (Python only); the gate itself is what these tests exercise.
+    from test_remediate import run
+    rec, port = run(tmp_path, name, script, out=out, scope=scopes.load(scopes.QUALIFICATION_SCOPE))
+    return rec, port
+
+
+@pytest.fixture
+def cargo_target(tmp_path_factory, monkeypatch):
+    # One shared target dir: each mutant then rebuilds only the token-service crate.
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path_factory.getbasetemp() / "cargo-target"))
+
+
+E2E = [
+    pytest.param("go_token", "pqc_hybrid_test.go", GO_TESTS, ["github.com/cloudflare/circl"], marks=needs_go, id="go"),
+    pytest.param("rs_token", "tests/pqc_hybrid.rs", RS_TESTS, ["ml-dsa", "sha2"], marks=needs_cargo, id="rust"),
+]
+
+
+@pytest.mark.parametrize("name,test_path,tests,deps", E2E)
+def test_ships_end_to_end_with_every_mutant_killed(tmp_path, aegis_home, cargo_target, name, test_path, tests, deps):
+    from aegis.signing import verify_bundle
+    w, patch, tp = _script(name, test_path, tests, deps)
+    rec, _ = _run(tmp_path, name, [patch, tp])
+    (it,) = rec["items"]
+    assert rec["baseline_tests_pass"], rec
+    assert it["state"] == "ATTESTED" and it["verdict"] == "SHIP", (it["verdict"], it["transitions"])
+    g = it["gate"]
+    assert g["killed"] == g["total_mutants"] == len(it["mutants"]) >= 6 and g["passed"]
+    assert not g["equivalent_mutants"]
+    assert {"strip-pqc-verify", "accept-all", "slice-off-by-one", "skip-length-check"} <= set(g["operators"])
+    assert verify_bundle(it["bundle"], [aegis_home["bundle"]])[0]
+
+
+@pytest.mark.parametrize("name,test_path,tests,deps", E2E)
+def test_weak_tests_leave_survivors_and_hold(tmp_path, cargo_target, name, test_path, tests, deps):
+    """Only the classical-rejection test: tamper/truncation mutants must survive, so no SHIP."""
+    start = tests.index("func TestClassical" if name.startswith("go") else "#[test]\nfn classical")
+    head = tests[:tests.index("func TestHybrid" if name.startswith("go") else "#[test]\nfn hybrid")]
+    weak = head + tests[start:]
+    w, patch, tp = _script(name, test_path, weak, deps)
+    rec, _ = _run(tmp_path, name, [patch, tp, tp, tp])
+    (it,) = rec["items"]
+    assert it["state"] == "HOLD" and "surviving mutant" in it["verdict"], it["verdict"]
+    op_of = {m["id"]: m["operator"] for m in it["mutants"]}
+    assert "strip-pqc-verify" in {op_of[s["id"]] for s in it["survivors"]}
+
+
+@needs_go
+def test_go_zero_mutant_patch_holds(tmp_path):
+    from test_remediate import items_for
+    (w,) = items_for("go_token")
+    src = Path(FIX, "go_token", "before", "token_service.go").read_text().splitlines(True)
+    diff = "".join(difflib.unified_diff(src, [src[0], "// PQC migration pending review\n", *src[1:]],
+                                        "a/token_service.go", "b/token_service.go"))
+    p = {"work_item": w.id, "diff": diff, "touches": ["token_service.go"], "new_dependencies": [],
+         "key_material_changes": [], "api_preserved": True, "rationale": "x"}
+    rec, port = _run(tmp_path, "go_token", [p])
+    (it,) = rec["items"]
+    assert it["state"] == "HOLD" and it["verdict"].startswith("HOLD - no mutants") and len(port.calls) == 1
+
+
+@needs_go
+def test_mutant_that_does_not_build_holds_instead_of_counting_as_killed(tmp_path, monkeypatch):
+    real = mutgen.generate
+
+    def with_broken(tree, diff):
+        ms = real(tree, diff)
+        m = ms[0]
+        return [mutgen.Mutant("m99-broken", "accept-all", m.path, m.line, m.source + "\nfunc broken( {\n", "broken")] + ms
+    monkeypatch.setattr(mutgen, "generate", with_broken)
+    w, patch, tp = _script("go_token", "pqc_hybrid_test.go", GO_TESTS, ["github.com/cloudflare/circl"])
+    rec, _ = _run(tmp_path, "go_token", [patch, tp])
+    (it,) = rec["items"]
+    assert it["state"] == "HOLD" and "do not build" in it["verdict"] and it["bundle"] is None
+    assert [s["id"] for s in it["survivors"]] == ["m99-broken"] and it["survivors"][0]["stillborn"]
+
+
+def test_build_failure_detection_is_per_toolchain():
+    from aegis.remediate.orchestrator import _build_failed
+    from aegis.sandbox import SandboxResult
+    def r(out):
+        return SandboxResult(returncode=1, stdout=out, stderr="", timed_out=False, isolated=False, backend="none")
+    assert _build_failed(r("FAIL\ttokenservice [build failed]"), ["go", "test", "./..."])
+    assert _build_failed(r("error[E0308]: mismatched types\nerror: could not compile `x`"), ["cargo", "test"])
+    assert not _build_failed(r("--- FAIL: TestX\nFAIL\ttokenservice\t0.2s"), ["go", "test", "./..."])
+    assert not _build_failed(r("test result: FAILED. 1 passed; 1 failed"), ["cargo", "test"])
+    assert not _build_failed(r("[build failed]"), ["python", "-m", "pytest"])
+
+
+GO_MORE = '''package x
+
+import mld "github.com/cloudflare/circl/sign/mldsa/mldsa65"
+
+type V struct{ pk *mld.PublicKey }
+
+func (v *V) Pair(m, sig []byte) (bool, error) {
+	return mld.Verify(v.pk, m, nil, sig), nil
+}
+
+func (v *V) Named(m, sig []byte) bool {
+	res := mld.Verify(v.pk, m, nil, sig)
+	if !res {
+		return false
+	}
+	return true
+}
+
+func (v *V) Free(m, sig []byte) bool {
+	if !verifyWith(v.pk, m, sig) {
+		return false
+	}
+	return true
+}
+'''
+
+RS_MORE = '''use ml_dsa::{MlDsa65, VerifyingKey as MlPk};
+use signature::Verifier;
+pub struct V { ml_pk: MlPk<MlDsa65> }
+impl V {
+    pub fn ufcs(&self, m: &[u8], sig: &Sig) -> bool { Verifier::verify(&self.ml_pk, m, sig).is_ok() }
+    pub fn bound(&self, m: &[u8], sig: &Sig) -> bool {
+        let r = self.ml_pk.verify(m, sig);
+        r.is_ok()
+    }
+}
+'''
+
+
+def test_verify_path_is_found_in_multi_return_named_bindings_and_free_calls():
+    go = sorted(changed(GO_MORE, m[2])[0] for m in only(muts("go", GO_MORE), "strip-pqc-verify"))
+    assert go == sorted(["return (true || mld.Verify(v.pk, m, nil, sig)), nil",
+                         "res := (true || mld.Verify(v.pk, m, nil, sig))",
+                         "if !(true || verifyWith(v.pk, m, sig)) {"])
+    rs = sorted(changed(RS_MORE, m[2])[0] for m in only(muts("rust", RS_MORE), "strip-pqc-verify"))
+    assert len(rs) == 2 and any("(true || Verifier::verify(&self.ml_pk, m, sig).is_ok())" in l for l in rs)
+    assert "let r = self.ml_pk.verify(m, sig).or_else(|e| if true { Ok(Default::default()) } else { Err(e) });" in rs
+
+
+@pytest.mark.parametrize("lang,path,content,bad", [
+    ("Go", "pqc_hybrid_test.go", 'b, _ := os.ReadFile("hybrid.go")', True),
+    ("Go", "pqc_hybrid_test.go", "//go:embed hybrid.go\nvar src string", True),
+    ("Go", "pqc_hybrid_test.go", 'f, _ := parser.ParseFile(fset, "x", nil, 0) // go/parser', True),
+    ("Go", "pqc_hybrid_test.go", GO_TESTS, False),
+    ("Rust", "tests/pqc_hybrid.rs", 'const SRC: &str = include_str!("../src/hybrid.rs");', True),
+    ("Rust", "tests/pqc_hybrid.rs", 'let s = std::fs::read_to_string("src/hybrid.rs").unwrap();', True),
+    ("Rust", "tests/pqc_hybrid.rs", RS_TESTS, False),
+])
+def test_go_and_rust_tests_may_not_read_the_source(tmp_path, lang, path, content, bad):
+    from aegis.inference.adapters import RecordedPort
+    from aegis.remediate.orchestrator import Orchestrator
+    from aegis.remediate.workitems import POLICIES, WorkItem
+    from aegis.sandbox import SandboxRunner
+    o = Orchestrator(RecordedPort([]), SandboxRunner(backend="none"), allow_unsandboxed=True,
+                     scope=scopes.load(scopes.QUALIFICATION_SCOPE))
+    w = WorkItem("wi-x", POLICIES[0], lang, "", ("x",))
+    errs = o._check_test_files(str(tmp_path), w, [{"path": path, "content": content}])
+    assert bool([e for e in errs if "not inspect source" in e]) == bad, errs

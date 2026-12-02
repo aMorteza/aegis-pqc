@@ -2,8 +2,10 @@
 
 Only code the patch added is mutated. Each operator targets a way a PQC
 migration can be silently defeated; the gate requires the tests to kill all of
-them. Python is supported in v1 (via `ast`); other languages yield no mutants,
-and a patch with zero mutants is a HOLD (the gate cannot judge it).
+them. Python uses `ast` (this module); Go and Rust use tree-sitter
+(`mutants_ts.py`, same operators and contract). Other languages, or Go/Rust
+without the tree-sitter grammars installed, yield no mutants, and a patch with
+zero mutants is a HOLD (the gate cannot judge it).
 
 Operators:
   strip-pqc-verify        a PQC verify call becomes `pass` / its result `True`
@@ -156,11 +158,20 @@ def _insert_before(text: str, lineno: int, new_line: str) -> str:
     return "".join(lines[:lineno - 1] + [new_line] + lines[lineno - 1:])
 
 
+LANG_BY_EXT = {".py": "python", ".go": "go", ".rs": "rust"}
+
+
+def _ts_mutants(lang: str, text: str, lines: set[int]):
+    from . import mutants_ts
+    return mutants_ts.mutants(lang, text, lines)
+
+
 def generate(tree: str, diff: str) -> list[Mutant]:
     """Mutants for the patched tree, derived from the code the diff added. Deterministic order, capped."""
     muts: list[Mutant] = []
     for path, lines in sorted(added_lines(diff).items()):
-        if not path.endswith(".py") or not lines:
+        lang = LANG_BY_EXT.get(os.path.splitext(path)[1])
+        if lang is None or not lines:
             continue
         full = os.path.join(tree, path)
         if not os.path.exists(full):
@@ -168,7 +179,8 @@ def generate(tree: str, diff: str) -> list[Mutant]:
         with open(full, encoding="utf-8") as f:
             text = f.read()
         seen = set()
-        for op, line, new_text, desc in _python_mutants(path, text, lines):
+        found = _python_mutants(path, text, lines) if lang == "python" else _ts_mutants(lang, text, lines)
+        for op, line, new_text, desc in found:
             if new_text in seen:
                 continue
             seen.add(new_text)

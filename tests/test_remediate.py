@@ -235,10 +235,10 @@ def make_test_proposal(work_item, content, path="tests/test_pqc_hybrid.py", cove
             "rationale": "behavioural tests"}
 
 
-def run(tmp_path, name, script, attempts=4, equivalent=None, out="out"):
+def run(tmp_path, name, script, attempts=4, equivalent=None, out="out", scope=None):
     port = RecordedPort(script)
     o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=attempts, test_attempts=3),
-                     allow_unsandboxed=True, equivalent_mutants=equivalent)
+                     allow_unsandboxed=True, equivalent_mutants=equivalent, scope=scope)
     rec = o.run(os.path.join(FIX, name, "before"), str(tmp_path / out))
     return rec, port
 
