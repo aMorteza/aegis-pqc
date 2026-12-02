@@ -26,6 +26,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 
 from .. import attest
+from .. import deps as depres
 from ..inference import PatchRequest, PRRequest, TestRequest, call_or_hold
 from ..inference.port import CodeFile
 from ..planner import plan as make_plan
@@ -95,20 +96,47 @@ def _tail(r: SandboxResult, n: int = 4000) -> str:
 
 class Orchestrator:
     def __init__(self, port, sandbox: SandboxRunner, budgets: Budgets | None = None,
-                 allow_unsandboxed: bool = False, equivalent_mutants: dict[str, str] | None = None):
+                 allow_unsandboxed: bool = False, equivalent_mutants: dict[str, str] | None = None,
+                 deps_cache: str | None = None, index_url: str = depres.DEFAULT_INDEX, resolve_deps: bool = True,
+                 require_locked: bool = False):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor."""
         self.port, self.sandbox = port, sandbox
         self.equivalent = dict(equivalent_mutants or {})
         self.budgets = budgets or Budgets()
         self.allow_unsandboxed = allow_unsandboxed
+        self.deps_cache, self.index_url, self.resolve_deps = deps_cache, index_url, resolve_deps
+        self.require_locked = require_locked
+        self.deps: depres.ResolvedDeps | None = None
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
     def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
-        r = self.sandbox.run(tree, cmd)
+        r = self.sandbox.run(tree, cmd, deps=self.deps)
         if not r.isolated and not self.allow_unsandboxed:
             raise PermissionError("test run was not isolated; pass allow_unsandboxed=True to accept")
         return r
+
+    def _resolve_deps(self, repo: str) -> tuple[dict, str | None]:
+        """Phase (a). Reads manifests from the ORIGINAL repository (never a patched tree, and before the copy
+        dereferences symlinks). Returns (run-record entry, HOLD reason or None). Sets self.deps on success."""
+        if not self.resolve_deps:
+            return {"status": "disabled"}, None
+        try:
+            plan = depres.plan_dependencies(repo)
+            if plan is None:
+                return {"status": "none", "note": "no dependency manifest at the repository root"}, None
+            if self.require_locked and plan.mode != "locked-hashes":
+                raise depres.ManifestError(f"dependencies are {plan.mode}, and this run requires hash-locked "
+                                           "dependencies (uv.lock, poetry.lock or requirements with --hash)")
+            if self.sandbox.backend != "docker" and not self.allow_unsandboxed:
+                raise PermissionError("dependency resolution was not isolated; pass allow_unsandboxed=True to accept")
+            self.deps = depres.resolve(plan, self.sandbox, self.deps_cache, self.index_url)
+            return self.deps.record(), None
+        except depres.ManifestError as e:
+            reason = f"dependency manifest not resolvable: {e}"
+        except depres.ResolveError as e:
+            reason = f"dependency resolution failed: {e}"
+        return {"status": "failed", "reason": reason, "index_url": depres.redact_url(self.index_url)}, reason
 
     def run(self, repo: str, out_dir: str) -> dict:
         os.makedirs(out_dir, exist_ok=True)
@@ -124,11 +152,19 @@ class Orchestrator:
                   "model": asdict(self.port.describe()), "sandbox": self.sandbox.backend, "items": items}
 
         cmd = test_command(tree, self.sandbox.backend)
-        baseline = None if cmd is None else self._run_tests(tree, cmd)
+        # Phase (a): resolve once, from the pristine copy, before any patch exists.
+        self.deps = None
+        dep_hold = None
+        if cmd is None:
+            record["dependencies"] = {"status": "skipped", "note": "no tests to run"}
+        else:
+            record["dependencies"], dep_hold = self._resolve_deps(repo)
+        baseline = None if cmd is None or dep_hold else self._run_tests(tree, cmd)
         record["test_command"] = cmd
         record["baseline_tests_pass"] = bool(baseline and baseline.passed)
-        if cmd is None or not baseline.passed:
-            reason = "no existing tests found" if cmd is None else "existing tests fail before any change"
+        if cmd is None or dep_hold or not baseline.passed:
+            reason = ("no existing tests found" if cmd is None else dep_hold if dep_hold
+                      else "existing tests fail before any change")
             for it in items:
                 it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
         else:
@@ -167,12 +203,16 @@ class Orchestrator:
         subject = {"repo": self.repo_ref, "work_item": w.id, "policy": w.policy.id,
                    "base": {"git_commit": self.base_commit, "tree_sha3": base_tree},
                    "head": {"tree_sha3": tree_sha3(tree)}}
+        if self.deps is not None:
+            subject["dependencies"] = self.deps.subject()
         b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject)
         it.bundle = b
         it.verdict = b["verdict"]
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
         # Verifiable run record (bundle + everything needed to recompute it), shipped inside the PR.
         record = {"inventory": item_inv, "plan": item_plan, "inference": it.inference, "bundle": b}
+        if self.deps is not None:
+            record["dependencies"] = self.deps.record()
         dst = os.path.join(tree, ".aegis", "attestations", f"{w.id}.json")
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as fh:

@@ -15,7 +15,7 @@ re-anchors, explicit key management, CI and packaging.
 ## Then: general remediation
 - [ ] patches generated from detected call sites, not fixed templates
 - [ ] mutants generated per patch from the diff
-- [ ] sandboxed test execution (no network, resource limits)
+- [x] sandboxed test execution (no network, resource limits), with a separate dependency-resolve phase (Python)
 - [ ] wire-compatibility strategies: negotiation and dual-accept windows
 
 ## Open attestation standard

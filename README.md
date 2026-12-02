@@ -157,6 +157,15 @@ Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
 - Migrations cover the four patterns above, and only on services shaped like those in `examples/`. A general remediation engine is the main item on the [roadmap](docs/ROADMAP.md).
 - `pqcrypto` implements the FIPS 203/204/205 algorithms but is **not** a CMVP-validated module. Aegis makes no compliance-certification claims.
 - `migrate` runs the target tree's own test suite. Only run it on code you trust, or inside a sandbox.
+- `remediate` and `qualify` run the target's tests in a Docker sandbox in two phases:
+  1. **Resolve** (network on): the repository's declared Python dependencies are installed into a cache.
+     - Sources: `uv.lock`, `poetry.lock`, `requirements*.txt`, static `pyproject.toml` dependencies.
+     - Only the generated requirements file is mounted. Repository code never runs, and only wheels are installed.
+     - Packages come from the index set by `--index-url` (default PyPI). The repository cannot choose an index.
+     - `--require-hashes` is used when the lock has hashes.
+  2. **Test** (`--network none`): runs against the cache, mounted read-only.
+
+  The resolved set and its SHA3-256 are bound into the signed bundle. A repository whose dependencies cannot be resolved safely is HOLD, with the reason. Related options: `--deps-cache`, `--require-locked-deps`, `--no-resolve-deps`.
 - Re-anchor timestamps come from the signer's own clock. Pair them with RFC 3161 or a transparency log if you need third-party time.
 
 ## Repository layout
