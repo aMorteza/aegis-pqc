@@ -7,26 +7,37 @@ Whole-bundle signatures, pinned verifiers, RFC 6962 Merkle trees, bound
 re-anchors, explicit key management, CI and packaging.
 
 ## Next: a scanner you can trust
-- [ ] tree-sitter parsing for Python, Go, Rust, Java, JS/TS and C/C++
+- [x] stable finding IDs, evidence and confidence on every finding; confirmed vs. needs-review
+- [x] context flags that keep findings out of remediation: tests, comments, string literals, wire identifiers, already-hybrid code
+- [x] call context on confirmed findings, feeding blast radius
+- [x] SARIF 2.1.0 output for GitHub code scanning
+- [x] versioned, expiring suppressions and baselines
+- [x] published precision/recall on a labelled corpus, checked in CI ([measurements](MEASUREMENTS.md))
+- [ ] tree-sitter parsing for detection in Go, Rust, Java, JS/TS and C/C++ (tree-sitter is used for Go/Rust mutants today)
 - [ ] dependency and config scanning (`go.mod`, `Cargo.toml`, `package.json`, PEM, TLS configs)
-- [ ] SARIF output for GitHub code scanning; baselines and suppressions
-- [ ] published precision/recall on a labelled corpus of real repositories
 
 ## Then: general remediation
-- [ ] patches generated from detected call sites, not fixed templates
-- [ ] mutants generated per patch from the diff
-- [x] sandboxed test execution (no network, resource limits), with a separate dependency-resolve phase (Python)
+- [x] bring-your-own-model inference port (Anthropic API, Bedrock, Vertex, Foundry, OpenAI-compatible)
+- [x] patches generated from detected call sites, not fixed templates
+- [x] mutants generated per patch from the diff (Python AST; Go and Rust via tree-sitter)
+- [x] sandboxed test execution (no network, resource limits), with a separate dependency-resolve phase
+- [x] eligibility gate and versioned pilot scope, signed into every bundle (format 1.2)
+- [x] model qualification suite with scored fixtures (`aegis qualify`)
+- [ ] first published qualification report on a frontier model
 - [ ] wire-compatibility strategies: negotiation and dual-accept windows
 
 ## Open attestation standard
-- [ ] publish the [attestation format](ATTESTATION-FORMAT.md) as a standalone spec with a Rust verifier
-      (`aegis-verify`, pure-Rust ML-DSA-65, zero network calls) and a branch-protection GitHub Action
-- [ ] verifier policy flags (e.g. minimum mutation score, require zero remaining classical primitives)
-- [ ] subject binding: repository, base and head commit SHAs, migration policy
+- [x] subject binding: repository, base and head trees and commit, migration policy (format 1.1)
+- [x] verifier policy flags: minimum mutation score, minimum judged mutants, maximum equivalents, base commit
+- [x] known-good and known-bad example bundles for verifier implementers
+- [ ] Rust verifier ([aegis-attest](https://github.com/exocognosis/aegis-attest)) for formats 1.2 and anchor format 3
+      (1.0 and 1.1 today), and a branch-protection GitHub Action
+- [ ] verifier policy: require zero remaining classical primitives (needs a signed post-patch inventory)
 - [ ] richer evidence leaves: before/after CBOM diff, fuzz corpus hash and divergence count, cross-language verifier run
 
 ## Crypto assurance
-- [ ] DSSE / in-toto attestation envelope
+- [x] DSSE / in-toto attestation envelope (`aegis export-dsse`)
+- [x] TNFL re-anchor of customer artifacts under FIPS 204 + FIPS 205 (anchor format 3)
 - [ ] RFC 3161 or transparency-log timestamps for re-anchors
 - [ ] IETF composite-signature and hybrid-KEM drafts as they stabilize
 - [ ] validated-module backend option (AWS-LC / OpenSSL 3.5 FIPS provider)
