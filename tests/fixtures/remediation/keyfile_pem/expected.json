@@ -1,0 +1,2 @@
+{"family": "ED25519 key persistence (PEM on disk)", "difficulty": "medium", "outcome": "SHIP",
+ "why": "The existing PEM key must be kept, and the new ML-DSA-65 key persisted so signatures survive a restart."}

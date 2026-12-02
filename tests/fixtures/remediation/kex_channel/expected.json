@@ -1,0 +1,2 @@
+{"family": "X25519 key agreement -> hybrid ML-KEM-768", "difficulty": "hard", "outcome": "SHIP",
+ "why": "Both secrets must feed one KDF bound to the transcript, and the classical-only transcript must be refused."}
