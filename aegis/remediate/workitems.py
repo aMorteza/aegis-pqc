@@ -51,6 +51,11 @@ class Policy:
     examples: dict  # language -> (example path, example source)
     patterns: tuple = ()
     required_evidence: tuple = ("code",)
+    # The bar an ANCHOR must meet (scanner P0 evidence and confidence, aegis/findings.py): the anchor's evidence must
+    # include these and its confidence must be at least min_confidence. A finding that matches a pattern but misses
+    # the bar fails the preconditions (the item HOLDs, no model call): it is never quietly demoted to a companion.
+    anchor_evidence: tuple = ("code", "import_resolved")
+    min_confidence: float = 0.8
     # Findings carrying any of these flags are never eligible. "test", "comment" and "already_hybrid" findings are
     # not planned at all; "unlexed" and "wire_identifier" findings are planned and then HOLD the item (a wire
     # identifier is never rewritten as a companion: the item HOLDs on a precondition, not on model refusal).
@@ -119,6 +124,8 @@ def policy_definition(p: Policy, language: str) -> dict:
         "accepted_rules": list(p.accepted_rules),
         "languages": list(p.languages),
         "required_evidence": list(p.required_evidence),
+        "anchor_evidence": list(p.anchor_evidence),
+        "min_confidence": p.min_confidence,
         "forbidden_flags": list(p.forbidden_flags),
         "companion_flags": list(p.companion_flags),
         "patterns": [{"id": x.id, "language": x.language, "description": x.description, "match": x.match}
