@@ -1,0 +1,3 @@
+# Remediation agents (inference port). Pinned for CI; ranges live in pyproject.toml [agents].
+anthropic==2.16.0
+jsonschema==4.26.0
