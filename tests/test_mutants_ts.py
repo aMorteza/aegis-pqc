@@ -10,6 +10,7 @@ pytest.importorskip("tree_sitter")
 pytest.importorskip("tree_sitter_go")
 pytest.importorskip("tree_sitter_rust")
 
+from aegis import scope as scopes
 from aegis.go_template import HYBRID_GO
 from aegis.remediate import mutants as mutgen
 from aegis.remediate import mutants_ts
@@ -384,8 +385,9 @@ def _script(name, test_path, test_content, deps):
 
 
 def _run(tmp_path, name, script, out="out"):
+    # Go and Rust are outside the pilot scope (Python only); the gate itself is what these tests exercise.
     from test_remediate import run
-    rec, port = run(tmp_path, name, script, out=out)
+    rec, port = run(tmp_path, name, script, out=out, scope=scopes.load(scopes.QUALIFICATION_SCOPE))
     return rec, port
 
 
@@ -535,7 +537,8 @@ def test_go_and_rust_tests_may_not_read_the_source(tmp_path, lang, path, content
     from aegis.remediate.orchestrator import Orchestrator
     from aegis.remediate.workitems import POLICIES, WorkItem
     from aegis.sandbox import SandboxRunner
-    o = Orchestrator(RecordedPort([]), SandboxRunner(backend="none"), allow_unsandboxed=True)
+    o = Orchestrator(RecordedPort([]), SandboxRunner(backend="none"), allow_unsandboxed=True,
+                     scope=scopes.load(scopes.QUALIFICATION_SCOPE))
     w = WorkItem("wi-x", POLICIES[0], lang, "", ("x",))
     errs = o._check_test_files(str(tmp_path), w, [{"path": path, "content": content}])
     assert bool([e for e in errs if "not inspect source" in e]) == bad, errs
