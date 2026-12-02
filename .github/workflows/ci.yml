@@ -22,6 +22,20 @@ jobs:
         with:
           path: examples/vuln-sample
           name: CI self-scan
+  measurements:
+    # Scanner precision/recall and remediation "templates green / mutants killed", published in
+    # docs/MEASUREMENTS.md: fails when the recall gate regresses or the committed numbers drift.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-agents.txt
+      - name: Scanner recall gate
+        run: python -m aegis bench-scanner --gate
+      - name: Measurements (step summary; fails on drift)
+        run: python tools/measure.py --check --summary "$GITHUB_STEP_SUMMARY"
   rust-scanner:
     runs-on: ubuntu-latest
     defaults:

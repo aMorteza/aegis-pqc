@@ -175,6 +175,7 @@ Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
 ```text
 aegis/                 engine: scanner, planner, refactorers, mutation gate, attestation, CLI
 tools/aegis-verify.py  standalone single-file verifier
+tools/measure.py       published scanner precision/recall and remediation numbers (docs/MEASUREMENTS.md)
 rust/aegis-migrate/    Rust port of the scanner
 examples/              reference services used by the migration patterns
 docs/                  spec, roadmap, demo output
