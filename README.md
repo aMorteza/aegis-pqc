@@ -138,6 +138,8 @@ aegis reanchor verify evidence.log.anchor.json evidence.log --trust <ml-dsa-fp> 
 aegis reanchor-artifact sbom.cdx.json --sig sbom.cdx.json.sig --classical-key vendor.pub.pem --classical-trust <ed25519-fp>  # re-anchor a signed customer artifact (docs/REANCHOR-ARTIFACT-DEMO.md)
 ```
 
+To hand evidence to in-toto/DSSE tooling, wrap a run record: `aegis export-dsse out/run.json` writes a DSSE envelope (in-toto Statement v1, predicate = the signed Aegis bundle, envelope signed with ML-DSA-65 by the same pinned key); `aegis verify-dsse out/run.dsse.json --trust <fingerprint>` checks both signatures.
+
 For production signing, keep the key in AWS KMS: `AEGIS_SIGNER=kms`, `AEGIS_KMS_KEY_ID=...`, key spec `ML_DSA_65`.
 
 ## Benchmarks

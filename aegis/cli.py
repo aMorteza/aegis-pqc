@@ -59,6 +59,21 @@ def main(argv=None):
         return qualify_cmd(argv[1:])
     if argv and argv[0]=="keygen":
         return keygen_cmd(argv[1:])
+    if argv and argv[0]=="export-dsse":
+        from .dsse import envelope
+        if len(argv)<2: print("usage: aegis export-dsse <run-record.json> [--out envelope.json]"); return 2
+        with open(argv[1]) as f: env=envelope(json.load(f))
+        out=argv[argv.index("--out")+1] if "--out" in argv else argv[1].rsplit(".json",1)[0]+".dsse.json"
+        with open(out,"w") as f: json.dump(env,f,indent=2)
+        print(f"DSSE envelope (in-toto Statement v1, ML-DSA-65): {out}  keyid {env['signatures'][0]['keyid'][:16]}..."); return 0
+    if argv and argv[0]=="verify-dsse":
+        from .dsse import verify
+        from .signing import trusted_from_env
+        if len(argv)<2: print("usage: aegis verify-dsse <envelope.json> --trust <fingerprint>"); return 2
+        trusted=_trust_args(argv[2:]) or trusted_from_env()
+        if not trusted: print("no trusted signer pinned (pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS)"); return 2
+        with open(argv[1]) as f: ok,checks=verify(json.load(f),trusted)
+        print(json.dumps(checks,indent=2)); print("VERIFIED" if ok else "FAILED"); return 0 if ok else 1
     if argv and argv[0]=="verify-bundle":
         from .signing import trusted_from_env, verify_bundle
         trusted=_trust_args(argv[2:]) or trusted_from_env()
@@ -66,7 +81,7 @@ def main(argv=None):
         ok,msg=verify_bundle(data.get("bundle", data), trusted)
         print(msg); return 0 if ok else 1
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis export-dsse <run-record.json> [--out f] | verify-dsse <envelope.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
