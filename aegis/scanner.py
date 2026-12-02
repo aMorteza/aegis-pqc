@@ -1,5 +1,6 @@
 import os, re, json, hashlib
 from . import __version__
+from .context import attach_call_context
 from .findings import CONFIDENCE_THRESHOLD, annotate, call_arg_mask, classify, ranked
 from .rules import RULES, LANGUAGES, SKIP_DIRS, TNFL_BASE, TNFL_LONG_LIVED
 COMPILED = [(rid, re.compile(pat), alg, cat, sev, hndl, rep, fips) for rid,pat,alg,cat,sev,hndl,rep,fips in RULES]
@@ -65,6 +66,7 @@ def scan_path(root):
         ast_status={"status":"error","languages":["Python"],"findings":0,"error":f"{type(e).__name__}: {e}"[:300]}
     # Stable IDs + evidence (aegis/findings.py): annotation only, detection above is unchanged.
     annotate(root, findings, {rid: rx for rid, rx, *_ in COMPILED}, cache=cache)
+    attach_call_context(findings, cache)  # containing function + same-file / same-module callers (confirmed only)
     findings.sort(key=lambda f:(-f["severity"],f["file"],f["line"]))
     # Exposure counts and the algorithm breakdown rank, so they count only ranked findings (confirmed, not tests);
     # finding_count is the whole inventory.
