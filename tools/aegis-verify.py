@@ -27,6 +27,10 @@ verification) additionally requires a 1.2 bundle signed under exactly that pilot
 Artifact re-anchor (anchor format 3) additionally needs `cryptography` for the
 Ed25519 check, and a SEPARATE classical pin set (--classical-trust or
 AEGIS_CLASSICAL_TRUSTED_KEYS); --trust never satisfies a classical pin.
+Relying-party policy (bundles; checked over signed fields, all optional): --min-mutation-score F
+(killed / (total - equivalent), 0..1), --max-equivalent N, --min-mutants N (judged mutants),
+--base-commit SHA (subject.base.git_commit prefix, at least 7 hex chars). A bundle without a mutation
+gate fails any mutation policy.
 Exit code 0 = verified, 1 = failed, 2 = usage."""
 import base64
 import hashlib
@@ -81,7 +85,42 @@ def _check_eligibility(run, b, checks):
     return bool(scope.get("override"))
 
 
-def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, require_scope=None):
+def mutation_score(gate):
+    """killed / (total - equivalent) from the signed mutation_gate, or None when the bundle has no usable gate."""
+    if not isinstance(gate, dict):
+        return None
+    try:
+        killed, total = int(gate["killed"]), int(gate["total_mutants"])
+        eq = len(gate.get("equivalent_mutants") or [])
+    except (KeyError, TypeError, ValueError):
+        return None
+    judged = total - eq
+    return (killed / judged) if judged > 0 and 0 <= killed <= judged else None
+
+
+def _policy(b, policy, checks):
+    """Relying-party policy over signed fields (only meaningful once the signature checks pass)."""
+    gate = b.get("mutation_gate")
+    if policy.get("min_mutation_score") is not None:
+        score = mutation_score(gate)
+        checks["policy_mutation_score"] = score is not None and score >= policy["min_mutation_score"]
+    if policy.get("max_equivalent") is not None:
+        eq = len((gate or {}).get("equivalent_mutants") or []) if isinstance(gate, dict) else None
+        checks["policy_max_equivalent"] = eq is not None and eq <= policy["max_equivalent"]
+    if policy.get("min_mutants") is not None:
+        try:
+            n = int((gate or {}).get("total_mutants", -1)) - len((gate or {}).get("equivalent_mutants") or [])
+        except (TypeError, ValueError, AttributeError):
+            n = -1
+        checks["policy_min_mutants"] = n >= policy["min_mutants"]
+    if policy.get("base_commit"):
+        got = str((((b.get("subject") or {}).get("base") or {}).get("git_commit")) or "").lower()
+        want = policy["base_commit"].lower()
+        checks["policy_base_commit"] = len(want) >= 7 and got.startswith(want)
+    return all(v is True for k, v in checks.items() if k.startswith("policy_"))
+
+
+def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, require_scope=None, policy=None):
     run = data if "bundle" in data else {"bundle": data}
     b = run["bundle"]; checks = {}
     version = b.get("bundle_version")
@@ -120,7 +159,8 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
     authentic = authentic and checks.get("required_scope_matches", True)
     if version == "1.2":
         checks["scope_override"] = overridden
-    ok = authentic and (any_verdict or str(b.get("verdict", "")).startswith("SHIP")) \
+    policy_ok = _policy(b, policy or {}, checks)
+    ok = authentic and policy_ok and (any_verdict or str(b.get("verdict", "")).startswith("SHIP")) \
         and (allow_scope_override or not overridden)
     return ok, checks
 
@@ -220,7 +260,20 @@ def main(argv):
     trusted = {t.strip().lower() for t in os.environ.get("AEGIS_TRUSTED_KEYS", "").split(",") if t.strip()}
     classical = {t.strip().lower() for t in os.environ.get("AEGIS_CLASSICAL_TRUSTED_KEYS", "").split(",") if t.strip()}
     args, any_verdict, allow_override, require_scope, not_after, i = [], False, False, None, None, 0
+    policy = {}
     while i < len(argv):
+        if argv[i] in ("--min-mutation-score", "--max-equivalent", "--min-mutants", "--base-commit"):
+            if i + 1 >= len(argv):
+                print(f"{argv[i]} needs a value"); return 2
+            key = argv[i][2:].replace("-", "_")
+            try:
+                policy[key] = (float(argv[i + 1]) if key == "min_mutation_score" else
+                               argv[i + 1] if key == "base_commit" else int(argv[i + 1]))
+            except ValueError:
+                print(f"{argv[i]}: invalid value {argv[i + 1]!r}"); return 2
+            if key == "min_mutation_score" and not 0 <= policy[key] <= 1:
+                print("--min-mutation-score must be between 0 and 1"); return 2
+            i += 2; continue
         if argv[i] in ("--trust", "--classical-trust", "--anchored-not-after", "--require-scope"):
             if i + 1 >= len(argv):
                 print(f"{argv[i]} needs a value"); return 2
@@ -239,9 +292,11 @@ def main(argv):
         i += 1
     if not trusted:
         print("no trusted signer pinned: pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS"); return 2
+    if policy and (not args or args[0] != "bundle"):
+        print("policy flags apply to bundles only"); return 2
     if len(args) >= 2 and args[0] == "bundle":
         with open(args[1]) as f:
-            ok, checks = verify_bundle(json.load(f), trusted, any_verdict, allow_override, require_scope)
+            ok, checks = verify_bundle(json.load(f), trusted, any_verdict, allow_override, require_scope, policy)
     elif len(args) >= 3 and args[0] == "anchor":
         with open(args[1]) as f, open(args[2], "rb") as e:
             ok, checks = verify_anchor(json.load(f), e.read(), trusted)
