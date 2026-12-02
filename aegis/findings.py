@@ -37,9 +37,8 @@ FLAGS = {
     "comment": "every match lies in a comment or docstring: a mention, not a usage",
     "string_literal": "no match in code and at least one in a string literal",
     "unlexed": "the file could not be lexed for this language; code evidence unknown",
-    "already_hybrid": "an Ed25519/X25519 finding in code that is already hybrid: its enclosing function also uses "
-                      "ML-KEM/ML-DSA, or its enclosing class (the file, at module level) names a hybrid construction "
-                      "such as mlkem768x25519",
+    "already_hybrid": "an Ed25519/X25519 finding whose enclosing function or, failing that, file also uses "
+                      "ML-KEM/ML-DSA (or names a hybrid construction such as mlkem768x25519): already hybrid",
     "wire_identifier": "a matched string literal is a protocol or algorithm identifier (SSH key type or KEX name, "
                        "JOSE crv/alg value); rewriting it breaks interoperability",
 }
@@ -104,37 +103,25 @@ def _wire_match(line: str, row, rx) -> bool:
 
 
 def _pq_scopes(lines, cls, syms) -> dict:
-    """Per file: the enclosing symbols of lines that use ML-KEM/ML-DSA ("pq"), the enclosing symbols of lines that name
-    a hybrid construction ("mark"), and whether the file names one anywhere ("file"). Comments are ignored."""
-    pq, mark, any_mark = set(), set(), False
+    """Per file: the enclosing symbols of lines that use ML-KEM/ML-DSA or name a hybrid construction, and whether any
+    line does ("file"). Comments and docstrings are ignored."""
+    pq = set()
     for r, line in enumerate(lines):
         row = cls[r]
         code = "".join(ch if row[i] != "#" else " " for i, ch in enumerate(line))
-        sym = syms[r + 1] if r + 1 < len(syms) else "<module>"
-        if PQ_USE.search(code):
-            pq.add(sym)
-        if HYBRID_MARK.search(code):
-            mark.add(sym); any_mark = True
-    return {"pq": pq, "mark": mark, "file": any_mark}
+        if PQ_USE.search(code) or HYBRID_MARK.search(code):
+            pq.add(syms[r + 1] if r + 1 < len(syms) else "<module>")
+    return {"pq": pq, "file": bool(pq)}
 
 
 def is_already_hybrid(symbol: str, scopes: dict) -> bool:
-    """Already hybrid when:
-    - the enclosing function (or class body) itself uses ML-KEM/ML-DSA (both halves in one function), or
-    - an enclosing class is named after, or names in its body, a hybrid construction
-      (`class KexMLKEM768X25519: name = "mlkem768x25519-sha256"`), or
-    - at module level (imports, constants), the file names a hybrid construction.
-    Mere ML-DSA support elsewhere in the file or class (a sibling method or an alternative scheme) is not hybrid:
-    that is classical code next to a post-quantum alternative, and it still needs migration."""
-    if not scopes:
-        return False
-    if symbol == "<module>":
-        return scopes["file"]
-    if symbol in scopes["pq"]:
-        return True
-    parts = symbol.split(".")
-    ancestors = [".".join(parts[:i]) for i in range(1, len(parts))]
-    return any(a in scopes["mark"] or HYBRID_MARK.search(a.rsplit(".", 1)[-1]) for a in ancestors)
+    """The enclosing function uses ML-KEM/ML-DSA or, failing that, the file does.
+
+    File scope is needed: in a migrated module the classical half often sits in its own helper (a key loader,
+    `_x25519_exchange`) that never mentions ML-KEM/ML-DSA, and planning it would re-migrate hybrid code. The cost
+    is recall in files that offer ML-DSA only as an alternative scheme next to classical code (securesystemslib):
+    those findings are flagged too, stay inventoried with the reason, and are never patched."""
+    return bool(scopes) and (symbol in scopes["pq"] or scopes["file"])
 
 
 def normalize_text(s: str) -> str:

@@ -40,13 +40,13 @@ same clones. Scope hashes are unchanged; policy hashes changed (see PR).
 | Repo | Engine | ED25519 / X25519 items | `already_hybrid` / `wire_identifier` findings | Unplanned "already hybrid" | Eligible `aegis-pilot@1` | Eligible `aegis-qualification@1` |
 |---|---|---|---|---|---|---|
 | jpadilla/pyjwt (`0d231bf`) | before | 1 / 0 | 0 / 0 | 0 | 0 | 1 |
-| | after | 1 / 0 | 0 / 18 | 0 | 0 | **0** (HOLD, precondition: `wire_identifier`, JWK `crv == "Ed25519"`) |
+| | after | 1 / 0 | 0 / 18 | 0 | 0 | **0**: HOLD, precondition `wire_identifier` (JWK `crv == "Ed25519"`) |
 | paramiko/paramiko (`0e9ccb9`) | before | 1 / 1 | 0 / 0 | 0 | 0 | 2 |
-| | after | 1 / 1 | 28 / 52 | 24 | 0 | **1**: X25519 item eligible, now `kex_curve25519.py` + `kex_ecdh_nist.py` only (25 → 6 findings); ED25519 item HOLD, precondition: `wire_identifier` (`"ssh-ed25519"`, `"ssh-ed25519-cert-v01@openssh.com"`) |
+| | after | 1 / 1 | 44 / 52 | 24 | 0 | **1**: X25519 item eligible, now `kex_curve25519.py` + `kex_ecdh_nist.py` only (25 → 6 findings); ED25519 item HOLD, precondition `wire_identifier` (`"ssh-ed25519"`, `"ssh-ed25519-cert-v01@openssh.com"`) |
 | secure-systems-lab/securesystemslib (`e1a6ca5`) | before | 3 / 0 | 0 / 0 | 0 | 0 | 2 (1 HOLD: no anchor) |
-| | after | 3 / 0 | 19 / 33 | 7 | 0 | 2 (1 HOLD: no anchor); `signer/` item 33 → 26 findings |
+| | after | 3 / 0 | 58 / 33 | 30 | **1** | 2 (1 HOLD: no anchor); `signer/` item 5 files / 33 findings → `_vault_signer.py` / 3 findings |
 
-Flag counts include test files (`test` findings stay unplanned whatever else they carry).
+Flag counts include test and comment findings (those stay unplanned for their own reason).
 
 ### What changed
 
@@ -55,20 +55,21 @@ Flag counts include test files (`test` findings stay unplanned whatever else the
    protected: a patch for the classical X25519 item that touched it would be rejected by `lost_findings`.
 2. **Wire identifiers HOLD the item on a precondition**, under every scope and override, instead of relying on the
    model to refuse. pyjwt's only item and paramiko's Ed25519 item now HOLD before any model call.
-3. **Scope rule for `already_hybrid`.** The enclosing function using ML-KEM/ML-DSA, or an enclosing class (or the file,
-   for module-level findings) that *names* a hybrid construction (`mlkem768x25519`, `X25519MLKEM768`,
-   `ML-DSA-65-Ed25519`, ...). A plain "file also uses ML-DSA" rule was tried first and rejected:
-   securesystemslib offers ML-DSA as an *alternative* scheme next to classical Ed25519 in the same files and classes,
-   and that rule hid its classical code (module imports, `generate_ed25519`, `_crypto_key`) from migration.
+3. **Scope rule for `already_hybrid`: the enclosing function or, failing that, the file uses ML-KEM/ML-DSA** (or
+   names a hybrid construction such as `mlkem768x25519`). A narrower rule (function, class named after a hybrid, file
+   only for module-level findings) was tried and rejected: re-scanning Aegis' own migrated output (the SHIP fixtures'
+   reference trees and the four hybrid templates) then still produced eligible items, because the classical half
+   of a migrated module often sits in a helper that never mentions ML-KEM/ML-DSA (a key loader). A test now checks
+   that Aegis' own output is never planned again.
 
 ### Known imprecision
 
-- securesystemslib dispatch functions that branch between Ed25519 and ML-DSA in one function
-  (`SSlibKey._verify`, `SSlibKey._from_crypto`, `CryptoSigner.__init__`: 7 findings) are flagged `already_hybrid`
-  although they are not hybrid. They stay inventoried and protected, with the reason recorded. Telling dispatch from
-  combination needs data flow, not co-occurrence.
-- paramiko `Transport` names `mlkem768x25519-sha256` in its class body (its KEX registry), so its Ed25519/X25519 registry
-  entries are `already_hybrid` too. Almost all are also `wire_identifier`, so the outcome (not migrated) is right
-  but the reason shown is the less specific one.
+- **Recall cost of file scope (securesystemslib).** `signer/_key.py`, `_crypto_signer.py`, `__init__.py` and
+  `_constants.py` offer ML-DSA as an *alternative* scheme next to classical Ed25519, so their 30 Ed25519 code findings
+  are flagged `already_hybrid` although that code is classical. They stay inventoried and protected with the reason
+  recorded, and are not migrated. Telling "alternative scheme" from "hybrid" needs data flow, not co-occurrence.
+- paramiko `transport.py` names `mlkem768x25519-sha256` (its KEX registry), so its 12 Ed25519/X25519 registry findings
+  are `already_hybrid` too. Most are also `wire_identifier`, so the outcome (not migrated) is right but the reason
+  shown is the less specific one.
 - The `pinned_wire` qualification fixture has no identifier literal (its pinning is a byte layout), so
   `wire_identifier` does not fire there; it still HOLDs on refusal, budget or no mutants, as before.

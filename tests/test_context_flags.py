@@ -148,15 +148,18 @@ def test_already_hybrid_findings_are_unplanned_and_protected(tmp_path):
 def test_already_hybrid_function_scope(tmp_path):
     inv = _scan(tmp_path, {"hy.py": HYBRID_FN})
     fl = _flags(inv, "hy.py", "ED25519")
-    assert "already_hybrid" not in fl[1]  # module-level import: the file names no hybrid construction
+    assert "already_hybrid" in fl[1]      # module-level import of a file that uses ML-DSA
     assert "already_hybrid" in fl[6]      # both halves in one function
 
 
-def test_ml_dsa_alternative_in_a_sibling_method_is_not_hybrid(tmp_path):
-    inv = _scan(tmp_path, {"signer.py": ALT_SCHEME})
-    assert not any("already_hybrid" in f for f in _flags(inv, "signer.py", "ED25519").values())
+def test_ml_dsa_alternative_in_the_same_file_is_treated_as_hybrid(tmp_path):
+    """Known recall cost of file scope (securesystemslib shape): inventoried with the reason, never patched."""
+    inv = _scan(tmp_path, {"signer.py": ALT_SCHEME, "other/plain.py": ED_IMPORT})
+    assert all("already_hybrid" in f for f in _flags(inv, "signer.py", "ED25519").values())
+    assert not any("already_hybrid" in f for f in _flags(inv, "other/plain.py").values())
     items, unplanned = plan(inv)
-    assert [w.policy.rule for w in items] == ["ED25519"]
+    _exactly_once(inv, items, unplanned)
+    assert [w.files for w in items] == [("other/plain.py",)]
 
 
 def test_already_hybrid_only_for_ed25519_and_x25519(tmp_path):
@@ -234,3 +237,37 @@ def test_qualification_fixtures_carry_no_new_flags():
     for d in sorted(fix.iterdir()):
         for f in scan_path(str(d / "before"))["findings"]:
             assert not {"already_hybrid", "wire_identifier"} & set(f["context_flags"]), (d.name, f["file"], f["line"])
+
+
+def _own_hybrid_trees(tmp):
+    """Aegis' own migration output: every SHIP fixture's reference tree and the four hybrid templates."""
+    import json
+    from aegis.go_template import HYBRID_GO
+    from aegis.hybrid_template import HYBRID_SIGNER
+    from aegis.kex_template import HYBRID_KEX
+    from aegis.rs_template import HYBRID_RS
+    fix = Path(__file__).parent / "fixtures" / "remediation"
+    trees = []
+    for e in sorted(fix.glob("*/expected.json")):
+        x = json.loads(e.read_text())
+        if x["outcome"] == "SHIP":
+            trees.append(e.parent / x.get("reference", "after"))
+    for name, src in (("s.py", HYBRID_SIGNER), ("k.py", HYBRID_KEX), ("h.go", HYBRID_GO), ("h.rs", HYBRID_RS)):
+        d = tmp / name.replace(".", "_"); d.mkdir(); (d / name).write_text(src)
+        trees.append(d)
+    return trees
+
+
+def test_aegis_hybrid_output_is_not_planned_again(tmp_path):
+    """Re-scanning code Aegis migrated must not produce an eligible Ed25519/X25519 item (no re-migration)."""
+    q = scopes.load(scopes.QUALIFICATION_SCOPE)
+    trees = _own_hybrid_trees(tmp_path)
+    assert len(trees) == 13
+    for tree in trees:
+        inv = scan_path(str(tree))
+        items, unplanned = plan(inv)
+        _exactly_once(inv, items, unplanned)
+        for w in items:
+            if w.policy.rule in ("ED25519", "ECDH_X25519"):
+                r = elig.check(w, inv, q)
+                assert not r["eligible"], (str(tree), w.files)
