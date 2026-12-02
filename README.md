@@ -134,6 +134,7 @@ aegis keygen --show                                      # fingerprints to publi
 python tools/aegis-verify.py bundle out/py/aegis-run.json --trust <fingerprint>   # standalone, needs only pqcrypto
 aegis reanchor evidence.log                              # countersign under FIPS 204 + FIPS 205
 aegis reanchor verify evidence.log.anchor.json evidence.log --trust <ml-dsa-fp> --trust <slh-dsa-fp>
+aegis reanchor-artifact sbom.cdx.json --sig sbom.cdx.json.sig --classical-key vendor.pub.pem --classical-trust <ed25519-fp>  # re-anchor a signed customer artifact (docs/REANCHOR-ARTIFACT-DEMO.md)
 ```
 
 For production signing, keep the key in AWS KMS: `AEGIS_SIGNER=kms`, `AEGIS_KMS_KEY_ID=...`, key spec `ML_DSA_65`.

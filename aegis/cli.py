@@ -41,6 +41,8 @@ def main(argv=None):
         open(out,"w").write(build_dashboard(inv, plan(inv)["steps"], cb, target, name))
         print(f"Dashboard: {out} | CBOM: {out.replace('.html','-cbom.json')} | assets={cb['summary']['assets']} progress steps={len(plan(inv)['steps'])}")
         return 0
+    if argv and argv[0]=="reanchor-artifact":
+        from .reanchor_artifact import cli_main as _ra; return _ra(argv[1:])
     if argv and argv[0]=="reanchor":
         return reanchor_cmd(argv[1:])
     if argv and argv[0]=="fuzz":
