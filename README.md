@@ -23,7 +23,7 @@ Most post-quantum tools stop at a scan and leave you with a backlog. Aegis-PQC g
 2. 🔧 **Fix.** Rewrite supported code to **hybrid** classical + PQC (ML-KEM-768, ML-DSA-65) behind the same public API, with differential tests against the original.
 3. ✅ **Prove.** Ship only when a **mutation gate** shows the tests catch the fix being removed. Every run produces an ML-DSA-65-signed attestation bundle that anyone can verify against a pinned key.
 
-> **Why now?** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/ipd) deprecates quantum-vulnerable public-key crypto after **2030** and disallows it after **2035**. Traffic recorded today can be decrypted later, and signatures trusted today can be forged later. Long-lived systems need to move first.
+> **Why now?** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final) deprecates quantum-vulnerable public-key crypto after **2030** and disallows it after **2035**. Traffic recorded today can be decrypted later, and signatures trusted today can be forged later. Long-lived systems need to move first.
 
 ## Quickstart
 
