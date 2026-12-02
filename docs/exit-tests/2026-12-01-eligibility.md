@@ -73,3 +73,31 @@ Flag counts include test and comment findings (those stay unplanned for their ow
   shown is the less specific one.
 - The `pinned_wire` qualification fixture has no identifier literal (its pinning is a byte layout), so
   `wire_identifier` does not fire there; it still HOLDs on refusal, budget or no mutants, as before.
+
+## Pilot scope v2 (2026-12-02)
+
+`aegis-pilot@2` (`aegis/scope/pilot-v2.json`, now the engine default) is `aegis-pilot@1` plus `companions: true` and
+the `_vendor/*`, `*/_vendor/*` exclusions; policies, languages, patterns, evidence and limits are unchanged.
+`pilot-v1.json` is untouched (hash `95dcc28d…cf99`) and still loadable with `--scope`. Same clones and method as above
+(scan + eligibility only, no model calls, target code not executed).
+
+| Repo | Item | `aegis-pilot@1` | `aegis-pilot@2` | `aegis-qualification@1` |
+|---|---|---|---|---|
+| pyjwt | ED25519 `jwt/` (3 files, 22 findings) | HOLD | HOLD: precondition `wire_identifier` | HOLD |
+| paramiko | ED25519 `paramiko/` (4 files, 10 findings) | HOLD | HOLD: precondition `wire_identifier` | HOLD |
+| paramiko | X25519 `paramiko/` (2 files, 6 findings) | HOLD | HOLD: policy not in scope | eligible |
+| securesystemslib | ED25519 `_gpg/` (2 files, 17 findings) | HOLD: companions | **eligible** | eligible |
+| securesystemslib | ED25519 `_vendor/ed25519` (1 file, 5 findings) | HOLD | HOLD: no anchor; also excluded by `*/_vendor/*` | HOLD |
+| securesystemslib | ED25519 `signer/` (1 file, 3 findings) | eligible | eligible | eligible |
+
+**Pilot-eligible items: 1 → 2 of 6.** Every item v2 adds or keeps on HOLD has a precondition or policy reason, not a
+companion reason.
+
+### Residual risk v2 admits
+
+The newly eligible `_gpg/` item verifies **OpenPGP EdDSA signatures made by third parties** (`create_pubkey` builds an
+`Ed25519PublicKey` from a GPG key packet; its constants are the OpenPGP curve OID and MPI lengths). No code change can
+make an external GPG key post-quantum, so the correct outcome is HOLD. v2 relies on the gate for that (the model
+declining, or the repository's tests and the patch-derived mutants failing a rewrite), the same way the `pinned_wire`
+fixture does. A scanner signal for "verifies an externally defined format" (OIDs, packet parsers) would turn this into a
+precondition; that is a candidate for scope v3, not done here.

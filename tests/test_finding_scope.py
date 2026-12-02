@@ -141,13 +141,15 @@ def test_preconditions_pass_on_supported_pattern(tmp_path):
 ])
 def test_companions_ride_with_an_anchor_only_where_scope_allows(tmp_path, src):
     inv, (w,), _ = _w(tmp_path, {"svc.py": src})
-    r = elig.check(w, inv, scopes.load())
+    v1 = scopes.load(scopes.PILOT_V1)  # strict: no companions
+    r = elig.check(w, inv, v1)
     assert r["preconditions_passed"], r["failures"]
     assert not r["eligible"] and "out of pilot scope" in r["verdict"] and "companion finding" in r["verdict"]
-    o = elig.check(w, inv, scopes.load(), override=True)  # an override never admits companions
+    o = elig.check(w, inv, v1, override=True)  # an override never admits companions
     assert not o["eligible"] and not o["scope_overridden"] and "companion finding" in o["verdict"]
+    for sc in (scopes.load(), scopes.load(scopes.QUALIFICATION_SCOPE)):  # pilot v2 (default) and qualification
+        assert elig.check(w, inv, sc)["eligible"], sc.id
     q = elig.check(w, inv, scopes.load(scopes.QUALIFICATION_SCOPE))
-    assert q["eligible"], q["verdict"]
     roles = {x["role"] for x in q["findings"]}
     assert roles == {"anchor", "companion"}
     assert all(x["pattern"] for x in q["findings"] if x["role"] == "anchor")
@@ -155,15 +157,25 @@ def test_companions_ride_with_an_anchor_only_where_scope_allows(tmp_path, src):
 
 def test_item_without_anchor_fails_preconditions(tmp_path):
     inv, (w,), _ = _w(tmp_path, {"svc.py": 'KIND = "ssh-ed25519"\n'})
-    for sc in (scopes.load(), scopes.load(scopes.QUALIFICATION_SCOPE)):
+    for sc in (scopes.load(), scopes.load(scopes.PILOT_V1), scopes.load(scopes.QUALIFICATION_SCOPE)):
         r = elig.check(w, inv, sc, override=True)  # an override never bypasses preconditions
         assert not r["eligible"] and r["verdict"].startswith("HOLD - precondition failed") and "no anchor" in r["verdict"]
 
 
 def test_scopes_shipped_with_the_engine_load():
-    pilot, qual = scopes.load(), scopes.load(scopes.QUALIFICATION_SCOPE)
-    assert not pilot.companions and qual.companions and pilot.sha3 != qual.sha3
-    assert "companions" not in pilot.document  # absent key: the pilot scope hash predates companions
+    pilot, v1, qual = scopes.load(), scopes.load(scopes.PILOT_V1), scopes.load(scopes.QUALIFICATION_SCOPE)
+    assert (pilot.id, pilot.version) == ("aegis-pilot", "2") and pilot.path == scopes.DEFAULT_SCOPE
+    assert pilot.companions and qual.companions and not v1.companions
+    assert len({pilot.sha3, v1.sha3, qual.sha3}) == 3
+    assert "companions" not in v1.document  # absent key: the v1 scope hash predates companions
+    # v1 is frozen: a signed bundle under aegis-pilot@1 must keep verifying against this exact hash
+    assert v1.sha3 == "95dcc28d82318d1977be1fbcfc56123f94848c8a8b6a759085c73afd3848cf99"
+    # v2 = v1 + companions + _vendor/ exclusions (+ wording); same policies, languages, patterns and limits
+    for k in ("policies", "eligibility_evidence", "max_files_per_item"):
+        assert pilot.document[k] == v1.document[k], k
+    assert set(pilot.document["exclude_paths"]) - set(v1.document["exclude_paths"]) == {"_vendor/*", "*/_vendor/*"}
+    assert set(v1.document["exclude_paths"]) <= set(pilot.document["exclude_paths"])
+    assert pilot.excluded("securesystemslib/_vendor/ed25519/ed25519.py") == "*/_vendor/*"
 
 
 def test_unsupported_language_is_planned_and_held_out_of_scope(tmp_path):
@@ -173,7 +185,7 @@ def test_unsupported_language_is_planned_and_held_out_of_scope(tmp_path):
     assert w.language == "Go"
     r = elig.check(w, inv, scopes.load())
     assert r["preconditions_passed"], r["failures"]
-    assert not r["eligible"] and "out of pilot scope aegis-pilot@1" in r["verdict"] and "Go not in scope" in r["verdict"]
+    assert not r["eligible"] and "out of pilot scope aegis-pilot@2" in r["verdict"] and "Go not in scope" in r["verdict"]
     assert elig.check(w, inv, scopes.load(), override=True)["scope_overridden"]
 
 
@@ -253,11 +265,11 @@ def test_ineligible_item_holds_with_zero_model_calls(tmp_path):
     repo = tmp_path / "repo"
     shutil.copytree(FIX / "wrapper" / "before", repo)
     (repo / "auth" / "signer.py").write_text((repo / "auth" / "signer.py").read_text()
-                                             + '\nKEY_FILE = "ed25519.key"\n')
+                                             + '\nKIND = "ssh-ed25519"\n')
     o, port = _orch([])
     rec = o.run(str(repo), str(tmp_path / "out"))
     (it,) = rec["items"]
-    assert it["verdict"].startswith("HOLD - out of pilot scope") and "companion finding" in it["verdict"]
+    assert it["verdict"].startswith("HOLD - precondition failed") and "wire_identifier" in it["verdict"]
     assert port.calls == []
     assert rec["scope"]["sha3"] == scopes.load().sha3 and rec["scope"]["override"] is False
     assert set(rec["finding_ids"]) == set(it["findings"]) | {u["id"] for u in rec["unplanned"]}
@@ -400,7 +412,7 @@ def test_overridden_scope_is_signed_and_rejected_by_default(tmp_path, aegis_home
     narrow = scopes.load(str(p))
     it, record = _ship(tmp_path, scope=narrow, override="partner approved auth/ for week 2")
     sc = record["bundle"]["eligibility"]["scope"]
-    assert sc == {"id": "aegis-pilot", "version": "1", "sha3": narrow.sha3, "override": True,
+    assert sc == {"id": "aegis-pilot", "version": "2", "sha3": narrow.sha3, "override": True,
                   "override_reason": "partner approved auth/ for week 2"}
     ok, c = v.verify_bundle(record, {aegis_home["bundle"]})
     assert not ok and c["scope_override"] is True and c["scope_hash_matches"] is True

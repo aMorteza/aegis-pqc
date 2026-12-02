@@ -132,7 +132,7 @@ eligibility = {
   a scope override never admits them.
 - **Policy definition.** The policy's id, language, accepted rule ids, required evidence, forbidden context flags,
   companion flags, exact patterns (id, regex), task text, the example's path and hash, and the allowed new dependencies.
-- **Scope document.** The pilot allow-list (`aegis/scope/pilot-v1.json` by default). Every key is meaningful, and
+- **Scope document.** The pilot allow-list (`aegis/scope/pilot-v2.json` by default). Every key is meaningful, and
   the loader rejects unknown keys, so the scope cannot change without its hash changing. The one optional key,
   `companions` (boolean), is treated as false when absent. `aegis qualify` uses `aegis/scope/qualification-v1.json`.
 - **Override.** `override` is true only when the item was outside the scope and the operator passed

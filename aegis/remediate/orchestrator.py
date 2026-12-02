@@ -124,7 +124,7 @@ class Orchestrator:
                  scope: scopes.Scope | None = None, scope_override: str | None = None):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
-        scope: pilot allow-list (default: aegis/scope/pilot-v1.json). scope_override: a non-empty reason lets
+        scope: pilot allow-list (default: aegis/scope/pilot-v2.json). scope_override: a non-empty reason lets
         out-of-scope items proceed (never failed policy preconditions); it is logged and signed."""
         if scope_override is not None and not scope_override.strip():
             raise ValueError("a scope override needs a non-empty reason")
