@@ -116,7 +116,7 @@ flowchart LR
 ## GitHub Action
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v7
 - uses: exocognosis/aegis-pqc@v0.9.0
   with:
     path: .
