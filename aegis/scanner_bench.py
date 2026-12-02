@@ -39,6 +39,10 @@ OPTIONAL = ("end_line", "accept_rules", "context", "anchor", "note")
 DEFAULT_CORPUS = os.path.join("bench", "scanner-corpus")
 DEFAULT_CONFIG = os.path.join("bench", "scanner-gate.json")
 DEFAULT_SCANNER = "aegis.scanner:scan_path"
+# A finding spanning more lines than this is matched on its start line only, so a
+# whole-function or whole-file span cannot claim whatever positive sits inside it
+# (or hide inside an ignore label).
+MAX_MATCH_SPAN = 6
 
 
 class LabelError(ValueError):
@@ -178,9 +182,10 @@ def load_scanner(spec):
 def normalize_findings(raw, root):
     """Accept an inventory dict ({'findings': [...]}) or a list. Each finding needs a
     rule (rule|rule_id), a path (file|path, absolute or relative to root) and a line
-    (line, or span{start,end} / start_line+end_line)."""
+    (line, or span{start,end} / start_line+end_line). Returns (findings, dropped):
+    findings missing any of these are counted, never silently lost."""
     items = raw.get("findings", []) if isinstance(raw, dict) else list(raw)
-    out = []
+    out, dropped = [], 0
     for f in items:
         rule = f.get("rule") or f.get("rule_id")
         path = f.get("file") or f.get("path")
@@ -189,14 +194,15 @@ def normalize_findings(raw, root):
         else:
             start = f.get("line") or f.get("start_line")
             end = f.get("end_line") or start
-        if not rule or not path or not start:
+        if not rule or not path or not isinstance(start, int) or start < 1:
+            dropped += 1
             continue
         if os.path.isabs(path):
             path = os.path.relpath(path, root)
         out.append({"rule": rule, "path": path.replace(os.sep, "/"), "line": int(start),
                     "end_line": int(end or start), "source": f.get("source", "")})
     out.sort(key=lambda f: (f["path"], f["line"], f["rule"]))
-    return out
+    return out, dropped
 
 
 def run_scanner(spec, files_root):
@@ -208,7 +214,7 @@ def _blank():
     return {"tp": 0, "fp": 0, "fn": 0, "duplicates": 0, "positives": 0, "detected": 0}
 
 
-def evaluate(labels, findings, files_root=None):
+def evaluate(labels, findings, files_root=None, dropped=0):
     by_path = {}
     for lab in labels:
         by_path.setdefault(lab["path"], []).append(lab)
@@ -228,7 +234,8 @@ def evaluate(labels, findings, files_root=None):
         return ls[line - 1].strip()[:120] if 0 < line <= len(ls) else ""
 
     for f in findings:
-        here = [l for l in by_path.get(f["path"], []) if l["line"] <= f["end_line"] and f["line"] <= l["end_line"]]
+        f_end = f["end_line"] if f["end_line"] - f["line"] < MAX_MATCH_SPAN else f["line"]
+        here = [l for l in by_path.get(f["path"], []) if l["line"] <= f_end and f["line"] <= l["end_line"]]
         pos = [l for l in here if l["expected"] is True and f["rule"] in l["accept"]]
         if pos:
             pos.sort(key=lambda l: (l["id"] in matched, l["rule_id"] != f["rule"], l["end_line"] - l["line"], l["id"]))
@@ -298,7 +305,7 @@ def evaluate(labels, findings, files_root=None):
     return {
         "overall": {"findings": tp + fp, "tp": tp, "fp": fp, "fn": npos - len(matched), "positives": npos,
                     "negatives_labelled": sum(1 for l in labels if l["expected"] is False),
-                    "duplicates": len(dups), "ignored": len(ignored),
+                    "duplicates": len(dups), "ignored": len(ignored), "dropped": dropped,
                     "precision": _ratio(tp, tp + fp), "recall": _ratio(len(matched), npos)},
         "per_rule": per_rule, "per_language": per_lang,
         "per_evidence": dict(sorted(per_ev.items())),
@@ -313,8 +320,8 @@ def evaluate(labels, findings, files_root=None):
 def bench(corpus_dir=DEFAULT_CORPUS, scanner=DEFAULT_SCANNER):
     labels = load_labels(corpus_dir)
     files_root = os.path.join(corpus_dir, "files")
-    findings = run_scanner(scanner, files_root)
-    rep = evaluate(labels, findings, files_root)
+    findings, dropped = run_scanner(scanner, files_root)
+    rep = evaluate(labels, findings, files_root, dropped)
     rep = {"schema": "aegis-scanner-bench/1", "scanner": scanner,
            "corpus_digest": corpus_digest(corpus_dir), "label_count": len(labels), **rep}
     return rep
@@ -335,6 +342,9 @@ def load_gate_config(path=None):
 def gate(report, config, baseline=None, label_ids=None):
     """Return (ok, failures, notes). label_ids: positive ids currently in the corpus."""
     failures, notes = [], []
+    dropped = report.get("overall", {}).get("dropped", 0)
+    if dropped:
+        failures.append(f"{dropped} finding(s) had no rule, path or valid line and could not be scored")
     prod = config.get("production_rules") or []
     if prod == "all" or prod == ["all"]:
         prod = list(RULE_IDS)

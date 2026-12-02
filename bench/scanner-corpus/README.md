@@ -43,8 +43,11 @@ attributed to the negative label on that line (its `evidence` is the FP pattern)
 `wrong_rule` (a positive for a different rule is there), else `unlabelled`. A second finding
 inside an already-matched positive span is a `duplicate`: reported, but neither TP nor FP,
 so a line-level scanner is not punished for firing on two lines of one multi-line call.
-Findings on `expected: null` lines are excluded. Metrics with an empty denominator are
-`null`, never 0 or 1.
+Findings on `expected: null` lines are excluded. A finding whose span is longer than
+`MAX_MATCH_SPAN` (6) lines matches on its start line only, so a whole-function span cannot
+claim whatever positive lies inside it. Findings without a rule, path or valid line are
+counted as `dropped`, and the gate fails if there are any. Metrics with an empty
+denominator are `null`, never 0 or 1.
 
 ## What counts as a positive
 

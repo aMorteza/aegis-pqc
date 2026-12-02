@@ -1804,6 +1804,7 @@
     }
   ],
   "overall": {
+    "dropped": 0,
     "duplicates": 2,
     "findings": 195,
     "fn": 151,

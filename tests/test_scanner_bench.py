@@ -74,10 +74,26 @@ def test_span_finding_overlap_and_language_buckets():
 def test_normalize_findings_accepts_inventory_list_and_spans(tmp_path):
     inv = {"findings": [{"rule": "ECDSA", "file": "go/k.go", "line": 3},
                         {"rule_id": "X509", "path": str(tmp_path / "java" / "A.java"), "span": {"start": 7, "end": 9}},
-                        {"rule": "ECDSA"}]}
-    out = sb.normalize_findings(inv, str(tmp_path))
+                        {"rule": "ECDSA"}, {"rule": "X509", "file": "config/a.pem", "line": 0}]}
+    out, dropped = sb.normalize_findings(inv, str(tmp_path))
+    assert dropped == 2
     assert out == [{"rule": "ECDSA", "path": "go/k.go", "line": 3, "end_line": 3, "source": ""},
                    {"rule": "X509", "path": "java/A.java", "line": 7, "end_line": 9, "source": ""}]
+
+
+def test_wide_span_finding_cannot_claim_inner_labels():
+    labels = [lab("p", 50, "RSA_KEYGEN", True, "call"), lab("i", 60, "*", None, "ambiguous")]
+    r = sb.evaluate(labels, [fnd("RSA_KEYGEN", 1, end=200), fnd("RSA_KEYGEN", 58, end=200)])
+    o = r["overall"]
+    assert (o["tp"], o["fp"], o["ignored"]) == (0, 2, 0)
+    r = sb.evaluate(labels, [fnd("RSA_KEYGEN", 48, end=52)])          # short spans still overlap
+    assert r["overall"]["tp"] == 1
+
+
+def test_gate_fails_on_dropped_findings():
+    rep = sb.evaluate([], [], dropped=3)
+    ok, fails, _ = sb.gate(rep, {"production_rules": []})
+    assert not ok and "3 finding(s)" in fails[0]
 
 
 # ------------------------------------------------------------- label parsing
@@ -211,6 +227,17 @@ def test_corpus_labels_valid_and_cover_every_rule_and_language():
         assert sum(l["language"] == lang for l in neg) >= 10, lang
     for ev in sb.POSITIVE_EVIDENCE:
         assert any(l["evidence"] == ev for l in pos), ev
+
+
+def test_corpus_labels_match_json_schema():
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.load(open(os.path.join(CORPUS, "labels.schema.json")))
+    jsonschema.Draft202012Validator.check_schema(schema)
+    v = jsonschema.Draft202012Validator(schema)
+    for n, line in enumerate(open(os.path.join(CORPUS, "labels.jsonl")), 1):
+        errs = list(v.iter_errors(json.loads(line)))
+        assert not errs, f"labels.jsonl:{n}: {errs[0].message}"
+    assert list(v.iter_errors({"id": "x", "path": "python/a.py", "line": 1, "rule_id": "*", "expected": True, "evidence": "call"}))
 
 
 def test_corpus_python_files_parse():
