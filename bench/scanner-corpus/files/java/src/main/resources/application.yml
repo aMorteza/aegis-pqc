@@ -1,0 +1,12 @@
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    key-store: classpath:keystore.p12
+    key-store-type: PKCS12
+    enabled-protocols: TLSv1.2,TLSv1.3
+jwt:
+  algorithm: RS256
+logging:
+  level:
+    com.example.settle.tls: DEBUG

@@ -18,6 +18,9 @@ def main(argv=None):
         os.makedirs("reports", exist_ok=True)
         json.dump(res, open("reports/benchmarks.json","w"), indent=2)
         print(json.dumps(res, indent=2)); return 0
+    if argv and argv[0]=="bench-scanner":
+        from .scanner_bench import main as bench_scanner_main
+        return bench_scanner_main(argv[1:])
     if argv and argv[0]=="kms-check":
         from .kms_signer import kms_status
         print(json.dumps(kms_status(), indent=2)); return 0

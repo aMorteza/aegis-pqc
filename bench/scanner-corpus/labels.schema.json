@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/exocognosis/aegis-pqc/bench/scanner-corpus/labels.schema.json",
+  "title": "Aegis scanner corpus label (one JSON object per line of labels.jsonl)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "path", "line", "rule_id", "expected", "evidence"],
+  "properties": {
+    "id": {"type": "string", "description": "Stable id: <path>#<rule|any>.<evidence>.<n>. Baselines reference it."},
+    "path": {"type": "string", "pattern": "^(python|go|rust|typescript|java|config)/[^/].*$",
+             "description": "Relative to files/. The first directory is the language bucket."},
+    "line": {"type": "integer", "minimum": 1, "description": "1-based first line of the evidence."},
+    "end_line": {"type": "integer", "minimum": 1, "description": "Inclusive last line for multi-line spans; defaults to line."},
+    "rule_id": {"enum": ["RSA_KEYGEN", "ECDSA", "ED25519", "ECDH_X25519", "DSA_DH", "SHA1_MD5",
+                         "AES_WEAK_ECB", "JWT_CLASSICAL", "TLS_CLASSICAL", "X509", "*"],
+                "description": "Rule the label is about. '*' (any rule) only for negative/ignore labels."},
+    "expected": {"type": ["boolean", "null"],
+                 "description": "true: a finding is required here; false: any finding here is a false positive; null: don't care (excluded from scoring)."},
+    "evidence": {"enum": ["import", "call", "type_use", "wrapper_call", "manifest_dependency", "pem_parsed", "config_key",
+                          "comment", "docstring", "string_literal", "log_message", "identifier", "unrelated_word", "mock", "safe_variant",
+                          "ambiguous"],
+                 "description": "Positive evidence types for expected=true, hard-negative patterns for expected=false, 'ambiguous' for null."},
+    "accept_rules": {"type": "array", "items": {"type": "string"}, "uniqueItems": true,
+                     "description": "Other rule ids whose finding also counts as a TP here (e.g. an RSA cert may be reported as X509 or RSA_KEYGEN). Recall is credited to rule_id."},
+    "context": {"type": "array", "items": {"enum": ["test"]}, "description": "Amendment 2: test code is classified, not ignored."},
+    "anchor": {"type": "string", "description": "Substring that must appear on `line`; the loader fails on drift (fix with --fix-lines)."},
+    "note": {"type": "string"}
+  },
+  "allOf": [
+    {"if": {"properties": {"expected": {"const": true}}},
+     "then": {"properties": {"evidence": {"enum": ["import", "call", "type_use", "wrapper_call", "manifest_dependency", "pem_parsed", "config_key"]},
+                             "rule_id": {"not": {"const": "*"}}}}},
+    {"if": {"properties": {"expected": {"const": false}}},
+     "then": {"properties": {"evidence": {"enum": ["comment", "docstring", "string_literal", "log_message", "identifier", "unrelated_word", "mock", "safe_variant"]}}}},
+    {"if": {"properties": {"expected": {"const": null}}},
+     "then": {"properties": {"evidence": {"const": "ambiguous"}}}}
+  ]
+}
