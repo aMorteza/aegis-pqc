@@ -3,9 +3,10 @@
     PLANNED -> CONTEXT_BUILT -> PATCH_PROPOSED -> PATCH_APPLIED -> TESTS_PASS -> PATCHED
     any failure -> RETRY (deterministic feedback only, within budget) -> HOLD
 
-Week 2 scope: the refactor role. Differential tests, mutants derived from the
-patch and the mutation gate land in week 3, so a PATCHED item still carries
-verdict "HOLD - gate pending" and nothing here can produce SHIP.
+After PATCHED: MUTANTS_GENERATED -> TESTS_PROPOSED -> DIFF_TESTS_PASS ->
+MUTANTS_KILLED -> ATTESTED. New tests must pass on the migrated code, FAIL on
+the original classical code, and kill every mutant derived from the patch.
+Only then is a signed bundle produced; its verdict is SHIP only when signed.
 
 The model is called only through the InferencePort. The orchestrator owns the
 loop: it builds context, applies proposals through the patch applier, runs the
@@ -21,20 +22,28 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 
-from ..inference import PatchRequest, call_or_hold
+from .. import attest
+from ..inference import PatchRequest, TestRequest, call_or_hold
 from ..inference.port import CodeFile
+from ..planner import plan as make_plan
 from ..sandbox import SandboxResult, SandboxRunner
 from ..scanner import scan_path
+from . import mutants as mutgen
 from . import patch as patcher
 from .context import ContextTooLarge, build_context
-from .workitems import ALLOWED_DEPS, WorkItem, plan_work_items
+from .workitems import ALLOWED_DEPS, WorkItem, is_test_path, plan_work_items
 
-GATE_PENDING = "HOLD - gate pending (differential tests and mutation gate arrive in week 3)"
+TEST_EXT = {"Python": (".py",), "Go": ("_test.go",), "Rust": (".rs",)}
+FORBIDDEN_TEST_FILES = {"conftest.py", "pytest.ini", "setup.cfg", "tox.ini", "__init__.py"}
+# Tests must judge behaviour, not read or fingerprint the source under test.
+SOURCE_PEEKING = ("import inspect", "inspect.", "getsource", "__code__", "co_code", "import dis", "read_text", "read_bytes",
+                  "spec_from_file_location")
 
 
 @dataclass
 class Budgets:
     patch_attempts: int = 4
+    test_attempts: int = 3
 
 
 @dataclass
@@ -50,6 +59,11 @@ class ItemRun:
     transitions: list = field(default_factory=list)
     inference: list = field(default_factory=list)
     applied_diff: str = ""
+    test_attempts: int = 0
+    mutants: list = field(default_factory=list)
+    survivors: list = field(default_factory=list)
+    gate: dict | None = None
+    bundle: dict | None = None
 
     def to(self, state: str, note: str = ""):
         self.state = state
@@ -76,8 +90,11 @@ def _tail(r: SandboxResult, n: int = 4000) -> str:
 
 class Orchestrator:
     def __init__(self, port, sandbox: SandboxRunner, budgets: Budgets | None = None,
-                 allow_unsandboxed: bool = False):
+                 allow_unsandboxed: bool = False, equivalent_mutants: dict[str, str] | None = None):
+        """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
+        recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor."""
         self.port, self.sandbox = port, sandbox
+        self.equivalent = dict(equivalent_mutants or {})
         self.budgets = budgets or Budgets()
         self.allow_unsandboxed = allow_unsandboxed
 
@@ -110,7 +127,7 @@ class Orchestrator:
                 it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
         else:
             for it in items:
-                self._run_item(tree, works[it.id], it, cmd)
+                self._run_item(tree, works[it.id], it, cmd, inv)
 
         record["finished_utc"] = _now()
         record["items"] = [asdict(i) for i in items]
@@ -118,7 +135,32 @@ class Orchestrator:
             json.dump(record, f, indent=2)
         return record
 
-    def _run_item(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str]):
+    def _run_item(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict):
+        with tempfile.TemporaryDirectory() as keep:
+            pre = os.path.join(keep, "pre")
+            shutil.copytree(tree, pre)
+            diff = self._patch_phase(tree, w, it, cmd)
+            if diff is None:
+                return
+            muts = mutgen.generate(tree, diff)
+            it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
+                           "line": m.line, "description": m.description} for m in muts]
+            if not muts:
+                it.to("HOLD", "no mutants derivable from the patch")
+                it.verdict = "HOLD - no mutants: the gate cannot judge this patch"
+                return
+            it.to("MUTANTS_GENERATED", f"{len(muts)} mutants")
+            gate = self._test_phase(tree, pre, w, it, cmd, diff, muts)
+        if gate is None:
+            return
+        it.gate = gate
+        item_inv = _item_inventory(inv, w)
+        b = attest.bundle(item_inv, make_plan(item_inv), gate)
+        it.bundle = b
+        it.verdict = b["verdict"]
+        it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
+
+    def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str]) -> str | None:
         feedback = ""
         ex_path, ex_src = w.policy.examples[w.language]
         while it.attempts < self.budgets.patch_attempts:
@@ -126,14 +168,14 @@ class Orchestrator:
             try:
                 files = build_context(tree, w)
             except ContextTooLarge as e:
-                it.to("HOLD", str(e)); it.verdict = f"HOLD - context too large: {e}"; return
+                it.to("HOLD", str(e)); it.verdict = f"HOLD - context too large: {e}"; return None
             it.to("CONTEXT_BUILT", f"{len(files)} files")
             req = PatchRequest(work_item=w.id, task=w.policy.task, policy=w.policy.id, files=files,
                                allowed_paths=w.allowed_paths, allowed_dependencies=ALLOWED_DEPS.get(w.language, ()),
                                feedback=feedback, examples=(CodeFile(ex_path, ex_src),))
             inferred, hold = call_or_hold(self.port.propose_patch, req)
             if hold:
-                it.to("HOLD", hold); it.verdict = hold; return
+                it.to("HOLD", hold); it.verdict = hold; return None
             it.inference.append(inferred.meta.leaf(w.id))
             proposal = inferred.value
             it.to("PATCH_PROPOSED")
@@ -153,10 +195,114 @@ class Orchestrator:
                 # Promote the scratch result into the working tree.
                 shutil.rmtree(tree); shutil.copytree(scratch, tree)
             it.applied_diff = proposal["diff"]
-            it.to("PATCHED"); it.verdict = GATE_PENDING
-            return
+            it.to("PATCHED")
+            return proposal["diff"]
         it.to("HOLD", "patch attempt budget exhausted")
         it.verdict = f"HOLD - budget: {self.budgets.patch_attempts} patch attempts failed"
+        return None
+
+    def _check_test_files(self, tree: str, w: WorkItem, files: list) -> list[str]:
+        errs = []
+        for f in files:
+            p, base = f["path"], os.path.basename(f["path"])
+            if base in FORBIDDEN_TEST_FILES:
+                errs.append(f"{p}: test configuration files may not be added")
+            elif not is_test_path(p) or not p.endswith(TEST_EXT.get(w.language, ())):
+                errs.append(f"{p}: not a {w.language} test file path")
+            elif os.path.exists(os.path.join(tree, p)):
+                errs.append(f"{p}: already exists; only new test files may be added")
+            hits = [t for t in SOURCE_PEEKING if t in f["content"]]
+            if hits:
+                errs.append(f"{p}: tests must check behaviour, not inspect source ({', '.join(hits)})")
+        return errs
+
+    def _test_phase(self, tree, pre, w, it, cmd, diff, muts) -> dict | None:
+        feedback = ""
+        while it.test_attempts < self.budgets.test_attempts:
+            it.test_attempts += 1
+            try:
+                files = build_context(tree, w)
+            except ContextTooLarge as e:
+                it.to("HOLD", str(e)); it.verdict = f"HOLD - context too large: {e}"; return None
+            req = TestRequest(work_item=w.id, task=w.policy.task, diff=diff, files=files,
+                              test_command=" ".join(cmd), feedback=feedback)
+            inferred, hold = call_or_hold(self.port.propose_tests, req)
+            if hold:
+                it.to("HOLD", hold); it.verdict = hold; return None
+            it.inference.append(inferred.meta.leaf(w.id))
+            tp = inferred.value
+            it.to("TESTS_PROPOSED", ", ".join(f["path"] for f in tp["files"]))
+            if not all(tp["covers"].values()):
+                feedback = "The tests must cover equivalence, tamper rejection and classical-only rejection."
+                it.to("RETRY", feedback); continue
+            errs = self._check_test_files(tree, w, tp["files"])
+            if errs:
+                feedback = "Test files rejected by Aegis:\n" + "\n".join(f"- {e}" for e in errs)
+                it.to("RETRY", feedback); continue
+            with tempfile.TemporaryDirectory() as td:
+                scratch, unpatched = os.path.join(td, "patched"), os.path.join(td, "unpatched")
+                shutil.copytree(tree, scratch); shutil.copytree(pre, unpatched)
+                for root in (scratch, unpatched):
+                    _write_files(root, tp["files"])
+                r = self._run_tests(scratch, cmd)
+                if not r.passed:
+                    feedback = "Your new tests fail on the migrated code:\n" + _tail(r)
+                    it.to("RETRY", "new tests fail on migrated code"); continue
+                if self._run_tests(unpatched, cmd).passed:
+                    feedback = ("Your new tests also pass on the original classical code, so they do not detect "
+                                "the migration. They must fail when the PQC component is absent.")
+                    it.to("RETRY", "new tests pass on unpatched code"); continue
+                it.to("DIFF_TESTS_PASS")
+                survivors, equivalent = [], []
+                for m in muts:
+                    mt = os.path.join(td, m.id)
+                    shutil.copytree(scratch, mt)
+                    with open(os.path.join(mt, m.path), "w", encoding="utf-8") as fh:
+                        fh.write(m.source)
+                    if self._run_tests(mt, cmd).passed:
+                        (equivalent if m.fingerprint in self.equivalent else survivors).append(m)
+                    shutil.rmtree(mt)
+                it.survivors = [{"id": m.id, "fingerprint": m.fingerprint, "path": m.path, "line": m.line,
+                                 "description": m.description} for m in survivors]
+                if survivors:
+                    feedback = ("These mutants of the migrated code survived your tests (the suite still passed "
+                                "with the mutation applied). Add tests that fail for each:\n"
+                                + "\n".join(f"- {m.id} [{m.fingerprint}] at {m.path}:{m.line}: {m.description}"
+                                            for m in survivors))
+                    it.to("RETRY", f"{len(survivors)} of {len(muts)} mutants survived"); continue
+                shutil.rmtree(tree); shutil.copytree(scratch, tree)
+            judged = len(muts) - len(equivalent)
+            it.to("MUTANTS_KILLED", f"{judged}/{judged} killed, {len(equivalent)} marked equivalent")
+            ops = {}
+            for m in muts:
+                ops[m.operator] = ops.get(m.operator, 0) + 1
+            return {"work_item": w.id, "total_mutants": len(muts), "killed": judged, "kill_rate": 1.0,
+                    "required_kill_rate": 1.0, "passed": True, "operators": ops,
+                    "mutants": [m.fingerprint for m in muts],
+                    "equivalent_mutants": [{"fingerprint": m.fingerprint, "description": m.description,
+                                            "justification": self.equivalent[m.fingerprint]} for m in equivalent],
+                    "new_tests": [f["path"] for f in tp["files"]]}
+        it.to("HOLD", "test attempt budget exhausted")
+        n = len(it.survivors)
+        it.verdict = (f"HOLD - mutation gate: {n} surviving mutant(s) after {self.budgets.test_attempts} test attempts; "
+                      "needs human review" if n else
+                      f"HOLD - budget: {self.budgets.test_attempts} test attempts failed")
+        return None
+
+
+def _write_files(root: str, files: list):
+    for f in files:
+        dst = os.path.join(root, f["path"])
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w", encoding="utf-8") as fh:
+            fh.write(f["content"])
+
+
+def _item_inventory(inv: dict, w: WorkItem) -> dict:
+    findings = [f for f in inv["findings"] if f["file"] in w.files]
+    algs = sorted({f["algorithm"] for f in findings})
+    return {**inv, "findings": findings, "finding_count": len(findings),
+            "by_algorithm": {a: sum(1 for f in findings if f["algorithm"] == a) for a in algs}}
 
 
 def _now() -> str:

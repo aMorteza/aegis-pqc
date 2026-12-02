@@ -12,7 +12,7 @@ pytest.importorskip("jsonschema")
 from aegis.inference.adapters import RecordedPort
 from aegis.remediate import patch as patcher
 from aegis.remediate.context import build_context
-from aegis.remediate.orchestrator import GATE_PENDING, Budgets, Orchestrator
+from aegis.remediate.orchestrator import Budgets, Orchestrator
 from aegis.remediate.workitems import plan_work_items
 from aegis.sandbox import SandboxRunner
 from aegis.scanner import scan_path
@@ -124,9 +124,122 @@ def test_manifest_may_only_gain_allowlisted_deps():
 
 # ------------------------------------------------------------ orchestrator
 
-def run(tmp_path, name, script, attempts=4):
-    o, port = orch(script, attempts)
-    rec = o.run(os.path.join(FIX, name, "before"), str(tmp_path / "out"))
+# Test files a test-author model might return (model output, so plain strings here).
+WRAPPER_STRONG = """import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from auth import hybrid
+from auth.keystore import KeyStore
+from auth.signer import Signer
+
+
+def make(tmp_path):
+    store = KeyStore(str(tmp_path / "k.json"))
+    return store, Signer(store)
+
+
+def test_equivalence(tmp_path):
+    _, s = make(tmp_path)
+    for m in (b"", b"x", bytes(range(256))):
+        assert s.verify(m, s.sign(m))
+
+
+def test_tamper_in_either_half_rejected(tmp_path):
+    _, s = make(tmp_path)
+    sig = s.sign(b"m")
+    for i in (len(hybrid.HDR) + 3, len(sig) - 1):
+        t = bytearray(sig); t[i] ^= 1
+        assert not s.verify(b"m", bytes(t))
+
+
+def test_classical_only_signature_rejected(tmp_path):
+    store, s = make(tmp_path)
+    classical = Ed25519PrivateKey.from_private_bytes(store.get("request-signing")).sign(b"m")
+    assert not s.verify(b"m", classical)
+
+
+def test_ml_key_persisted_across_restarts(tmp_path):
+    store, s1 = make(tmp_path)
+    assert Signer(store).verify(b"m", s1.sign(b"m"))
+
+
+def test_decode_exact_split_and_guards():
+    ed, ml = bytes(range(64)), bytes([7]) * hybrid.ML_SIG_LEN
+    assert hybrid.decode(hybrid.encode(ed, ml)) == (ed, ml)
+    assert hybrid.decode(hybrid.HDR + (63).to_bytes(2, "big") + bytes(64 + hybrid.ML_SIG_LEN)) is None
+    assert hybrid.decode(hybrid.HDR + (64).to_bytes(2, "big") + bytes(64 + 10)) is None
+    assert hybrid.decode(b"X" * len(hybrid.HDR) + (64).to_bytes(2, "big") + bytes(64 + hybrid.ML_SIG_LEN)) is None
+"""
+
+WRAPPER_WEAK = """import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from auth import hybrid
+from auth.keystore import KeyStore
+from auth.signer import Signer
+
+
+def test_roundtrip_hybrid(tmp_path):
+    s = Signer(KeyStore(str(tmp_path / "k.json")))
+    assert s.sign(b"m").startswith(hybrid.HDR) and s.verify(b"m", s.sign(b"m"))
+"""
+
+# Passes on the classical code too, so it does not detect the migration.
+WRAPPER_UNDETECTING = """import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from auth.keystore import KeyStore
+from auth.signer import Signer
+
+
+def test_roundtrip(tmp_path):
+    s = Signer(KeyStore(str(tmp_path / "k.json")))
+    assert s.verify(b"m", s.sign(b"m"))
+"""
+
+TOKEN_TESTS = """import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from pqcrypto.sign import ml_dsa_65
+from hybrid_signer import HybridSigner, _HDR
+from token_service import TokenService
+
+
+def test_equivalence_and_tamper():
+    t = TokenService()
+    sig = t.sign(b"m")
+    assert t.verify(b"m", sig)
+    for i in (len(_HDR) + 3, len(sig) - 1):
+        bad = bytearray(sig); bad[i] ^= 1
+        assert not t.verify(b"m", bytes(bad))
+
+
+def test_classical_only_and_wrong_header_rejected():
+    k = Ed25519PrivateKey.generate(); kp = ml_dsa_65.keygen()
+    t = TokenService(private_key=k, ml_keypair=kp)
+    assert not t.verify(b"m", k.sign(b"m"))
+    assert not t.verify(b"m", b"X" * len(_HDR) + t.sign(b"m")[len(_HDR):])
+
+
+def test_keys_must_be_complete():
+    pk, sk = ml_dsa_65.keygen()
+    with pytest.raises(ValueError):
+        HybridSigner(ml_pk=pk)
+    with pytest.raises(ValueError):
+        HybridSigner(ed_key=Ed25519PrivateKey.generate())
+"""
+
+
+def make_test_proposal(work_item, content, path="tests/test_pqc_hybrid.py", covers=True):
+    return {"work_item": work_item, "files": [{"path": path, "content": content}],
+            "covers": {"equivalence": covers, "tamper_rejection": True, "classical_rejection": True},
+            "rationale": "behavioural tests"}
+
+
+def run(tmp_path, name, script, attempts=4, equivalent=None, out="out"):
+    port = RecordedPort(script)
+    o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=attempts, test_attempts=3),
+                     allow_unsandboxed=True, equivalent_mutants=equivalent)
+    rec = o.run(os.path.join(FIX, name, "before"), str(tmp_path / out))
     return rec, port
 
 
@@ -136,30 +249,98 @@ def good_script(name):
     return w, proposal(w.id, diff, touches, ["pqcrypto"])
 
 
-@pytest.mark.parametrize("name", ["wrapper", "token"])
-def test_orchestrator_patches_via_model_path(tmp_path, name):
-    w, p = good_script(name)
-    rec, _ = run(tmp_path, name, [p])
+def test_wrapper_ships_end_to_end_with_signed_bundle(tmp_path, aegis_home):
+    from aegis.signing import verify_bundle
+    w, p = good_script("wrapper")
+    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG)])
     (it,) = rec["items"]
-    assert rec["baseline_tests_pass"] and it["state"] == "PATCHED" and it["attempts"] == 1
-    assert it["verdict"] == GATE_PENDING and not it["verdict"].startswith("SHIP")
-    assert it["inference"][0]["op"] == "propose_patch" and it["inference"][0]["work_item"] == w.id
-    out_tree = tmp_path / "out" / "tree"
-    assert "ml_dsa_65" in (out_tree / ("auth/signer.py" if name == "wrapper" else "hybrid_signer.py")).read_text()
-    saved = json.loads((tmp_path / "out" / "remediation-run.json").read_text())
-    assert saved["items"][0]["state"] == "PATCHED"
+    assert rec["baseline_tests_pass"] and it["state"] == "ATTESTED" and it["verdict"] == "SHIP", it["transitions"]
+    g = it["gate"]
+    assert g["total_mutants"] == len(it["mutants"]) >= 5 and g["killed"] == g["total_mutants"] and g["passed"]
+    assert {"strip-pqc-verify", "accept-all", "slice-off-by-one", "skip-length-check"} <= set(g["operators"])
+    assert [i["op"] for i in it["inference"]] == ["propose_patch", "propose_tests"]
+    ok, msg = verify_bundle(it["bundle"], [aegis_home["bundle"]])
+    assert ok, msg
+    assert (tmp_path / "out" / "tree" / "tests" / "test_pqc_hybrid.py").exists()
 
 
-def test_orchestrator_retries_with_deterministic_feedback(tmp_path):
-    _w, good = good_script("wrapper")
+def test_patch_retry_then_ship(tmp_path):
+    w, good = good_script("wrapper")
     broken = json.loads(json.dumps(good))
     broken["diff"] = good["diff"].replace("+    if n != 64:", "+    if n != 63:")
     assert broken["diff"] != good["diff"]
-    rec, port = run(tmp_path, "wrapper", [broken, good])
+    rec, port = run(tmp_path, "wrapper", [broken, good, make_test_proposal(w.id, WRAPPER_STRONG)])
     (it,) = rec["items"]
-    assert it["state"] == "PATCHED" and it["attempts"] == 2
-    second_prompt = port.calls[1]["user"]
-    assert "Existing tests failed after applying your patch" in second_prompt and "test_roundtrip" in second_prompt
+    assert it["verdict"] == "SHIP" and it["attempts"] == 2
+    assert "Existing tests failed after applying your patch" in port.calls[1]["user"]
+    assert "test_roundtrip" in port.calls[1]["user"]
+
+
+def test_surviving_mutants_are_fed_back_then_killed(tmp_path):
+    w, p = good_script("wrapper")
+    rec, port = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_WEAK), make_test_proposal(w.id, WRAPPER_STRONG)])
+    (it,) = rec["items"]
+    assert it["verdict"] == "SHIP" and it["test_attempts"] == 2 and it["survivors"] == []
+    fb = port.calls[2]["user"]
+    assert "survived your tests" in fb and "accept-all" in fb or "strip-pqc-verify" in fb
+
+
+def test_survivors_after_budget_hold_for_human_review(tmp_path):
+    w, p = good_script("wrapper")
+    weak = make_test_proposal(w.id, WRAPPER_WEAK)
+    rec, _ = run(tmp_path, "wrapper", [p, weak, weak, weak])
+    (it,) = rec["items"]
+    assert it["state"] == "HOLD" and "surviving mutant" in it["verdict"] and "human review" in it["verdict"]
+    assert it["survivors"] and all("fingerprint" in s for s in it["survivors"])
+    assert it["bundle"] is None
+
+
+def test_tests_that_pass_on_classical_code_are_rejected(tmp_path):
+    w, p = good_script("wrapper")
+    rec, port = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_UNDETECTING), make_test_proposal(w.id, WRAPPER_STRONG)])
+    (it,) = rec["items"]
+    assert it["verdict"] == "SHIP" and "also pass on the original classical code" in port.calls[2]["user"]
+
+
+@pytest.mark.parametrize("bad,expect", [
+    (lambda wid: make_test_proposal(wid, WRAPPER_STRONG, path="tests/conftest.py"), "configuration files"),
+    (lambda wid: make_test_proposal(wid, WRAPPER_STRONG, path="tests/test_service.py"), "already exists"),
+    (lambda wid: make_test_proposal(wid, WRAPPER_STRONG, path="auth/helper.py"), "not a Python test file"),
+    (lambda wid: make_test_proposal(wid, "import inspect\n" + WRAPPER_STRONG), "not inspect source"),
+    (lambda wid: make_test_proposal(wid, WRAPPER_STRONG, covers=False), "must cover"),
+])
+def test_bad_test_proposals_are_rejected(tmp_path, bad, expect):
+    w, p = good_script("wrapper")
+    rec, port = run(tmp_path, "wrapper", [p, bad(w.id), make_test_proposal(w.id, WRAPPER_STRONG)])
+    assert rec["items"][0]["verdict"] == "SHIP" and expect in port.calls[2]["user"]
+
+
+def test_zero_mutant_patch_holds(tmp_path):
+    (w,) = items_for("wrapper")
+    src = Path(FIX, "wrapper", "before", "auth", "signer.py").read_text().splitlines(True)
+    diff = "".join(difflib.unified_diff(src, [src[0], "# PQC migration pending review\n", *src[1:]],
+                                        "a/auth/signer.py", "b/auth/signer.py"))
+    rec, port = run(tmp_path, "wrapper", [proposal(w.id, diff, ["auth/signer.py"])])
+    (it,) = rec["items"]
+    assert it["state"] == "HOLD" and it["verdict"].startswith("HOLD - no mutants") and len(port.calls) == 1
+
+
+def test_token_equivalent_mutants_need_human_justification(tmp_path, aegis_home):
+    from aegis.signing import verify_bundle
+    w, p = good_script("token")
+    first, _ = run(tmp_path, "token", [p] + [make_test_proposal(w.id, TOKEN_TESTS, path="tests/test_pqc_token.py")] * 3)
+    (it,) = first["items"]
+    assert it["state"] == "HOLD" and it["survivors"], "expected redundant-guard mutants to survive"
+    assert {s["description"].split("`")[1][:10] for s in it["survivors"]}  # human-readable descriptions
+    justification = {s["fingerprint"]: "redundant guard: signature checks reject these inputs anyway"
+                     for s in it["survivors"]}
+    second, _ = run(tmp_path, "token", [p, make_test_proposal(w.id, TOKEN_TESTS, path="tests/test_pqc_token.py")],
+                    equivalent=justification, out="out2")
+    (it2,) = second["items"]
+    assert it2["verdict"] == "SHIP"
+    eq = it2["gate"]["equivalent_mutants"]
+    assert {e["fingerprint"] for e in eq} == set(justification) and all(e["justification"] for e in eq)
+    assert verify_bundle(it2["bundle"], [aegis_home["bundle"]])[0]
 
 
 def test_rejected_patches_exhaust_budget_and_hold(tmp_path):
