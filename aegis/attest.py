@@ -17,6 +17,7 @@ import json
 
 BUNDLE_VERSION = "1.0"
 BUNDLE_VERSION_REMEDIATION = "1.1"  # adds subject + inference leaves
+BUNDLE_VERSION_ELIGIBILITY = "1.2"  # 1.1 + eligibility (finding ids, policy id+hash, scope id/version/hash/override)
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
 
 
@@ -59,11 +60,13 @@ def fingerprint(public_key: bytes) -> str:
     return hashlib.sha3_256(public_key).hexdigest()
 
 
-def bundle(inventory, plan, mutation_result=None, inference=None, subject=None):
+def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, eligibility=None):
     """Build and sign a bundle. mutation_result=None means no migration ran
-    (inventory-only scan): the verdict can never be SHIP in that case."""
+    (inventory-only scan): the verdict can never be SHIP in that case.
+    eligibility (format 1.2): {"findings": [{id, rule, pattern}], "policy": {id, sha3},
+    "scope": {id, version, sha3, override, override_reason}}."""
     from . import __version__
-    v11 = inference is not None or subject is not None
+    v11 = inference is not None or subject is not None or eligibility is not None
     leaves = leaves_for(inventory, plan, inference or ())
     if mutation_result is None:
         verdict = "INVENTORY-ONLY - no migration executed, nothing to ship"
@@ -72,7 +75,8 @@ def bundle(inventory, plan, mutation_result=None, inference=None, subject=None):
     else:
         verdict = "HOLD - mutation gate not passed"
     body = {
-        "bundle_version": BUNDLE_VERSION_REMEDIATION if v11 else BUNDLE_VERSION,
+        "bundle_version": (BUNDLE_VERSION_ELIGIBILITY if eligibility is not None else
+                           BUNDLE_VERSION_REMEDIATION if v11 else BUNDLE_VERSION),
         "tool": "aegis-pqc",
         "tool_version": __version__,
         "created_at_utc": datetime.datetime.now(datetime.UTC).isoformat(),
@@ -93,6 +97,9 @@ def bundle(inventory, plan, mutation_result=None, inference=None, subject=None):
         # Informative records of every model call: integrity-protected, never used to derive the verdict.
         body["inference_leaf_count"] = len(inference or ())
         body["subject"] = subject
+    if eligibility is not None:
+        # What was eligible, under which policy definition and which pilot scope: all signed.
+        body["eligibility"] = eligibility
     try:
         from .signing import sign_message
         sig = sign_message(signing_message(body))

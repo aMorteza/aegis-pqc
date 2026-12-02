@@ -7,7 +7,7 @@ This document specifies the evidence format Aegis-PQC produces today, so that
 anyone can write an independent verifier. The reference verifier is
 [`tools/aegis-verify.py`](../tools/aegis-verify.py): a single file that needs only `pqcrypto`.
 
-Status: **bundle formats 1.0 and 1.1**, **anchor format 2**. Pre-1.0: the format may change between minor releases.
+Status: **bundle formats 1.0, 1.1 and 1.2 (proposed)**, **anchor format 2**. Pre-1.0: the format may change between minor releases.
 
 ## Bundle (format 1.0)
 
@@ -105,6 +105,45 @@ The `mutation_gate` object of a remediation run lists:
 - the mutant fingerprints;
 - any `equivalent_mutants`, each with a human justification;
 - the new test files.
+
+## Bundle format 1.2 (eligibility; proposed)
+
+Format 1.2 is format 1.1 plus one body field, `eligibility`. `aegis remediate` produces it for every attested work item.
+Formats 1.0 and 1.1 are unchanged and still produced (`aegis scan` gives 1.0; a remediation bundle without eligibility
+gives 1.1). The leaves are the same as in 1.1, but each finding now carries a stable `id` (see below).
+
+```
+eligibility = {
+  findings: [{id, rule, pattern}],                 # sorted by id: exactly the findings this work item migrates
+  policy:   {id, language, sha3},                  # sha3 = SHA3-256(canonical_json(policy_definition))
+  scope:    {id, version, sha3, override, override_reason}   # sha3 = SHA3-256(canonical_json(scope_document))
+}
+```
+
+- **Finding ID.** `"F1-" + hex(SHA3-256(canonical_json(["aegis-finding-id/1", rule_id, path, symbol, text, ordinal])))[:32]`.
+  - `path`: POSIX, relative to the repository.
+  - `symbol`: the innermost enclosing function or class, dotted, or `<module>`.
+  - `text`: the code part of the matched line, comments removed and whitespace collapsed.
+  - `ordinal`: counts repeats of the same tuple in line order.
+  - The ID survives line shifts. It changes when the symbol or the code changes.
+- **Policy definition.** The policy's id, language, accepted rule ids, required evidence, forbidden context flags,
+  exact patterns (id, regex), task text, the example's path and hash, and the allowed new dependencies.
+- **Scope document.** The pilot allow-list (`aegis/scope/pilot-v1.json` by default). Every key is meaningful, and
+  the loader rejects unknown keys, so the scope cannot change without its hash changing.
+- **Override.** `override` is true only when the item was outside the scope and the operator passed
+  `--scope-override REASON`. The reason is signed. Policy preconditions can never be overridden.
+
+**The run record** additionally carries `policy_definition` and `scope_document`.
+
+**A verifier checking a 1.2 bundle must:**
+- do everything required for 1.1;
+- check that `eligibility.policy.id == subject.policy`, and that the finding ids are non-empty and unique;
+- check that each eligibility finding exists in the run record's inventory with the same `rule`;
+- recompute both hashes from `policy_definition` and `scope_document` when the run record includes them;
+- by default, fail a bundle whose `scope.override` is true (reference verifier: `--allow-scope-override` accepts it);
+- for pilot verification, accept only a 1.2 bundle whose `eligibility.scope.sha3` equals the published pilot scope
+  hash (reference verifier: `--require-scope <sha3>`), so a 1.0/1.1 bundle cannot stand in for a scoped run;
+- fail any `bundle_version` it does not know.
 
 ## Re-anchor record (format 2)
 

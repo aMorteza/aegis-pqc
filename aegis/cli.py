@@ -64,7 +64,7 @@ def main(argv=None):
         ok,msg=verify_bundle(data.get("bundle", data), trusted)
         print(msg); return 0 if ok else 1
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -301,12 +301,24 @@ def remediate_cmd(argv):
     import argparse
     ap=argparse.ArgumentParser(prog="aegis remediate")
     ap.add_argument("repo"); ap.add_argument("--out", required=True); _provider_args(ap)
+    ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v1.json)")
+    ap.add_argument("--scope-override", metavar="REASON",
+                    help="let out-of-scope items proceed (never failed policy preconditions); the reason is "
+                         "logged in the run record and signed into each bundle, and verifiers reject it by default")
     a=ap.parse_args(argv)
+    from . import scope as scopes
     from .remediate.orchestrator import Budgets, Orchestrator
     from .sandbox import SandboxRunner
+    try:
+        sc=scopes.load(a.scope)
+    except scopes.ScopeError as e:
+        print(f"invalid scope: {e}"); return 2
+    if a.scope_override is not None and not a.scope_override.strip():
+        print("--scope-override needs a non-empty reason"); return 2
     o=Orchestrator(_make_port(a), SandboxRunner(backend=a.sandbox, image=a.image),
                    Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts),
-                   allow_unsandboxed=a.allow_unsandboxed, **_deps_opts(a))
+                   allow_unsandboxed=a.allow_unsandboxed, scope=sc, scope_override=a.scope_override, **_deps_opts(a))
+    print(f"Scope: {sc.id}@{sc.version} sha3={sc.sha3}" + (f"  OVERRIDE: {a.scope_override}" if a.scope_override else ""))
     rec=o.run(a.repo, a.out)
     for it in rec["items"]:
         print(f"{it['id']}  {it['policy']}  {it['directory'] or '.'}  attempts={it['attempts']}  {it['verdict']}")

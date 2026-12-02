@@ -1,0 +1,97 @@
+"""Eligibility: may this work item be sent to a model at all?
+
+Two layers, both checked before any model call:
+1. Policy preconditions (intrinsic, never overridable): every finding of the item has an accepted rule id, a
+   supported language, the required evidence, no forbidden context flag, and its matched code is one of the
+   policy's exact patterns.
+2. Pilot scope (the versioned allow-list): the policy, language and matched pattern are allowed by the scope file,
+   no file is excluded, the item is small enough. An explicit override (with a reason) lets an out-of-scope item
+   proceed; the override is recorded in the run record and in the signed bundle.
+
+After a patch applies, `lost_findings` re-scans the patched tree: every code finding outside the item (other
+rules, other items) must still be present with the same stable ID, so a patch cannot rewrite ineligible code
+that happens to sit in the item's directory."""
+from __future__ import annotations
+
+from ..scanner import scan_path
+from ..scope import Scope
+from .workitems import WorkItem, policy_sha3
+
+
+def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False) -> dict:
+    pol = item.policy
+    by_id = {f.get("id"): f for f in inventory["findings"]}
+    failures, scope_failures, matched = [], [], []
+    if not item.findings:
+        failures.append("work item has no findings")
+    for fid in item.findings:
+        f = by_id.get(fid)
+        if f is None:
+            failures.append(f"{fid}: not in the inventory"); continue
+        where = f"{f['file']}:{f['line']} ({fid})"
+        if f["rule"] not in pol.accepted_rules:
+            failures.append(f"{where}: rule {f['rule']} not accepted by policy")
+        if f["language"] not in pol.languages:
+            failures.append(f"{where}: language {f['language']} not supported by policy")
+        missing = [e for e in pol.required_evidence if e not in f.get("evidence", ())]
+        if missing:
+            failures.append(f"{where}: missing evidence {', '.join(missing)}")
+        bad = [x for x in f.get("context_flags", ()) if x in pol.forbidden_flags]
+        if bad:
+            failures.append(f"{where}: context {', '.join(bad)}")
+        pat = pol.pattern_for(f["language"], f.get("matched_text", ""))
+        if pat is None:
+            failures.append(f"{where}: no supported pattern matches `{f.get('matched_text', '')[:80]}`")
+        matched.append({"id": fid, "rule": f["rule"], "pattern": pat.id if pat else None})
+        # scope layer
+        entry = scope.entry(pol.id)
+        if entry is None:
+            continue
+        if f["language"] not in entry["languages"]:
+            scope_failures.append(f"{where}: language {f['language']} not in scope")
+        if pat is not None and pat.id not in entry["patterns"]:
+            scope_failures.append(f"{where}: pattern {pat.id} not in scope")
+        sm = [e for e in scope.document["eligibility_evidence"] if e not in f.get("evidence", ())]
+        if sm:
+            scope_failures.append(f"{where}: scope requires evidence {', '.join(sm)}")
+    if scope.entry(pol.id) is None:
+        scope_failures.insert(0, f"policy {pol.id} not in scope")
+    for path in item.files:
+        g = scope.excluded(path)
+        if g:
+            scope_failures.append(f"{path}: excluded by scope pattern {g}")
+    if len(item.files) > scope.document["max_files_per_item"]:
+        scope_failures.append(f"{len(item.files)} files exceeds max_files_per_item {scope.document['max_files_per_item']}")
+    pre_ok = not failures
+    in_scope = not scope_failures
+    eligible = pre_ok and (in_scope or override)
+    if not pre_ok:
+        verdict = "HOLD - precondition failed: " + "; ".join(failures[:5])
+    elif not eligible:
+        verdict = f"HOLD - out of pilot scope {scope.id}@{scope.version}: " + "; ".join(scope_failures[:5])
+    else:
+        verdict = ""
+    return {"eligible": eligible, "preconditions_passed": pre_ok, "in_scope": in_scope,
+            "scope_overridden": bool(override and pre_ok and not in_scope),
+            "failures": failures, "scope_failures": scope_failures,
+            "findings": sorted(matched, key=lambda x: x["id"]),
+            "policy": {"id": pol.id, "language": item.language, "sha3": policy_sha3(pol, item.language)}, "verdict": verdict}
+
+
+def protected_ids(inventory: dict, item: WorkItem) -> frozenset:
+    """Code findings a patch for this item must leave untouched."""
+    out = set()
+    for f in inventory["findings"]:
+        flags = set(f.get("context_flags", ()))
+        if not f.get("id") or f["id"] in item.findings or "comment" in flags:
+            continue
+        if "test" in flags and f["rule"] in item.policy.accepted_rules:
+            continue  # the item may update tests of the code it migrates
+        out.add(f["id"])
+    return frozenset(out)
+
+
+def lost_findings(tree: str, protected: frozenset, before: dict) -> list[dict]:
+    """Protected findings no longer present (same stable ID) in the patched tree."""
+    now = {f["id"] for f in scan_path(tree)["findings"]}
+    return [before[i] for i in sorted(protected - now)]

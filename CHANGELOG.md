@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) (pre-1.0: minor versions may break).
 
+## [Unreleased]
+
+### Added
+- Stable finding IDs (`aegis/findings.py`): hash of rule, path, enclosing symbol, normalized code text and an
+  ordinal. Every finding also carries `symbol`, `matched_text`, `evidence` and `context_flags`. Detection is unchanged.
+- Remediation policies declare their preconditions: accepted rules, languages, required evidence, forbidden context
+  and exact patterns. The orchestrator HOLDs ineligible items before any model call.
+- A versioned pilot scope allow-list (`aegis/scope/pilot-v1.json`) is loaded by default.
+  - `aegis remediate --scope FILE` selects another scope file.
+  - `aegis remediate --scope-override REASON` lets an out-of-scope item proceed; the reason is logged and signed.
+- Generated `docs/PILOT-SCOPE.md` and `docs/PILOT-REPORT-TEMPLATE.md`.
+- Bundle format 1.2 (proposed): signed `eligibility` (finding IDs, policy definition hash, scope hash and override).
+  - The Python verifier accepts it and adds `--allow-scope-override` and `--require-scope`.
+  - Unknown bundle versions now fail.
+
+### Changed
+- Patches that change or remove any code finding outside their work item are rejected and retried.
+- The planner reports unplanned findings with reasons and plans unsupported languages, which then HOLD visibly.
+
 ## [0.9.0] - 2026-12-01
 
 ### Security (breaking)

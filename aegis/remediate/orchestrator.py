@@ -27,15 +27,18 @@ from dataclasses import asdict, dataclass, field
 
 from .. import attest
 from .. import deps as depres
+from .. import scope as scopes
 from ..inference import PatchRequest, PRRequest, TestRequest, call_or_hold
 from ..inference.port import CodeFile
 from ..planner import plan as make_plan
 from ..sandbox import SandboxResult, SandboxRunner
 from ..scanner import scan_path
+from . import eligibility as elig
 from . import mutants as mutgen
 from . import patch as patcher
 from .context import ContextTooLarge, build_context
-from .workitems import ALLOWED_DEPS, WorkItem, is_test_path, plan_work_items
+from .workitems import ALLOWED_DEPS, WorkItem, is_test_path, policy_definition
+from .workitems import plan as plan_items
 
 TEST_EXT = {"Python": (".py",), "Go": ("_test.go",), "Rust": (".rs",)}
 FORBIDDEN_TEST_FILES = {"conftest.py", "pytest.ini", "setup.cfg", "tox.ini", "__init__.py"}
@@ -69,6 +72,8 @@ class ItemRun:
     gate: dict | None = None
     bundle: dict | None = None
     pr: dict | None = None
+    findings: list = field(default_factory=list)
+    eligibility: dict | None = None
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
 
     def to(self, state: str, note: str = ""):
@@ -98,9 +103,16 @@ class Orchestrator:
     def __init__(self, port, sandbox: SandboxRunner, budgets: Budgets | None = None,
                  allow_unsandboxed: bool = False, equivalent_mutants: dict[str, str] | None = None,
                  deps_cache: str | None = None, index_url: str = depres.DEFAULT_INDEX, resolve_deps: bool = True,
-                 require_locked: bool = False):
+                 require_locked: bool = False,
+                 scope: scopes.Scope | None = None, scope_override: str | None = None):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
-        recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor."""
+        recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
+        scope: pilot allow-list (default: aegis/scope/pilot-v1.json). scope_override: a non-empty reason lets
+        out-of-scope items proceed (never failed policy preconditions); it is logged and signed."""
+        if scope_override is not None and not scope_override.strip():
+            raise ValueError("a scope override needs a non-empty reason")
+        self.scope = scope or scopes.load()
+        self.scope_override = (scope_override or "").strip()
         self.port, self.sandbox = port, sandbox
         self.equivalent = dict(equivalent_mutants or {})
         self.budgets = budgets or Budgets()
@@ -146,10 +158,23 @@ class Orchestrator:
         shutil.copytree(repo, tree, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "target", "node_modules"))
         self.repo_ref, self.base_commit = _repo_ref(repo)
         inv = scan_path(tree)
-        items = [ItemRun(w.id, w.policy.id, w.language, w.directory, list(w.files)) for w in plan_work_items(inv)]
-        works = {w.id: w for w in plan_work_items(inv)}
+        planned, unplanned = plan_items(inv)
+        items = [ItemRun(w.id, w.policy.id, w.language, w.directory, list(w.files), findings=list(w.findings))
+                 for w in planned]
+        works = {w.id: w for w in planned}
         record = {"tool": "aegis-pqc", "kind": "remediation-run", "started_utc": _now(),
-                  "model": asdict(self.port.describe()), "sandbox": self.sandbox.backend, "items": items}
+                  "model": asdict(self.port.describe()), "sandbox": self.sandbox.backend, "items": items,
+                  "scope": self.scope.ref(bool(self.scope_override), self.scope_override),
+                  "finding_ids": sorted(f["id"] for f in inv["findings"]), "unplanned": unplanned}
+        # Eligibility before anything else: an ineligible item never reaches a model.
+        for it in items:
+            it.eligibility = elig.check(works[it.id], inv, self.scope, bool(self.scope_override))
+            if not it.eligibility["eligible"]:
+                it.to("HOLD", it.eligibility["verdict"]); it.verdict = it.eligibility["verdict"]
+            elif it.eligibility["scope_overridden"]:
+                it.transitions.append({"state": "PLANNED", "attempt": 0,
+                                       "note": f"SCOPE OVERRIDE: {self.scope_override}"[:300]})
+        live = [it for it in items if it.state != "HOLD"]
 
         cmd = test_command(tree, self.sandbox.backend)
         # Phase (a): resolve once, from the pristine copy, before any patch exists.
@@ -165,10 +190,10 @@ class Orchestrator:
         if cmd is None or dep_hold or not baseline.passed:
             reason = ("no existing tests found" if cmd is None else dep_hold if dep_hold
                       else "existing tests fail before any change")
-            for it in items:
+            for it in live:
                 it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
         else:
-            for it in items:
+            for it in live:
                 self._run_item(tree, works[it.id], it, cmd, inv)
 
         record["finished_utc"] = _now()
@@ -182,7 +207,9 @@ class Orchestrator:
             pre = os.path.join(keep, "pre")
             shutil.copytree(tree, pre)
             base_tree = tree_sha3(pre)
-            diff = self._patch_phase(tree, w, it, cmd)
+            now = scan_path(tree)
+            guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
+            diff = self._patch_phase(tree, w, it, cmd, guard)
             if diff is None:
                 return
             muts = mutgen.generate(tree, diff)
@@ -203,14 +230,17 @@ class Orchestrator:
         subject = {"repo": self.repo_ref, "work_item": w.id, "policy": w.policy.id,
                    "base": {"git_commit": self.base_commit, "tree_sha3": base_tree},
                    "head": {"tree_sha3": tree_sha3(tree)}}
+        eligibility = {"findings": it.eligibility["findings"], "policy": it.eligibility["policy"],
+                       "scope": self.scope.ref(it.eligibility["scope_overridden"], self.scope_override)}
         if self.deps is not None:
             subject["dependencies"] = self.deps.subject()
-        b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject)
+        b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject, eligibility=eligibility)
         it.bundle = b
         it.verdict = b["verdict"]
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
         # Verifiable run record (bundle + everything needed to recompute it), shipped inside the PR.
-        record = {"inventory": item_inv, "plan": item_plan, "inference": it.inference, "bundle": b}
+        record = {"inventory": item_inv, "plan": item_plan, "inference": it.inference,
+                  "policy_definition": policy_definition(w.policy, w.language), "scope_document": self.scope.document, "bundle": b}
         if self.deps is not None:
             record["dependencies"] = self.deps.record()
         dst = os.path.join(tree, ".aegis", "attestations", f"{w.id}.json")
@@ -230,7 +260,7 @@ class Orchestrator:
         it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
         it.pr = inferred.value
 
-    def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str]) -> str | None:
+    def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard=(frozenset(), {})) -> str | None:
         feedback = ""
         ex_path, ex_src = w.policy.examples[w.language]
         while it.attempts < self.budgets.patch_attempts:
@@ -256,6 +286,18 @@ class Orchestrator:
                 res = patcher.apply(proposal["diff"], w, proposal, scratch)
                 if not res.ok:
                     feedback = res.feedback(); it.to("RETRY", feedback); continue
+                lost = elig.lost_findings(scratch, guard[0], guard[1]) if guard[0] else []
+                if lost:
+                    feedback = ("Your patch changed or removed code outside this work item's findings. Leave these "
+                                "lines and their enclosing functions unchanged:\n" + "\n".join(
+                                    f"- {f['id']} {f['rule']} at {f['file']}:{f['line']} in {f['symbol']}" for f in lost))
+                    it.to("RETRY", f"patch touched {len(lost)} out-of-item finding(s)"); continue
+                excluded = [] if it.eligibility and it.eligibility["scope_overridden"] else \
+                    [(p, g) for p in res.paths if (g := self.scope.excluded(p))]
+                if excluded:
+                    feedback = ("Your patch writes paths the pilot scope excludes. Do not create or edit:\n"
+                                + "\n".join(f"- {p} (scope pattern {g})" for p, g in excluded))
+                    it.to("RETRY", f"patch touched {len(excluded)} scope-excluded path(s)"); continue
                 it.to("PATCH_APPLIED", ", ".join(res.paths))
                 r = self._run_tests(scratch, cmd)
                 if not r.passed:

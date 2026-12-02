@@ -5,6 +5,7 @@ Requires only: pip install pqcrypto
 
 Usage:
   python3 aegis-verify.py bundle <aegis-run.json | bundle.json> --trust <fp> [--trust <fp>...] [--any-verdict]
+                                [--allow-scope-override] [--require-scope <scope sha3>]
   python3 aegis-verify.py anchor <anchor.json> <evidence-file> --trust <ml-fp> --trust <slh-fp>
 
 Trusted signer fingerprints (SHA3-256 of the raw public key, hex) come from
@@ -14,8 +15,12 @@ verifies: a key embedded in the record proves nothing about who signed it.
 Bundle checks: ML-DSA-65 signature over the full canonical bundle body (any
 edited field fails), signer pinned, and when the run record carries them,
 inventory hash, plan hash and RFC 6962 Merkle root recomputed (format 1.1:
-including the inference records). Inference records never affect the verdict. By default the
-verdict must also be SHIP; --any-verdict checks authenticity only.
+including the inference records). Inference records never affect the verdict. Format 1.2 adds
+eligibility: finding ids must exist in the inventory with the same rule, policy and scope hashes are
+recomputed from the run record's policy_definition and scope_document, and a bundle whose scope was
+overridden fails unless --allow-scope-override. By default the verdict must also be SHIP;
+--any-verdict checks authenticity only. Unknown bundle versions fail. --require-scope <sha3> (pilot
+verification) additionally requires a 1.2 bundle signed under exactly that pilot scope.
 Exit code 0 = verified, 1 = failed, 2 = usage."""
 import base64
 import hashlib
@@ -24,6 +29,7 @@ import os
 import sys
 
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
+KNOWN_VERSIONS = ("1.0", "1.1", "1.2")
 
 
 def _h(b): return hashlib.sha3_256(b).digest()
@@ -41,9 +47,39 @@ def merkle_root(leaves):
     return mth(leaves).hex()
 
 
-def verify_bundle(data, trusted, any_verdict=False):
+def _sha3_json(o): return hashlib.sha3_256(canonical_json(o)).hexdigest()
+
+
+def _check_eligibility(run, b, checks):
+    el = b.get("eligibility")
+    if not isinstance(el, dict):
+        checks["eligibility_present"] = False
+        return False
+    pol, scope = el.get("policy") or {}, el.get("scope") or {}
+    checks["eligibility_policy_matches_subject"] = pol.get("id") == (b.get("subject") or {}).get("policy")
+    ids = [x.get("id") for x in el.get("findings") or []]
+    checks["eligibility_has_findings"] = bool(ids) and len(set(ids)) == len(ids)
+    inv = run.get("inventory")
+    if inv is not None:
+        rules = {f.get("id"): f.get("rule") for f in inv.get("findings", [])}
+        checks["eligibility_findings_in_inventory"] = all(
+            x.get("id") in rules and rules[x["id"]] == x.get("rule") for x in el.get("findings") or [])
+    if run.get("policy_definition") is not None:
+        d = run["policy_definition"]
+        checks["policy_hash_matches"] = (_sha3_json(d) == pol.get("sha3") and d.get("id") == pol.get("id")
+                                         and d.get("language") == pol.get("language"))
+    if run.get("scope_document") is not None:
+        d = run["scope_document"]
+        checks["scope_hash_matches"] = (_sha3_json(d) == scope.get("sha3") and d.get("scope") == scope.get("id")
+                                        and d.get("version") == scope.get("version"))
+    return bool(scope.get("override"))
+
+
+def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, require_scope=None):
     run = data if "bundle" in data else {"bundle": data}
     b = run["bundle"]; checks = {}
+    version = b.get("bundle_version")
+    checks["known_bundle_version"] = version in KNOWN_VERSIONS
     sig = b.get("signature") or {}
     checks["signed"] = sig.get("status") == "SIGNED"
     try:
@@ -64,14 +100,22 @@ def verify_bundle(data, trusted, any_verdict=False):
         checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
     if inv is not None and pl is not None:
         leaves = [canonical_json(f) for f in inv["findings"]] + [canonical_json(s) for s in pl["steps"]]
-        if b.get("bundle_version") == "1.1":
+        if version in ("1.1", "1.2"):
             inf = run.get("inference", [])
             checks["inference_leaf_count_matches"] = len(inf) == b.get("inference_leaf_count")
             leaves += [canonical_json(i) for i in inf]
         checks["merkle_root_recomputed_matches"] = merkle_root(leaves) == b.get("merkle_root")
+    overridden = _check_eligibility(run, b, checks) if version == "1.2" else False
     authentic = all(v is True for v in checks.values())
     checks["verdict"] = b.get("verdict")
-    ok = authentic and (any_verdict or str(b.get("verdict", "")).startswith("SHIP"))
+    if require_scope:
+        checks["required_scope_matches"] = (version == "1.2" and str(
+            ((b.get("eligibility") or {}).get("scope") or {}).get("sha3", "")).lower() == require_scope.lower())
+    authentic = authentic and checks.get("required_scope_matches", True)
+    if version == "1.2":
+        checks["scope_override"] = overridden
+    ok = authentic and (any_verdict or str(b.get("verdict", "")).startswith("SHIP")) \
+        and (allow_scope_override or not overridden)
     return ok, checks
 
 
@@ -96,12 +140,16 @@ def verify_anchor(anchor, evidence, trusted):
 
 def main(argv):
     trusted = {t.strip().lower() for t in os.environ.get("AEGIS_TRUSTED_KEYS", "").split(",") if t.strip()}
-    args, any_verdict, i = [], False, 0
+    args, any_verdict, allow_override, require_scope, i = [], False, False, None, 0
     while i < len(argv):
         if argv[i] == "--trust" and i + 1 < len(argv):
             trusted.add(argv[i + 1].lower()); i += 2; continue
+        if argv[i] == "--require-scope" and i + 1 < len(argv):
+            require_scope = argv[i + 1]; i += 2; continue
         if argv[i] == "--any-verdict":
             any_verdict = True
+        elif argv[i] == "--allow-scope-override":
+            allow_override = True
         else:
             args.append(argv[i])
         i += 1
@@ -109,7 +157,7 @@ def main(argv):
         print("no trusted signer pinned: pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS"); return 2
     if len(args) >= 2 and args[0] == "bundle":
         with open(args[1]) as f:
-            ok, checks = verify_bundle(json.load(f), trusted, any_verdict)
+            ok, checks = verify_bundle(json.load(f), trusted, any_verdict, allow_override, require_scope)
     elif len(args) >= 3 and args[0] == "anchor":
         with open(args[1]) as f, open(args[2], "rb") as e:
             ok, checks = verify_anchor(json.load(f), e.read(), trusted)
