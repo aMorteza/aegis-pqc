@@ -177,7 +177,7 @@ Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
   2. **Test** (`--network none`): runs against the cache, mounted read-only.
 
   The resolved set and its SHA3-256 are bound into the signed bundle. A repository whose dependencies cannot be resolved safely is HOLD, with the reason. Related options: `--deps-cache`, `--require-locked-deps`, `--no-resolve-deps`.
-- Re-anchor timestamps come from the signer's own clock. `--tsa URL` adds an RFC 3161 token over the signed payload; verifiers pin the TSA certificate (`--tsa-trust <sha256>`) and `--anchored-not-after` then uses the TSA genTime. The token is optional and unsigned (stripping it falls back to the signer's clock), there is no transparency-log option yet, and no TSA chain or revocation check: the pin is the trust root.
+- Re-anchor timestamps come from the signer's own clock. `--tsa URL` adds an RFC 3161 token over the signed payload; verifiers pin the TSA certificate (`--tsa-trust <sha256>`) and `--anchored-not-after` then uses the TSA genTime. The token is optional and unsigned; pass `--require-tsa` (implied by `--anchored-not-after` with a pinned TSA) so a stripped token fails instead of falling back to the signer's clock. There is no transparency-log option yet, and no TSA chain or revocation check: the pin is the trust root.
 
 ## Repository layout
 

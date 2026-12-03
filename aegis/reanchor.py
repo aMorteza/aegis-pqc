@@ -67,10 +67,11 @@ def reanchor(evidence: bytes, label: str = "", tsa_url=None, tsa_transport=None)
     return rec
 
 
-def verify_anchor(anchor, evidence: bytes, trusted=None, tsa_trusted=None, not_after=None):
+def verify_anchor(anchor, evidence: bytes, trusted=None, tsa_trusted=None, not_after=None, require_tsa=False):
     """trusted: fingerprints that must include BOTH the ML-DSA and SLH-DSA keys.
     tsa_trusted: SHA-256 fingerprints of TSA signing certificates; needed only when the record carries `rfc3161`.
-    not_after: ISO 8601 cutoff, checked against the TSA genTime when a valid pinned token is present."""
+    not_after: ISO 8601 cutoff, checked against the TSA genTime when a valid pinned token is present.
+    require_tsa: a valid token under a pinned TSA is mandatory (rfc3161_required); implied by not_after + TSA pins."""
     from . import rfc3161
     from .signing import trusted_from_env
     ml, slh = _algs()
@@ -94,10 +95,11 @@ def verify_anchor(anchor, evidence: bytes, trusted=None, tsa_trusted=None, not_a
         except Exception:
             checks.setdefault(f"{name}_key_trusted", False)
             checks[f"{name}_valid"] = False
+    pins = tsa_trusted if tsa_trusted is not None else rfc3161.trusted_from_env()
     if "rfc3161" in anchor:
-        pins = tsa_trusted if tsa_trusted is not None else rfc3161.trusted_from_env()
         checks.update(rfc3161.rfc3161_check_record(anchor["rfc3161"], expected or b"", pins))
     rfc3161.rfc3161_apply_cutoff(checks, anchor.get("anchored_at_utc"), not_after)
+    rfc3161.rfc3161_apply_required(checks, require_tsa, pins, not_after)
     tsa = ", RFC 3161 token valid under a pinned TSA" if "rfc3161" in anchor else ""
     checks["verdict"] = ("ANCHORED - both FIPS 204 and FIPS 205 signatures valid, bound to the evidence hash, signers pinned"
                          + tsa if rfc3161.rfc3161_verdict(checks) else "FAILED")

@@ -81,7 +81,7 @@ def main(argv=None):
         ok,msg=verify_bundle(data.get("bundle", data), trusted)
         print(msg); return 0 if ok else 1
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>]")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -236,9 +236,10 @@ def reanchor_cmd(argv):
     from .reanchor import reanchor, verify_anchor
     if argv and argv[0]=="verify":
         from .signing import trusted_from_env
-        try: opts, pos = _value_flags(argv[1:], ("--trust", "--tsa-trust", "--anchored-not-after"))
+        require_tsa="--require-tsa" in argv
+        try: opts, pos = _value_flags([a for a in argv[1:] if a!="--require-tsa"], ("--trust", "--tsa-trust", "--anchored-not-after"))
         except ValueError as e: print(e); return 2
-        if len(pos)!=2: print("Usage: python -m aegis reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>]"); return 2
+        if len(pos)!=2: print("Usage: python -m aegis reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>] [--require-tsa]"); return 2
         cutoff=(opts["--anchored-not-after"] or [None])[-1]
         if cutoff is not None:
             import datetime as _dt
@@ -248,7 +249,7 @@ def reanchor_cmd(argv):
         with open(pos[0]) as f: anchor=_json.load(f)
         with open(pos[1],"rb") as f: evidence=f.read()
         tsa=[t.lower().replace(":","") for t in opts["--tsa-trust"]] or rfc3161.trusted_from_env()
-        checks=verify_anchor(anchor, evidence, [t.lower() for t in opts["--trust"]] or trusted_from_env(), tsa, cutoff)
+        checks=verify_anchor(anchor, evidence, [t.lower() for t in opts["--trust"]] or trusted_from_env(), tsa, cutoff, require_tsa)
         print(_json.dumps(checks, indent=2))
         return 0 if checks["verdict"].startswith("ANCHORED") else 1
     from .keystore import KeyMissing

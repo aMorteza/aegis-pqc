@@ -503,7 +503,7 @@ def test_cutoff_prefers_tsa_gen_time(tsas, pq, monkeypatch):
     rec = ra2.reanchor(b"late", "l", tsa_url=TSA_URL, tsa_transport=t.transport())
     cutoff = "2021-01-01T00:00:00+00:00"
     plain = {k: v for k, v in rec.items() if k != "rfc3161"}
-    c = ra2.verify_anchor(plain, b"late", pq, [t.fp], cutoff)
+    c = ra2.verify_anchor(plain, b"late", pq, [], cutoff)   # no TSA pinned: the signer's clock is all there is
     assert c["verdict"].startswith("ANCHORED") and c["anchored_not_after_time_source"] == "signer_clock"
     c = ra2.verify_anchor(rec, b"late", pq, [t.fp], cutoff)
     assert c["verdict"] == "FAILED" and c["anchored_not_after_cutoff"] is False
@@ -512,6 +512,95 @@ def test_cutoff_prefers_tsa_gen_time(tsas, pq, monkeypatch):
     assert not ok and c2["anchored_not_after_time_source"] == "rfc3161_gen_time"
     ok, c3 = V.verify_anchor(rec, b"late", set(pq), {t.fp}, "2999-01-01T00:00:00+00:00")
     assert ok and c3["anchored_not_after_cutoff"] is True
+
+
+# ---- --require-tsa: the token is unsigned, so stripping it must be detectable ---------------------
+
+def _strip(rec):
+    return {k: v for k, v in rec.items() if k != "rfc3161"}
+
+
+def test_stripped_token_passes_without_require_tsa(tsas, pq):
+    """Documented behaviour: without --require-tsa (and without a cutoff + TSA pin) a stripped record still verifies."""
+    t = tsas["ec"]
+    rec = ra2.reanchor(b"s", "s", tsa_url=TSA_URL, tsa_transport=t.transport())
+    c = ra2.verify_anchor(_strip(rec), b"s", pq, [t.fp])
+    assert c["verdict"].startswith("ANCHORED") and "rfc3161_required" not in c
+    assert V.verify_anchor(_strip(rec), b"s", set(pq), {t.fp})[0]
+
+
+def test_require_tsa_fails_stripped_untrusted_and_passes_good(tsas, pq):
+    t = tsas["ec"]
+    rec = ra2.reanchor(b"s", "s", tsa_url=TSA_URL, tsa_transport=t.transport())
+    def engine(r, pins):
+        c = ra2.verify_anchor(r, b"s", pq, pins, require_tsa=True)
+        return c.pop("verdict").startswith("ANCHORED"), c
+    for verify in (engine, lambda r, pins: V.verify_anchor(r, b"s", set(pq), set(pins), require_tsa=True)):
+        ok, c = verify(_strip(rec), [t.fp])
+        assert not ok and c["rfc3161_required"] is False
+        ok, c = verify(rec, [tsas["rsa"].fp])           # token present, TSA not pinned
+        assert not ok and c["rfc3161_required"] is False
+        ok, c = verify(rec, [t.fp])
+        assert ok and c["rfc3161_required"] is True, c
+
+
+def test_cutoff_with_tsa_pin_implies_require_tsa(tsas, pq, monkeypatch):
+    """A backdated signer clock cannot pass a cutoff by stripping the token once the verifier has pinned a TSA."""
+    t = tsas["ec"]
+    monkeypatch.setattr(ra2.keystore, "now", lambda: "2020-01-01T00:00:00+00:00")
+    rec = ra2.reanchor(b"late", "l", tsa_url=TSA_URL, tsa_transport=t.transport())
+    cutoff = "2021-01-01T00:00:00+00:00"
+    c = ra2.verify_anchor(_strip(rec), b"late", pq, [t.fp], cutoff)
+    assert c["verdict"] == "FAILED" and c["rfc3161_required"] is False
+    assert c["anchored_not_after_cutoff"] is True     # the self-asserted clock alone would have passed
+    ok, c = V.verify_anchor(_strip(rec), b"late", set(pq), {t.fp}, cutoff)
+    assert not ok and c["rfc3161_required"] is False
+    ok, c = V.verify_anchor(_strip(rec), b"late", set(pq), set(), cutoff)   # no TSA pinned: no implication
+    assert ok and "rfc3161_required" not in c
+
+
+def test_require_tsa_format3(tsas, pq, sbom):
+    t, vendor = tsas["ec"], Ed25519PrivateKey.generate()
+    raw, cfp = _ed(vendor)
+    rec = ra3.reanchor_artifact(sbom, "sbom.cdx.json", raw, vendor.sign(sbom), [cfp],
+                                tsa_url=TSA_URL, tsa_transport=t.transport())
+    ok, c = V.verify_reanchor_artifact(rec, sbom, set(pq), {cfp}, None, {t.fp}, True)
+    assert ok and c["rfc3161_required"] is True
+    assert V.verify_reanchor_artifact(_strip(rec), sbom, set(pq), {cfp}, None, {t.fp}, False)[0]
+    ok, c = V.verify_reanchor_artifact(_strip(rec), sbom, set(pq), {cfp}, None, {t.fp}, True)
+    assert not ok and c["rfc3161_required"] is False
+    ok, c = V.verify_reanchor_artifact(_strip(rec), sbom, set(pq), {cfp}, "2999-01-01T00:00:00+00:00", {t.fp})
+    assert not ok and c["rfc3161_required"] is False
+
+
+def test_require_tsa_clis(tsas, pq, tmp_path, monkeypatch):
+    t = tsas["ec"]
+    monkeypatch.setattr(R, "TRANSPORT", t.transport())
+    ev = tmp_path / "evidence.log"; ev.write_bytes(b"line\n")
+    assert cli_main(["reanchor", str(ev), "--tsa", TSA_URL]) == 0
+    anchor = str(ev) + ".anchor.json"
+    stripped = tmp_path / "stripped.json"
+    with open(anchor) as f:
+        stripped.write_text(json.dumps(_strip(json.load(f))))
+    trust = ["--trust", pq[0], "--trust", pq[1]]
+    assert cli_main(["reanchor", "verify", anchor, str(ev), *trust, "--tsa-trust", t.fp, "--require-tsa"]) == 0
+    assert cli_main(["reanchor", "verify", str(stripped), str(ev), *trust]) == 0
+    assert cli_main(["reanchor", "verify", str(stripped), str(ev), *trust, "--require-tsa"]) == 1
+    assert cli_main(["reanchor", "verify", str(stripped), str(ev), *trust, "--tsa-trust", t.fp,
+                     "--anchored-not-after", "2999-01-01T00:00:00Z"]) == 1
+    v = tmp_path / "v.py"; shutil.copy(VERIFIER, v)
+
+    def run(*a):
+        r = subprocess.run([sys.executable, "-I", str(v), *a], capture_output=True, text=True, timeout=120, cwd=tmp_path)
+        assert "Traceback" not in r.stdout + r.stderr
+        return r.returncode, r.stdout
+    assert run("anchor", anchor, str(ev), *trust, "--tsa-trust", t.fp, "--require-tsa")[0] == 0
+    assert run("anchor", str(stripped), str(ev), *trust)[0] == 0
+    code, out = run("anchor", str(stripped), str(ev), *trust, "--require-tsa")
+    assert code == 1 and '"rfc3161_required": false' in out
+    assert run("anchor", str(stripped), str(ev), *trust, "--tsa-trust", t.fp,
+               "--anchored-not-after", "2999-01-01T00:00:00Z")[0] == 1
+    assert run("bundle", "x.json", *trust, "--require-tsa")[0] == 2
 
 
 # ---- format 3 end to end ------------------------------------------------------------------------

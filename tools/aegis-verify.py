@@ -7,9 +7,10 @@ Usage:
   python3 aegis-verify.py bundle <aegis-run.json | bundle.json> --trust <fp> [--trust <fp>...] [--any-verdict]
                                 [--allow-scope-override] [--require-scope <scope sha3>]
   python3 aegis-verify.py anchor <anchor.json> <evidence-file> --trust <ml-fp> --trust <slh-fp>
-          [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>]
+          [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>] [--require-tsa]
   python3 aegis-verify.py reanchor-artifact <record.json> <artifact> --trust <ml-fp> --trust <slh-fp>
           --classical-trust <ed25519-fp> [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>]
+          [--require-tsa]
 
 Trusted signer fingerprints (SHA3-256 of the raw public key, hex) come from
 --trust or AEGIS_TRUSTED_KEYS (comma separated). Without a pinned key nothing
@@ -34,7 +35,10 @@ TSTInfo, imprint = SHA-256 of the recomputed payload, nonce, ESS signing
 certificate) and the TSA signing certificate must be pinned: --tsa-trust <hex
 SHA-256 of the certificate DER> or AEGIS_TSA_TRUSTED_CERTS. A token that is
 present but unpinned or invalid fails. --anchored-not-after then uses the TSA
-genTime instead of the signer's clock. A record without a token is unchanged.
+genTime instead of the signer's clock. A record without a token is unchanged,
+unless --require-tsa is given: then a missing or untrusted token fails
+(rfc3161_required). --anchored-not-after with a pinned TSA implies --require-tsa,
+because the token is unsigned and could be stripped to fall back to the signer's clock.
 Relying-party policy (bundles; checked over signed fields, all optional): --min-mutation-score F
 (killed / (total - equivalent), 0..1), --max-equivalent N, --min-mutants N (judged mutants),
 --base-commit SHA (subject.base.git_commit prefix, at least 7 hex chars). A bundle without a mutation
@@ -636,10 +640,16 @@ def rfc3161_apply_cutoff(checks, signer_time, not_after):
         checks["anchored_not_after_cutoff"] = t.tzinfo is not None and c.tzinfo is not None and t <= c
     except Exception:
         checks["anchored_not_after_cutoff"] = False
+
+def rfc3161_apply_required(checks, require, pins, not_after):
+    """--require-tsa, implied by --anchored-not-after with a pinned TSA: a record without a token, or with a token
+    that does not pass every check under a pinned TSA, fails (the token is unsigned, so it can be stripped)."""
+    if require or (not_after is not None and any(pins or ())):
+        checks["rfc3161_required"] = rfc3161_ok(checks)
 # ---- END SHARED RFC3161 ----
 
 
-def verify_anchor(anchor, evidence, trusted, tsa_trusted=(), not_after=None):
+def verify_anchor(anchor, evidence, trusted, tsa_trusted=(), not_after=None, require_tsa=False):
     from pqcrypto.sign import ml_dsa_65, slh_dsa_sha2_128f
     digest = hashlib.sha3_256(evidence).hexdigest()
     label = anchor.get("label", "")
@@ -658,6 +668,7 @@ def verify_anchor(anchor, evidence, trusted, tsa_trusted=(), not_after=None):
     if "rfc3161" in anchor:
         checks.update(rfc3161_check_record(anchor["rfc3161"], expected, tsa_trusted))
     rfc3161_apply_cutoff(checks, anchor.get("anchored_at_utc"), not_after)
+    rfc3161_apply_required(checks, require_tsa, tsa_trusted, not_after)
     return rfc3161_verdict(checks), checks
 
 
@@ -672,7 +683,8 @@ def _parse_utc(s):
     return d
 
 
-def verify_reanchor_artifact(record, artifact, trusted, classical_trusted, not_after=None, tsa_trusted=()):
+def verify_reanchor_artifact(record, artifact, trusted, classical_trusted, not_after=None, tsa_trusted=(),
+                             require_tsa=False):
     """Anchor format 3. Every check is recomputed; a missing field is a failure, never a skip."""
     from pqcrypto.sign import ml_dsa_65, slh_dsa_sha2_128f
     checks = {}
@@ -728,6 +740,7 @@ def verify_reanchor_artifact(record, artifact, trusted, classical_trusted, not_a
     if "rfc3161" in record:
         checks.update(rfc3161_check_record(record["rfc3161"], msg, tsa_trusted))   # imprint over the RECOMPUTED payload
     rfc3161_apply_cutoff(checks, ts, not_after)
+    rfc3161_apply_required(checks, require_tsa, tsa_trusted, not_after)
     return rfc3161_verdict(checks), checks
 
 
@@ -739,7 +752,8 @@ class _Usage(Exception):
     pass
 
 
-def _dispatch(args, trusted, classical, any_verdict, allow_override, require_scope, not_after, policy, tsa=()):
+def _dispatch(args, trusted, classical, any_verdict, allow_override, require_scope, not_after, policy, tsa=(),
+              require_tsa=False):
     if len(args) >= 2 and args[0] == "bundle":
         with open(args[1]) as f:
             return verify_bundle(json.load(f), trusted, any_verdict, allow_override, require_scope, policy)
@@ -748,14 +762,14 @@ def _dispatch(args, trusted, classical, any_verdict, allow_override, require_sco
             anchor = json.load(f)
             if not isinstance(anchor, dict):
                 return False, {"record_is_object": False}
-            return verify_anchor(anchor, e.read(), trusted, tsa, not_after)
+            return verify_anchor(anchor, e.read(), trusted, tsa, not_after, require_tsa)
     if len(args) >= 3 and args[0] == "reanchor-artifact":
         if len(args) != 3 or any_verdict:
             raise _Usage(f"unexpected arguments for reanchor-artifact: {args[3:]}")
         if not classical:
             raise _Usage("no classical key pinned: pass --classical-trust <fingerprint> or set AEGIS_CLASSICAL_TRUSTED_KEYS")
         with open(args[1]) as f, open(args[2], "rb") as a:
-            return verify_reanchor_artifact(json.load(f), a.read(), trusted, classical, not_after, tsa)
+            return verify_reanchor_artifact(json.load(f), a.read(), trusted, classical, not_after, tsa, require_tsa)
     return None, None
 
 
@@ -764,7 +778,7 @@ def main(argv):
     classical = {t.strip().lower() for t in os.environ.get("AEGIS_CLASSICAL_TRUSTED_KEYS", "").split(",") if t.strip()}
     tsa = {t.strip().lower().replace(":", "") for t in os.environ.get("AEGIS_TSA_TRUSTED_CERTS", "").split(",") if t.strip()}
     args, any_verdict, allow_override, require_scope, not_after, i = [], False, False, None, None, 0
-    policy = {}
+    policy, require_tsa = {}, False
     while i < len(argv):
         if argv[i] in ("--min-mutation-score", "--max-equivalent", "--min-mutants", "--base-commit"):
             if i + 1 >= len(argv):
@@ -806,6 +820,8 @@ def main(argv):
             i += 2; continue
         if argv[i] == "--any-verdict":
             any_verdict = True
+        elif argv[i] == "--require-tsa":
+            require_tsa = True
         elif argv[i] == "--allow-scope-override":
             allow_override = True
         else:
@@ -815,8 +831,11 @@ def main(argv):
         print("no trusted signer pinned: pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS"); return 2
     if policy and (not args or args[0] != "bundle"):
         print("policy flags apply to bundles only"); return 2
+    if require_tsa and (not args or args[0] not in ("anchor", "reanchor-artifact")):
+        print("--require-tsa applies to anchor and reanchor-artifact only"); return 2
     try:
-        ok, checks = _dispatch(args, trusted, classical, any_verdict, allow_override, require_scope, not_after, policy, tsa)
+        ok, checks = _dispatch(args, trusted, classical, any_verdict, allow_override, require_scope, not_after, policy, tsa,
+                               require_tsa)
     except _Usage as e:
         print(e); return 2
     except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as e:

@@ -230,8 +230,30 @@ gets no `rfc3161_*` checks and verifies exactly as before.
 
 With `--anchored-not-after <ISO-8601>` (formats 2 and 3), the cutoff is checked against `genTime` + `accuracy`
 (`rfc3161_gen_time_latest`, the latest time the token allows) when the token passes every check above, and against `anchored_at_utc` otherwise; `anchored_not_after_time_source` says which
-(`rfc3161_gen_time` or `signer_clock`). Stripping the token from a record falls back to the signer's clock, so a
-relying party that needs third-party time should require `anchored_not_after_time_source == "rfc3161_gen_time"`.
+(`rfc3161_gen_time` or `signer_clock`).
+
+### Requiring a timestamp (`--require-tsa`)
+
+The `rfc3161` field is unsigned, so anyone can delete it. A stripped record is a valid format 2 or 3 record, and
+by default it verifies on the signer's own clock. This is deliberate, so that records made without `--tsa` keep
+verifying.
+
+A relying party that needs third-party time passes `--require-tsa`. It is accepted by `aegis reanchor verify`, and
+by `aegis-verify.py` for `anchor` and `reanchor-artifact`. With it, the record fails with the check
+`rfc3161_required: false` if:
+
+- it has no token, or
+- its token does not pass every `rfc3161_*` check under a pinned TSA.
+
+`--anchored-not-after` combined with a pinned TSA **implies `--require-tsa`**. A pinned TSA is `--tsa-trust`, or
+`AEGIS_TSA_TRUSTED_CERTS` (environment variable, engine and standalone verifier alike). The reasoning:
+
+- A verifier that pins a TSA and sets a cutoff has said the cutoff rests on third-party time.
+- Without the implication, an attacker who backdates `anchored_at_utc` could strip the token and pass on the
+  self-asserted clock.
+
+A cutoff with no TSA pinned keeps today's behaviour: it checks `anchored_at_utc`, and
+`anchored_not_after_time_source` is `signer_clock`.
 
 The DER parser and token verifier are written for this (no new dependency). They are copied verbatim into
 `tools/aegis-verify.py`, and a test asserts the two copies are identical. Tests issue real tokens from an in-test

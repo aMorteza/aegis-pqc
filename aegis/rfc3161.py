@@ -467,6 +467,12 @@ def rfc3161_apply_cutoff(checks, signer_time, not_after):
         checks["anchored_not_after_cutoff"] = t.tzinfo is not None and c.tzinfo is not None and t <= c
     except Exception:
         checks["anchored_not_after_cutoff"] = False
+
+def rfc3161_apply_required(checks, require, pins, not_after):
+    """--require-tsa, implied by --anchored-not-after with a pinned TSA: a record without a token, or with a token
+    that does not pass every check under a pinned TSA, fails (the token is unsigned, so it can be stripped)."""
+    if require or (not_after is not None and any(pins or ())):
+        checks["rfc3161_required"] = rfc3161_ok(checks)
 # ---- END SHARED RFC3161 ----
 
 

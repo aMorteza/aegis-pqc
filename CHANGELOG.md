@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format follows
   unchanged (no version bump). `aegis reanchor verify` and `tools/aegis-verify.py` (`anchor`, `reanchor-artifact`)
   verify it with a new pinned TSA set (`--tsa-trust <sha256 of the TSA cert DER>`, `AEGIS_TSA_TRUSTED_CERTS`), and
   `--anchored-not-after` prefers the TSA genTime. The standalone `anchor` command now honours `--anchored-not-after`
-  (it was ignored before).
+  (it was ignored before). `--require-tsa` makes a missing or untrusted token fail (`rfc3161_required`); it is implied
+  by `--anchored-not-after` with a pinned TSA, so a stripped token cannot pass on the signer's clock.
 
 ## [0.10.0] - 2026-12-03
 
