@@ -60,6 +60,25 @@ def fingerprint(public_key: bytes) -> str:
     return hashlib.sha3_256(public_key).hexdigest()
 
 
+def unsigned_reason(e: BaseException) -> tuple[str, str]:
+    """(status reason, operator hint) for a signing failure. The hint names the actual fix: a missing key, a
+    missing PQC library and a KMS failure need different actions (qualification finding D)."""
+    name = type(e).__name__
+    if name == "KeyMissing":
+        return "no signing key, run `python -m aegis keygen`", "run `python -m aegis keygen`"
+    if isinstance(e, ImportError):
+        mod = (getattr(e, "name", None) or "").split(".")[0]
+        if mod == "pqcrypto":
+            return "pqcrypto is not installed (`pip install pqcrypto`)", "install pqcrypto: `pip install pqcrypto`"
+        if mod == "boto3":
+            return "boto3 is not installed for AEGIS_SIGNER=kms (`pip install boto3`)", "install boto3 for KMS signing"
+        return f"missing module {mod or 'unknown'}", f"install the missing module {mod or ''}".strip()
+    import os
+    if os.environ.get("AEGIS_SIGNER") == "kms":
+        return f"KMS signing failed ({name})", f"KMS signing failed: {name}; check AEGIS_KMS_KEY_ID and AWS credentials"
+    return f"signing failed ({name})", f"signing failed: {name}"
+
+
 def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, eligibility=None):
     """Build and sign a bundle. mutation_result=None means no migration ran
     (inventory-only scan): the verdict can never be SHIP in that case.
@@ -104,10 +123,10 @@ def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, 
         from .signing import sign_message
         sig = sign_message(signing_message(body))
     except Exception as e:
-        # Never embed local paths or error text in a shareable artifact.
-        reason = "no signing key, run `python -m aegis keygen`" if type(e).__name__ == "KeyMissing" else type(e).__name__
+        # Never embed local paths or error text in a shareable artifact: only a fixed reason and the exception type.
+        reason, hint = unsigned_reason(e)
         sig = {"algorithm": "ML-DSA-65 (FIPS 204)", "status": f"UNSIGNED - {reason}"}
         if verdict == "SHIP":
             # No attestation, no ship: an unsigned bundle can never carry SHIP.
-            body["verdict"] = "HOLD - bundle unsigned (run `python -m aegis keygen`)"
+            body["verdict"] = f"HOLD - bundle unsigned ({hint})"
     return {**body, "signature": sig}

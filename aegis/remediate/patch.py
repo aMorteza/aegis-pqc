@@ -264,12 +264,94 @@ def _git_apply(diff: str, tree: str, check_only: bool) -> list[str]:
     with tempfile.NamedTemporaryFile("w", suffix=".patch", delete=False) as f:
         f.write(diff if diff.endswith("\n") else diff + "\n"); name = f.name
     try:
-        argv = ["git", "apply", "--whitespace=nowarn", "-p1"] + (["--check"] if check_only else []) + [name]
-        r = subprocess.run(argv, cwd=tree, capture_output=True, text=True, timeout=60, check=False,
-                           env={**os.environ, "GIT_CEILING_DIRECTORIES": os.path.dirname(os.path.abspath(tree))})
-        return [] if r.returncode == 0 else [f"git apply failed: {r.stderr.strip()[:500]}"]
+        env = {**os.environ, "GIT_CEILING_DIRECTORIES": os.path.dirname(os.path.abspath(tree))}
+        base = ["git", "apply", "--whitespace=nowarn", "-p1"] + (["--check"] if check_only else [])
+        r = subprocess.run(base + [name], cwd=tree, capture_output=True, text=True, timeout=60, check=False, env=env)
+        if r.returncode == 0:
+            return []
+        # Fallback: --recount recomputes hunk line counts from the hunk body, so a miscounted @@ header (a common
+        # model error) does not fail an otherwise exact patch. Context and removed lines must still match. Not the
+        # first try because git rejects some new-file hunks under --recount.
+        r2 = subprocess.run(base[:3] + ["--recount"] + base[3:] + [name], cwd=tree, capture_output=True, text=True,
+                            timeout=60, check=False, env=env)
+        if r2.returncode == 0:
+            return []
+        return [f"git apply failed: {r.stderr.strip()[:500]}"] + diagnose_apply_failure(diff, tree, r.stderr)
     finally:
         os.unlink(name)
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+MAX_DIAG = 3500
+
+
+def _hunks(diff: str) -> dict[str, list[tuple[int, list[str]]]]:
+    """{path: [(old_start, hunk body lines), ...]} from a unified diff."""
+    out: dict[str, list] = {}
+    path, cur = None, None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = _strip(line[4:].strip().split("\t")[0]); cur = None
+        elif line.startswith("--- "):
+            cur = None
+        elif path and (m := _HUNK.match(line)):
+            cur = []; out.setdefault(path, []).append((int(m.group(1)), cur))
+        elif cur is not None and line[:1] in (" ", "-", "+", "\\"):
+            cur.append(line)
+        elif cur is not None and line == "":
+            cur.append(" ")  # a blank context line whose leading space was stripped
+    return out
+
+
+def diagnose_apply_failure(diff: str, tree: str, stderr: str) -> list[str]:
+    """Actionable feedback for a rejected hunk (qualification finding C): what the hunk expected at that line,
+    what the file actually has there, where the expected lines really are, and missing-context warnings."""
+    notes, hunks = [], _hunks(diff)
+    for m in re.finditer(r"patch failed: (.+?):(\d+)", stderr):
+        path, start = m.group(1), int(m.group(2))
+        cand = [h for h in hunks.get(path, []) if h[0] == start] or hunks.get(path, [])[:1]
+        if not cand:
+            continue
+        body = cand[0][1]
+        expected = [x[1:] for x in body if x[:1] in (" ", "-")]
+        try:
+            with open(os.path.join(tree, path), encoding="utf-8", errors="replace") as fh:
+                actual = fh.read().splitlines()
+        except OSError:
+            notes.append(f"{path}: the file does not exist in the tree; create it with a `--- /dev/null` hunk instead.")
+            continue
+        msg = [f"{path}, hunk at line {start}:"]
+        if body and body[-1][:1] in ("+", "-"):
+            msg.append("  the hunk ends without trailing context lines; end every hunk with 1-3 unchanged lines "
+                       "copied exactly from the file, or git anchors it to the end of the file.")
+        if body and body[0][:1] in ("+", "-") and start > 1:
+            msg.append("  the hunk starts without leading context lines; begin it with 1-3 unchanged lines.")
+        if not expected:
+            msg.append("  the hunk has no context or removed lines, so git cannot locate it.")
+        else:
+            n = len(expected)
+            found = [i + 1 for i in range(len(actual) - n + 1) if actual[i:i + n] == expected]
+            if found and start not in found:
+                msg.append(f"  its context and removed lines match the file at line {found[0]}, not {start}: "
+                           "fix the @@ line numbers.")
+            elif not found:
+                base = start - 1
+                for k, exp in enumerate(expected):
+                    got = actual[base + k] if 0 <= base + k < len(actual) else "<end of file>"
+                    if got != exp:
+                        msg.append(f"  line {start + k} differs. Your hunk has:\n    {exp!r}\n  the file has:\n    {got!r}")
+                        stripped = [i + 1 for i, a in enumerate(actual) if a.strip() == exp.strip() and exp.strip()]
+                        if stripped and actual[stripped[0] - 1] != exp:
+                            msg.append(f"  (the same text with different whitespace/indentation is at line {stripped[0]})")
+                        break
+                lo, hi = max(0, base - 2), min(len(actual), base + n + 2)
+                msg.append(f"  the file at lines {lo + 1}-{hi} is:\n" +
+                           "\n".join(f"    {i + 1:>5} | {actual[i]}" for i in range(lo, hi)))
+        notes.append("\n".join(msg))
+    text = "\n".join(notes)
+    if len(text) > MAX_DIAG:
+        text = text[:MAX_DIAG] + "\n  ... (truncated)"
+    return [text] if text else []
 
 
 def apply(diff: str, item: WorkItem, proposal: dict, tree: str) -> ApplyResult:
