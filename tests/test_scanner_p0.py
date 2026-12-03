@@ -153,14 +153,14 @@ def test_every_finding_has_confidence_and_tests_do_not_rank(tmp_path):
 
 def test_policy_and_scope_hashes_pinned():
     """Policy hashes change only with a deliberate precondition change (P1 item 6 added anchor_evidence and
-    min_confidence); scope hashes are unchanged."""
+    min_confidence; the guard-free Python seeds changed the Python ones); scope hashes are unchanged."""
     from aegis import scope
     from aegis.remediate.workitems import POLICIES, policy_sha3
     got = {(p.id, lang): policy_sha3(p, lang)[:16] for p in POLICIES for lang in p.languages}
     assert got == {("ED25519 -> HYBRID-ED25519-MLDSA65", "Go"): "8d091a797c4b209e",
-                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Python"): "6b63eca2465bb50a",
+                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Python"): "4fc13ffd6553f61a",
                    ("ED25519 -> HYBRID-ED25519-MLDSA65", "Rust"): "fa306b538b0f1ce9",
-                   ("X25519 -> HYBRID-X25519-MLKEM768", "Python"): "23efc1418ec31ccd"}
+                   ("X25519 -> HYBRID-X25519-MLKEM768", "Python"): "1851510b3bb31e71"}
     assert scope.load().sha3.startswith("704b6be44accb9ae")
     assert scope.load(scope.QUALIFICATION_SCOPE).sha3.startswith("9bd27be5e842334a")
 
