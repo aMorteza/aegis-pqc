@@ -8,23 +8,32 @@
 
 | View | Findings | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|---|
-| inventory | 222 | 127 | 95 | 124 | 0.57 | 0.51 |
-| confirmed | 138 | 122 | 16 | 129 | 0.88 | 0.49 |
+| inventory | 304 | 209 | 95 | 42 | 0.69 | 0.83 |
+| confirmed | 224 | 208 | 16 | 43 | 0.93 | 0.83 |
 
-Per rule, confirmed view:
+**Held-out corpus** `bench/scanner-heldout` (digest `b2fc3bc1889d76cf`), 337 labelled positives, written by a separate agent without access to the development corpus or the scanner source (see its README). The development corpus above is the one detectors are tuned against; the held-out numbers are the independent ones.
+
+| View | Findings | TP | FP | FN | Precision | Recall |
+|---|---|---|---|---|---|---|
+| inventory (held-out) | 325 | 282 | 43 | 55 | 0.87 | 0.84 |
+| confirmed (held-out) | 295 | 278 | 17 | 59 | 0.94 | 0.82 |
+
+Findings on lines the labeller marked `null` (unsure: HS256 calls, multi-purpose manifests, algorithm names known only from a variable's type) are excluded from scoring: 54 (inventory) and 44 (confirmed). Counting every one of them as a false positive, the confirmed precision lower bound is 0.82.
+
+Per rule, confirmed view (development corpus):
 
 | Rule | Findings | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|---|
-| AES_WEAK_ECB | 5 | 4 | 1 | 8 | 0.80 | 0.33 |
-| DSA_DH | 2 | 2 | 0 | 11 | 1.00 | 0.15 |
-| ECDH_X25519 | 9 | 9 | 0 | 11 | 1.00 | 0.45 |
-| ECDSA | 13 | 13 | 0 | 7 | 1.00 | 0.65 |
-| ED25519 | 23 | 19 | 4 | 6 | 0.83 | 0.76 |
-| JWT_CLASSICAL | 25 | 22 | 3 | 11 | 0.88 | 0.67 |
-| RSA_KEYGEN | 11 | 10 | 1 | 35 | 0.91 | 0.22 |
-| SHA1_MD5 | 4 | 4 | 0 | 21 | 1.00 | 0.16 |
-| TLS_CLASSICAL | 27 | 21 | 6 | 15 | 0.78 | 0.58 |
-| X509 | 19 | 18 | 1 | 4 | 0.95 | 0.82 |
+| AES_WEAK_ECB | 12 | 11 | 1 | 1 | 0.92 | 0.92 |
+| DSA_DH | 12 | 12 | 0 | 1 | 1.00 | 0.92 |
+| ECDH_X25519 | 16 | 16 | 0 | 4 | 1.00 | 0.80 |
+| ECDSA | 18 | 18 | 0 | 2 | 1.00 | 0.90 |
+| ED25519 | 26 | 22 | 4 | 3 | 0.85 | 0.88 |
+| JWT_CLASSICAL | 33 | 30 | 3 | 3 | 0.91 | 0.91 |
+| RSA_KEYGEN | 30 | 29 | 1 | 16 | 0.97 | 0.64 |
+| SHA1_MD5 | 23 | 23 | 0 | 2 | 1.00 | 0.92 |
+| TLS_CLASSICAL | 33 | 27 | 6 | 9 | 0.82 | 0.75 |
+| X509 | 21 | 20 | 1 | 2 | 0.95 | 0.91 |
 
 ## Remediation: reference replay over the qualification fixtures
 

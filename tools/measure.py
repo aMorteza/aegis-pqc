@@ -30,6 +30,13 @@ def scanner_numbers() -> dict:
         out[view] = {"overall": {k: r["overall"][k] for k in KEYS + ("positives",)},
                      "per_rule": {rule: {k: v[k] for k in KEYS} for rule, v in sorted(r["per_rule"].items())}}
     out["corpus_digest"] = r["corpus_digest"]
+    held = os.path.join(ROOT, "bench", "scanner-heldout")
+    if os.path.isdir(held):
+        out["heldout"] = {}
+        for view, spec in (("inventory", "aegis.scanner:scan_path"), ("confirmed", "aegis.scanner:scan_confirmed")):
+            h = bench(held, spec)
+            out["heldout"][view] = {k: h["overall"][k] for k in KEYS + ("positives", "ignored")}
+        out["heldout"]["corpus_digest"] = h["corpus_digest"]
     return out
 
 
@@ -80,7 +87,23 @@ def render(m: dict) -> str:
     for view in ("inventory", "confirmed"):
         o = s[view]["overall"]
         out.append(f"| {view} | {o['findings']} | {o['tp']} | {o['fp']} | {o['fn']} | {_f(o['precision'])} | {_f(o['recall'])} |")
-    out += ["", "Per rule, confirmed view:", "", "| Rule | Findings | TP | FP | FN | Precision | Recall |",
+    if "heldout" in s:
+        hd = s["heldout"]
+        out += ["", f"**Held-out corpus** `bench/scanner-heldout` (digest `{hd['corpus_digest'][:16]}`), "
+                f"{hd['inventory']['positives']} labelled positives, written by a separate agent without access to the "
+                "development corpus or the scanner source (see its README). The development corpus above is the one "
+                "detectors are tuned against; the held-out numbers are the independent ones.", "",
+                "| View | Findings | TP | FP | FN | Precision | Recall |", "|---|---|---|---|---|---|---|"]
+        for view in ("inventory", "confirmed"):
+            o = hd[view]
+            out.append(f"| {view} (held-out) | {o['findings']} | {o['tp']} | {o['fp']} | {o['fn']} | {_f(o['precision'])} | {_f(o['recall'])} |")
+        c = hd["confirmed"]
+        worst = c["tp"] / (c["tp"] + c["fp"] + c["ignored"]) if c["tp"] + c["fp"] + c["ignored"] else None
+        out += ["", f"Findings on lines the labeller marked `null` (unsure: HS256 calls, multi-purpose manifests, "
+                f"algorithm names known only from a variable's type) are excluded from scoring: {hd['inventory']['ignored']} "
+                f"(inventory) and {c['ignored']} (confirmed). Counting every one of them as a false positive, the confirmed "
+                f"precision lower bound is {_f(round(worst, 2) if worst is not None else None)}."]
+    out += ["", "Per rule, confirmed view (development corpus):", "", "| Rule | Findings | TP | FP | FN | Precision | Recall |",
             "|---|---|---|---|---|---|---|"]
     for rule, o in s["confirmed"]["per_rule"].items():
         out.append(f"| {rule} | {o['findings']} | {o['tp']} | {o['fp']} | {o['fn']} | {_f(o['precision'])} | {_f(o['recall'])} |")

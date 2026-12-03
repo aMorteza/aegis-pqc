@@ -296,8 +296,11 @@ def finding_id(rule_id: str, path: str, symbol: str, text: str, ordinal: int = 0
 def is_test_path(path: str) -> bool:
     parts = path.replace("\\", "/").split("/")
     name = parts[-1]
-    return ("tests" in parts[:-1] or "test" in parts[:-1] or name.startswith("test_")
-            or name.endswith(("_test.py", "_test.go")))
+    # Directory conventions: tests/, test/ (incl. Java src/test/), Go testdata/ (ignored by the go tool),
+    # JS __tests__/; file conventions: test_*.py, *_test.py, *_test.go, *.test.* / *.spec.* (JS/TS).
+    return (bool({"tests", "test", "testdata", "__tests__"} & set(parts[:-1])) or name.startswith("test_")
+            or name.endswith(("_test.py", "_test.go"))
+            or re.search(r"\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$", name) is not None)
 
 
 # ------------------------------------------------------------------ lexing: per-char class c(ode) #(comment) s(tring)
@@ -529,13 +532,16 @@ def annotate(root: str, findings: list, rule_regex: dict, cache: dict | None = N
             ordinal = seen.get(key, 0); seen[key] = ordinal + 1
             args = argmask[ln - 1] if argmask is not None and 0 < ln <= len(argmask) else frozenset()
             evidence, flags = _line_evidence(f, line, row, rule_regex.get(f["rule"]), args)
+            if f.get("ts_resolved"):  # the binding pass resolved this rule's API in code on this line
+                evidence = sorted(set(evidence) | {"ast_call_resolved", "code"})
+                flags = [x for x in flags if x not in ("comment", "string_literal", "unresolved_import")]
             if is_test_path(path):
                 flags = flags + ["test"]
             if f["rule"] in HYBRID_RULES and "comment" not in flags and is_already_hybrid(symbol, pq):
                 flags = flags + ["already_hybrid"]
             if _wire_match(line, row, rule_regex.get(f["rule"])):
                 flags = flags + ["wire_identifier"]
-            if f.get("source") == "ast" or import_resolved(f["rule"], modules):
+            if f.get("source") == "ast" or f.get("ts_resolved") or import_resolved(f["rule"], modules):
                 evidence = sorted(set(evidence) | {"import_resolved"})
             elif "comment" not in flags:
                 flags = flags + ["unresolved_import"]
