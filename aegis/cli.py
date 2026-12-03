@@ -297,6 +297,13 @@ def _provider_args(ap):
                     "the repository can never choose it). Default: PyPI")
     ap.add_argument("--deps-cache", default=None, help="dependency cache root (default: $AEGIS_DEPS_CACHE or ~/.cache/aegis/deps)")
     ap.add_argument("--no-resolve-deps", action="store_true", help="skip the dependency-resolve phase")
+    ap.add_argument("--deps-max-resolve-gib", type=float, default=2.0,
+                    help="hard size cap for one dependency resolve; over it the run HOLDs (default 2)")
+    ap.add_argument("--deps-cache-max-gib", type=float, default=20.0,
+                    help="LRU-evict the dependency cache above this total (default 20)")
+    ap.add_argument("--egress-host", action="append", default=[],
+                    help="extra host the resolve phase may reach (the index host, and for PyPI "
+                         "files.pythonhosted.org, are always allowed)")
     ap.add_argument("--require-locked-deps", action="store_true",
                     help="HOLD unless the repository's dependencies are hash-locked")
     ap.add_argument("--attempts", type=int, default=4)
@@ -320,7 +327,9 @@ def _make_port(a):
 def _deps_opts(a):
     from .deps import DEFAULT_INDEX
     return {"deps_cache": a.deps_cache, "index_url": a.index_url or DEFAULT_INDEX, "resolve_deps": not a.no_resolve_deps,
-            "require_locked": a.require_locked_deps}
+            "require_locked": a.require_locked_deps,
+            "deps_max_resolve_bytes": int(a.deps_max_resolve_gib * 1024 ** 3),
+            "deps_cache_max_bytes": int(a.deps_cache_max_gib * 1024 ** 3), "egress_hosts": a.egress_host}
 
 
 def remediate_cmd(argv):

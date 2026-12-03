@@ -168,6 +168,9 @@ Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
      - Sources: `uv.lock`, `poetry.lock`, `requirements*.txt`, static `pyproject.toml` dependencies.
      - Only the generated requirements file is mounted. Repository code never runs, and only wheels are installed.
      - Packages come from the index set by `--index-url` (default PyPI). The repository cannot choose an index.
+     - The container sits on an isolated network. Its only way out is an allowlisting proxy to the index hosts (default `pypi.org`, `files.pythonhosted.org`; add more with `--egress-host`).
+     - A resolve over `--deps-max-resolve-gib` (default 2) HOLDs. The cache is LRU-evicted above `--deps-cache-max-gib` (default 20), and entries in use are never evicted.
+     - A dependency with no wheel (sdist-only) HOLDs, and the reason names it.
      - `--require-hashes` is used when the lock has hashes.
   2. **Test** (`--network none`): runs against the cache, mounted read-only.
 

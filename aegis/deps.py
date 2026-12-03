@@ -43,6 +43,10 @@ from .attest import canonical_json
 
 RESOLVER_VERSION = "1"
 DEFAULT_INDEX = "https://pypi.org/simple"
+PYPI_FILES_HOST = "files.pythonhosted.org"
+GIB = 1024 ** 3
+DEFAULT_RESOLVE_MAX_BYTES = 2 * GIB   # decision 7: hard cap per resolve
+DEFAULT_CACHE_MAX_BYTES = 20 * GIB    # decision 7: LRU-evict the cache above this total
 PIP_FLAGS = ("--isolated", "--no-input", "--disable-pip-version-check", "--no-cache-dir", "--progress-bar", "off",
              "--only-binary=:all:")
 HASHED_FLAGS = ("--require-hashes", "--no-deps")  # complete lock files only
@@ -109,6 +113,13 @@ class ResolvedDeps:
     image_id: str
     cached: bool = False
     extra: dict = field(default_factory=dict)
+    lock: object = field(default=None, repr=False, compare=False)  # shared lock: the entry is in use
+
+    def release(self):
+        """Drop the in-use lock so the entry may be evicted. Call when the run that uses it is over."""
+        if self.lock is not None:
+            _unlock(self.lock)
+            self.lock = None
 
     def record(self) -> dict:
         return {"status": "resolved", "cached": self.cached, "mode": self.plan.mode, "sources": list(self.plan.sources),
@@ -455,23 +466,179 @@ def default_cache_root() -> str:
     return os.environ.get("AEGIS_DEPS_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "aegis", "deps")
 
 
+# --------------------------------------------------------------------------- cache: locks, size, eviction
+
+try:
+    import fcntl
+except ImportError:  # no flock (Windows): entries are never evicted, which is safe
+    fcntl = None
+
+LOCK_FILE = ".lock"   # flock target; its mtime is the entry's last use (LRU order)
+
+
+def _lock(cdir: str, exclusive: bool = False, block: bool = True):
+    """Open and flock <cdir>/.lock. Returns the fd, or None if the entry is gone or (non-blocking) busy."""
+    try:
+        fd = os.open(os.path.join(cdir, LOCK_FILE), os.O_RDONLY)
+    except OSError:
+        return None
+    if fcntl is None:
+        if exclusive:
+            os.close(fd)
+            return None
+        return fd
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | (0 if block else fcntl.LOCK_NB))
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _unlock(fd):
+    try:
+        os.close(fd)  # closing the descriptor releases the flock
+    except OSError:
+        pass
+
+
+def tree_size(root: str) -> int:
+    """Bytes on disk under root (lstat sizes; files vanishing mid-walk are ignored)."""
+    total = 0
+    for d, dirs, files in os.walk(root):
+        for f in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]:
+            try:
+                total += os.lstat(os.path.join(d, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _fmt(n: int) -> str:
+    return f"{n / GIB:.2f} GiB" if n >= GIB / 10 else f"{n / 1024 ** 2:.1f} MiB"
+
+
+def _take_entry(cache_root: str, cdir: str) -> bool:
+    """Remove an entry, but only if no run holds it (exclusive non-blocking lock). False if it is in use."""
+    if not os.path.exists(os.path.join(cdir, LOCK_FILE)):
+        if os.path.exists(cdir):  # pre-quota entry or a broken one without a lock file
+            shutil.rmtree(cdir, ignore_errors=True)
+        return True
+    fd = _lock(cdir, exclusive=True, block=False)
+    if fd is None:
+        return not os.path.exists(cdir)
+    try:
+        grave = os.path.join(cache_root, f".evict-{secrets.token_hex(8)}")
+        os.rename(cdir, grave)
+    finally:
+        _unlock(fd)
+    shutil.rmtree(grave, ignore_errors=True)
+    return True
+
+
+def evict(cache_root: str, max_total_bytes: int, keep: frozenset = frozenset()) -> list[str]:
+    """LRU eviction: while the cache is above max_total_bytes, remove the least recently used entries that no
+    running job holds (entries in `keep` or under a shared lock are skipped). Returns the evicted keys."""
+    entries = []
+    for name in os.listdir(cache_root):
+        cdir = os.path.join(cache_root, name)
+        if name.startswith(".evict-"):
+            shutil.rmtree(cdir, ignore_errors=True)
+            continue
+        if name.startswith(".") or not os.path.isdir(cdir):
+            continue
+        try:
+            with open(os.path.join(cdir, "resolved.json")) as fh:
+                size = int(json.load(fh).get("size_bytes") or 0) or tree_size(cdir)
+        except (OSError, ValueError):
+            size = tree_size(cdir)
+        try:
+            used = os.stat(os.path.join(cdir, LOCK_FILE)).st_mtime
+        except OSError:
+            used = 0.0
+        entries.append((used, name, size))
+    total = sum(e[2] for e in entries)
+    evicted = []
+    for used, name, size in sorted(entries):
+        if total <= max_total_bytes:
+            break
+        if name in keep:
+            continue
+        if _take_entry(cache_root, os.path.join(cache_root, name)):
+            evicted.append(name)
+            total -= size
+    return evicted
+
+
 def _load_cached(plan: DepPlan, cdir: str, key: str, index_url: str, image_id: str) -> ResolvedDeps | None:
+    fd = _lock(cdir)  # shared: marks the entry in use before it is checked, so it cannot be evicted under us
+    if fd is None:
+        return None
     meta = os.path.join(cdir, "resolved.json")
     site = os.path.join(cdir, "site")
-    if not (os.path.isfile(meta) and os.path.isdir(site)):
-        return None
-    with open(meta) as fh:
-        m = json.load(fh)
-    if m.get("cache_key") != key or site_tree_sha3(site) != m.get("site_tree_sha3") \
-            or resolved_set_sha3(m.get("packages", [])) != m.get("resolved_sha3"):
-        return None  # tampered or partial: re-resolve
+    try:
+        with open(meta) as fh:
+            m = json.load(fh)
+        ok = (os.path.isdir(site) and m.get("cache_key") == key and site_tree_sha3(site) == m.get("site_tree_sha3")
+              and resolved_set_sha3(m.get("packages", [])) == m.get("resolved_sha3"))
+    except (OSError, ValueError):
+        ok = False
+    if not ok:
+        _unlock(fd)
+        return None  # corrupted or partial: re-resolve
+    try:
+        os.utime(os.path.join(cdir, LOCK_FILE))  # last use, for LRU
+    except OSError:
+        pass
     return ResolvedDeps(plan, site, m["packages"], m["resolved_sha3"], m["site_tree_sha3"], key,
-                        redact_url(index_url), image_id, cached=True)
+                        redact_url(index_url), image_id, cached=True, lock=fd)
 
 
-def resolve(plan: DepPlan, runner, cache_root: str | None = None, index_url: str = DEFAULT_INDEX) -> ResolvedDeps:
+# --------------------------------------------------------------------------- phase (a)
+
+def egress_hosts(index_url: str, extra=()) -> list[str]:
+    """Hosts the resolve container may reach (decision 6): the index host, PyPI's file host when the index is
+    PyPI, and any operator-configured extras."""
+    host = (urlsplit(index_url).hostname or "").lower()
+    hosts = {host} if host else set()
+    if host == "pypi.org":
+        hosts.add(PYPI_FILES_HOST)
+    hosts |= {h.strip().lower() for h in extra if h and h.strip()}
+    return sorted(hosts)
+
+
+_NO_WHEEL = re.compile(r"(?:Could not find a version that satisfies the requirement|No matching distribution found for)"
+                       r"\s+([^\s(]+)")
+
+
+def failure_reason(r, index_url: str, allow_hosts=(), over_cap: str | None = None) -> str:
+    """One clear HOLD reason from a failed resolve."""
+    if over_cap:
+        return over_cap
+    text = _redact_text((r.stdout + "\n" + r.stderr).strip(), index_url)
+    denied = sorted({ln.split()[2] for ln in text.splitlines() if ln.startswith("[egress] DENY ") and len(ln.split()) > 2})
+    if denied:
+        return (f"egress denied: the resolve tried to reach {', '.join(denied)}; only "
+                f"{', '.join(allow_hosts) or 'the index'} is allowed")
+    if r.timed_out:
+        return "timed out"
+    m = _NO_WHEEL.search(text)
+    if m:
+        return (f"no wheel available for '{m.group(1)}': sdist-only dependencies are not built (decision 5), "
+                "or the package/version is not on the index")
+    err = [ln for ln in text.splitlines() if "ERROR" in ln or "error" in ln.lower()]
+    return (err[-1] if err else text[-300:] or f"exit {r.returncode}")[:500]
+
+
+def resolve(plan: DepPlan, runner, cache_root: str | None = None, index_url: str = DEFAULT_INDEX,
+            max_bytes: int = DEFAULT_RESOLVE_MAX_BYTES, cache_max_bytes: int = DEFAULT_CACHE_MAX_BYTES,
+            extra_hosts=()) -> ResolvedDeps:
     """Phase (a). Reuses <cache_root>/<key> when present and intact; otherwise installs with network into a fresh
-    staging directory (only the generated requirements are mounted) and renames it into the cache."""
+    staging directory (only the generated requirements are mounted) and renames it into the cache.
+
+    The returned entry is held under a shared lock until `.release()`, so eviction never removes it while in use.
+    A resolve that grows past max_bytes is killed and fails; after a new entry is written, the cache is
+    LRU-evicted down to cache_max_bytes."""
     cache_root = os.path.abspath(cache_root or default_cache_root())
     os.makedirs(cache_root, exist_ok=True)
     image_id = runner.image_id()
@@ -480,48 +647,71 @@ def resolve(plan: DepPlan, runner, cache_root: str | None = None, index_url: str
     hit = _load_cached(plan, cdir, key, index_url, image_id)
     if hit:
         return hit
-    if os.path.exists(cdir):
-        shutil.rmtree(cdir)
+    if os.path.exists(cdir) and not _take_entry(cache_root, cdir):
+        raise ResolveError("the cached dependency entry is damaged and another run is using it; retry later")
+    hosts = egress_hosts(index_url, extra_hosts)
+    if getattr(runner, "backend", None) == "docker" and urlsplit(index_url).scheme != "https":
+        raise ResolveError(f"the package index must be https for an egress-restricted resolve: {redact_url(index_url)}")
     staging = os.path.join(cache_root, f".staging-{secrets.token_hex(8)}")
+    lock_fd = None
     try:
         for sub in ("in", "site", "tmp"):
             os.makedirs(os.path.join(staging, sub))
+        with open(os.path.join(staging, LOCK_FILE), "w"):
+            pass
         with open(os.path.join(staging, "in", "requirements.txt"), "w") as fh:
             fh.write(plan.requirements)
         if plan.constraints:
             with open(os.path.join(staging, "in", "constraints.txt"), "w") as fh:
                 fh.write(plan.constraints)
+        seen = {}
+
+        def watchdog():
+            size = tree_size(staging)
+            if size > max_bytes:
+                seen["over"] = (f"dependency set exceeds the per-resolve cap of {_fmt(max_bytes)} "
+                                f"(reached {_fmt(size)}); raise it with --deps-max-resolve-gib")
+                return seen["over"]
+            return None
         try:
-            r = runner.resolve(staging, pip_argv(plan, index_url))
+            r = runner.resolve(staging, pip_argv(plan, index_url), allow_hosts=hosts, watchdog=watchdog)
         except OSError as e:
             raise ResolveError(f"resolve phase could not start ({type(e).__name__})") from None
-        if not r.passed:
-            tail = _redact_text((r.stdout + "\n" + r.stderr).strip(), index_url)
-            err = [ln for ln in tail.splitlines() if "ERROR" in ln or "error" in ln.lower()]
-            why = "timed out" if r.timed_out else (err[-1] if err else tail[-300:] or f"exit {r.returncode}")
-            raise ResolveError(why[:500])
+        if not r.passed or seen.get("over"):
+            raise ResolveError(failure_reason(r, index_url, hosts, seen.get("over")))
         report = os.path.join(staging, "report.json")
         if not os.path.isfile(report):
             raise ResolveError("pip produced no installation report")
         packages = _packages_from_report(report)
         shutil.rmtree(os.path.join(staging, "tmp"), ignore_errors=True)
+        size = tree_size(staging)
+        if size > max_bytes:
+            raise ResolveError(f"dependency set exceeds the per-resolve cap of {_fmt(max_bytes)} (reached {_fmt(size)})")
         site = os.path.join(staging, "site")
         meta = {"cache_key": key, "packages": packages, "resolved_sha3": resolved_set_sha3(packages),
                 "site_tree_sha3": site_tree_sha3(site), "mode": plan.mode, "sources": list(plan.sources),
-                "manifest_sha3": plan.manifest_sha3, "index_url": redact_url(index_url), "image_id": image_id}
+                "manifest_sha3": plan.manifest_sha3, "index_url": redact_url(index_url), "image_id": image_id,
+                "size_bytes": size, "egress_hosts": hosts}
         with open(os.path.join(staging, "resolved.json"), "w") as fh:
             json.dump(meta, fh, indent=2)
+        lock_fd = _lock(staging)  # held across the rename: the new entry is in use from the start
         try:
             os.rename(staging, cdir)
         except OSError:  # a concurrent run won the race: use its result
+            _unlock(lock_fd); lock_fd = None
             shutil.rmtree(staging, ignore_errors=True)
             hit = _load_cached(plan, cdir, key, index_url, image_id)
             if hit:
                 return hit
             raise ResolveError("dependency cache entry could not be written") from None
-        return ResolvedDeps(plan, os.path.join(cdir, "site"), packages, meta["resolved_sha3"], meta["site_tree_sha3"],
-                            key, redact_url(index_url), image_id)
+        out = ResolvedDeps(plan, os.path.join(cdir, "site"), packages, meta["resolved_sha3"], meta["site_tree_sha3"],
+                           key, redact_url(index_url), image_id, lock=lock_fd)
+        lock_fd = None
+        out.extra["evicted"] = evict(cache_root, cache_max_bytes, keep=frozenset({key}))
+        return out
     finally:
+        if lock_fd is not None:
+            _unlock(lock_fd)
         if os.path.exists(staging):
             shutil.rmtree(staging, ignore_errors=True)
 
