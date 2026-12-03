@@ -36,7 +36,7 @@ Remediation runs tests in the Docker sandbox, so Docker must be available. The s
 | `aegis_plan(path)` | Work items and their eligibility under the pilot scope, attempts used, and why other findings are not planned |
 | `aegis_context(path, work_item)` | The task, files, allowed paths and dependencies, a seed example, the patch and tests JSON schemas, and the requirements the gate enforces |
 | `aegis_qualify_patch(path, work_item, diff, test_files, rationale, ...)` | Applies the agent's unified diff with the guarded applier, runs the existing and new tests in the sandbox and the mutation gate, and signs. Returns SHIP with the attestation path, or HOLD with deterministic feedback to revise |
-| `aegis_verify(record, trusted)` | Verifies a signed record or bundle against pinned signer fingerprints (required) |
+| `aegis_verify(record, trusted)` | Verifies a signed record or bundle against pinned signer fingerprints (required): the signature and pin, plus the inventory, plan and Merkle hashes recomputed from a run record. Eligibility and policy flags: the standalone `tools/aegis-verify.py` |
 | `aegis_explain_hold(verdict)` | What a HOLD verdict means and what to do |
 
 A typical loop: `aegis_scan` → `aegis_plan` → `aegis_context` → write the diff and tests → `aegis_qualify_patch` → on
@@ -49,10 +49,16 @@ HOLD, read `feedback` and resubmit → on SHIP, apply the same diff to the repos
 - **The agent cannot weaken verification.** No tool argument skips the mutation gate, enables network in the sandbox,
   swaps or overrides the scope, marks mutants equivalent, or verifies without a pinned key. `--sandbox none` exists
   only as an operator flag on the server command line (`--allow-unsandboxed` required), never as a tool argument.
+- **The baseline is the committed tree.** The agent can edit the workspace, so in a git repository
+  `aegis_qualify_patch` HOLDs while there are uncommitted changes (outside `.aegis/`), without using an attempt:
+  edited or weakened existing tests can never become the baseline. Outside git, the directory is used as it is.
 - **Workspace confinement.** Every path argument is resolved (symlinks included) and must stay inside `--workspace`
-  (default: the current directory). Run artifacts go to `<workspace>/.aegis/mcp/`.
+  (default: the current directory). Run artifacts go to `<workspace>/.aegis/mcp/`, which is never copied into a run,
+  scanned or test-discovered.
 - **Budget.** Patch attempts are counted per work item across calls (`--max-attempts`, default 4) in
-  `$AEGIS_HOME/mcp-budgets.json`, outside the workspace. An operator resets with `aegis mcp --reset-budgets`.
+  `$AEGIS_HOME/mcp-budgets.json`, outside the workspace. An ineligible item, a dirty tree, or a HOLD before the patch
+  phase (failing baseline tests, dependency or sandbox errors) does not use an attempt. An operator resets with
+  `aegis mcp --reset-budgets`.
 - **Provenance.** The submitted patch, tests and PR text are recorded as signed inference leaves (bundle 1.1+) with
   provider `mcp-agent` and the agent name the client reports (self-reported, so treat it as a label, not identity).
 - **The signing key stays where it is** (key file or KMS). The agent never sees it; a HOLD is signed as a HOLD.

@@ -90,6 +90,17 @@ class Budget:
         os.replace(tmp, self.path)
         return d[k]
 
+    def refund(self, repo: str, work_item: str) -> None:
+        d = self._load()
+        k = self.key(repo, work_item)
+        if d.get(k, 0) > 0:
+            d[k] -= 1
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, self.path)
+
     def reset(self) -> None:
         try:
             os.remove(self.path)
@@ -230,9 +241,11 @@ class AegisTools:
                       api_preserved: bool = True, covers: dict | None = None, pr_title: str = "",
                       pr_summary: str = "", agent: str = "unknown-agent") -> dict:
         from .remediate.orchestrator import Budgets, Orchestrator
-        from .sandbox import SandboxRunner
         repo = self.ws.resolve(path)
         w = self._work_item(repo, work_item)
+        pre = self._preflight(repo, w)
+        if pre:
+            return {"work_item": w.id, "verdict": pre, "attempt": None, "detail": "no attempt was used"}
         if self.budget.used(repo, w.id) >= self.budget.max:
             return {"work_item": w.id, "verdict": "HOLD - budget",
                     "detail": f"{self.budget.max} attempts used for this work item; an operator can reset budgets "
@@ -252,14 +265,18 @@ class AegisTools:
               "new_dependencies": patch["new_dependencies"]}
         port = AgentPort(str(agent)[:100] or "unknown-agent", patch, tests, pr)
         out = os.path.join(self.out_root, "runs", f"{w.id}-{attempt:02d}")
-        o = Orchestrator(port, SandboxRunner(backend=self.sandbox_backend, image=self.image),
+        o = Orchestrator(port, self._runner(),
                          Budgets(patch_attempts=2, test_attempts=2), allow_unsandboxed=self.allow_unsandboxed)
         rec = o.run(repo, out, only={w.id})
         it = next(i for i in rec["items"] if i["id"] == w.id)
         verdict = it["verdict"] or it["state"]
+        states = [t.get("state") for t in it.get("transitions", [])]
+        if "PATCH_PROPOSED" not in states:  # preflight/infrastructure HOLD (baseline tests, deps, sandbox): no attempt
+            self.budget.refund(repo, w.id)
+            attempt -= 1
         res = {"work_item": w.id, "verdict": verdict, "shipped": verdict == "SHIP", "attempt": attempt,
                "attempts_max": self.budget.max, "run_record": self.ws.rel(os.path.join(out, "remediation-run.json")),
-               "states": [t.get("state") for t in it.get("transitions", [])]}
+               "states": states}
         fb = port.feedback.get("propose_patch") or port.feedback.get("propose_tests")
         if fb:
             res["feedback"] = fb[:6000]
@@ -288,10 +305,28 @@ class AegisTools:
         except (OSError, ValueError) as e:
             return {"ok": False, "detail": f"cannot read record: {type(e).__name__}"}
         b = data.get("bundle", data) if isinstance(data, dict) else {}
-        ok, msg = verify_bundle(b if isinstance(b, dict) else {}, [str(t) for t in trusted])
-        return {"ok": ok, "detail": msg, "verdict": b.get("verdict") if isinstance(b, dict) else None,
-                "bundle_version": b.get("bundle_version") if isinstance(b, dict) else None,
-                "note": "relying parties can re-check offline with tools/aegis-verify.py (attached to each release)"}
+        b = b if isinstance(b, dict) else {}
+        ok, msg = verify_bundle(b, [str(t) for t in trusted])
+        checks = {"signature_and_pinned_signer": ok}
+        if isinstance(data, dict) and isinstance(data.get("inventory"), dict) and isinstance(data.get("plan"), dict):
+            # Recompute what the signature covers by hash from the evidence in the run record.
+            import hashlib
+            from .attest import canonical_json, leaves_for, merkle_root
+            inv, pl = data["inventory"], data["plan"]
+            inf = data.get("inference") if isinstance(data.get("inference"), list) else []
+            try:
+                checks["inventory_hash_matches"] = hashlib.sha3_256(canonical_json(inv)).hexdigest() == b.get("inventory_hash")
+                checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
+                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2") else ())
+                checks["merkle_root_matches"] = merkle_root(leaves) == b.get("merkle_root")
+            except (KeyError, TypeError, ValueError):
+                checks["record_well_formed"] = False
+        ok = all(v is True for v in checks.values())
+        return {"ok": ok, "checks": checks, "detail": msg, "verdict": b.get("verdict"),
+                "bundle_version": b.get("bundle_version"),
+                "note": "signature, pinned signer, and inventory/plan/Merkle hashes recomputed from the record. Eligibility and "
+                        "relying-party policy flags are checked by the standalone tools/aegis-verify.py (attached to "
+                        "each release)."}
 
     def explain_hold(self, verdict: str) -> dict:
         v = (verdict or "").lower()
@@ -316,6 +351,34 @@ class AegisTools:
             if needle in v:
                 return {"kind": kind, "explanation": text}
         return {"kind": "other", "explanation": "See docs/PILOT-RUNBOOK.md for HOLD reasons."}
+
+    def _preflight(self, repo: str, w) -> str | None:
+        """HOLD reasons that need no attempt: ineligible item, or a dirty git working tree. The agent can edit the
+        workspace, so uncommitted changes (for example weakened existing tests) must not become the baseline."""
+        import subprocess
+        from .remediate import eligibility as elig
+        from .scanner import scan_path
+        from .scope import load as load_scope
+        e = elig.check(w, scan_path(repo), load_scope(), False)
+        if not e["eligible"]:
+            return e["verdict"]
+        try:
+            top = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                                 timeout=30, check=False)
+            if top.returncode == 0:
+                st = subprocess.run(["git", "-C", repo, "status", "--porcelain", "--untracked-files=all", "--", ".",
+                                     ":(exclude).aegis"], capture_output=True, text=True, timeout=60, check=False)
+                if st.returncode != 0 or st.stdout.strip():
+                    return ("HOLD - uncommitted changes in the repository; commit or stash them so the baseline is "
+                            "the committed tree")
+        except (OSError, subprocess.TimeoutExpired):
+            return "HOLD - could not check the git working tree"
+        return None
+
+    def _runner(self):
+        from .sandbox import SandboxRunner
+        kw = {"image": self.image} if self.image else {}  # else the engine's default sandbox image
+        return SandboxRunner(backend=self.sandbox_backend, **kw)
 
     def _work_item(self, repo: str, work_item: str):
         from .remediate.workitems import plan as plan_items
@@ -344,8 +407,10 @@ def build_server(tools: AegisTools):
 
     def guarded(fn):
         def call(*a, **k):
+            import contextlib
             try:
-                return fn(*a, **k)
+                with contextlib.redirect_stdout(sys.stderr):  # stdout is the JSON-RPC stream
+                    return fn(*a, **k)
             except WorkspaceError as e:
                 return {"error": str(e)}
         call.__name__, call.__doc__ = fn.__name__, fn.__doc__
@@ -389,10 +454,13 @@ def build_server(tools: AegisTools):
     @srv.tool()
     @guarded
     def aegis_verify(record: str, trusted: list[str]) -> dict:
-        """Verify a signed run record or bundle against pinned signer fingerprints (required)."""
+        """Verify a signed run record or bundle against pinned signer fingerprints (required): the ML-DSA-65
+        signature, the pinned signer, and (for a run record) the inventory, plan and Merkle hashes recomputed from its
+        evidence. Eligibility and policy flags: use the standalone tools/aegis-verify.py."""
         return tools.verify(record, trusted)
 
     @srv.tool()
+    @guarded
     def aegis_explain_hold(verdict: str) -> dict:
         """Explain a HOLD verdict and what to do about it."""
         return tools.explain_hold(verdict)

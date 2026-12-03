@@ -125,6 +125,20 @@ def _tail(r: SandboxResult, n: int = 4000) -> str:
     return ("timed out\n" if r.timed_out else "") + text[-n:]
 
 
+def _copy_ignore(repo: str):
+    """Names never copied into the run tree. `<repo>/.aegis/mcp` holds earlier MCP runs (their trees, tests and
+    records); copying it would nest runs and let old migrated code be scanned and test-discovered."""
+    base = shutil.ignore_patterns(".git", "__pycache__", ".venv", "target", "node_modules")
+    top = os.path.realpath(os.path.join(repo, ".aegis"))
+
+    def ignore(d, names):
+        out = set(base(d, names))
+        if os.path.realpath(d) == top and "mcp" in names:
+            out.add("mcp")
+        return out
+    return ignore
+
+
 class Orchestrator:
     def __init__(self, port, sandbox: SandboxRunner, budgets: Budgets | None = None,
                  allow_unsandboxed: bool = False, equivalent_mutants: dict[str, str] | None = None,
@@ -189,7 +203,7 @@ class Orchestrator:
         tree = os.path.join(out_dir, "tree")
         if os.path.exists(tree):
             shutil.rmtree(tree)
-        shutil.copytree(repo, tree, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "target", "node_modules"))
+        shutil.copytree(repo, tree, ignore=_copy_ignore(repo))
         self.repo_ref, self.base_commit = _repo_ref(repo)
         inv = scan_path(tree)
         planned, unplanned = plan_items(inv)

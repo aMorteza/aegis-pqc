@@ -142,3 +142,109 @@ def test_stdio_server_keeps_stdout_clean(ws, aegis_home):
 def test_unsandboxed_needs_operator_opt_in(ws):
     from aegis.mcp_server import main
     assert main(["--workspace", str(ws), "--sandbox", "none"]) == 2
+
+
+def _git_repo(root):
+    shutil.copytree(os.path.join(FIX, "token", "before"), root)
+    for c in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(root), *c], check=True, capture_output=True)
+
+
+def _reference(wi):
+    exp = json.loads(open(os.path.join(FIX, "token", "expected.json")).read())
+    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", exp.get("reference", "after")))
+    tests = open(os.path.join(FIX, "token", "reference_tests.py")).read()
+    return {"path": ".", "work_item": wi, "diff": diff, "rationale": "hybrid",
+            "test_files": [{"path": exp.get("reference_tests_path", "tests/test_pqc_reference.py"), "content": tests}],
+            "new_dependencies": [{"ecosystem": "pypi", "name": "pqcrypto", "version": "1.0.0"}]}
+
+
+def test_workspace_is_the_repo_runs_do_not_leak_into_later_scans(tmp_path, aegis_home):
+    root = tmp_path / "repo"; _git_repo(root)
+    (root / ".gitignore").write_text(".aegis/\n")
+    subprocess.run(["git", "-C", str(root), "add", ".gitignore"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "ign"],
+                   check=True)
+    Budget(4).reset()
+    tools = AegisTools(str(root), sandbox="none", allow_unsandboxed=True)
+    before_plan = call(tools, "aegis_plan", {"path": "."})["work_items"]
+    before_scan = call(tools, "aegis_scan", {"path": "."})["finding_count"]
+    wi = [w for w in before_plan if w["eligible"]][0]["work_item"]
+    assert call(tools, "aegis_qualify_patch", _reference(wi))["verdict"] == "SHIP"
+    r2 = call(tools, "aegis_qualify_patch", _reference(wi))
+    assert r2["verdict"] == "SHIP"
+    tree = root / ".aegis" / "mcp" / "runs" / f"{wi}-02" / "tree"
+    assert not (tree / ".aegis" / "mcp").exists()  # earlier runs are never copied into a run
+    after = call(tools, "aegis_plan", {"path": "."})["work_items"]
+    assert [w["work_item"] for w in after] == [w["work_item"] for w in before_plan]
+    assert call(tools, "aegis_scan", {"path": "."})["finding_count"] == before_scan
+
+
+def test_dirty_tree_holds_without_using_an_attempt(tmp_path, aegis_home):
+    root = tmp_path / "repo"; _git_repo(root)
+    Budget(4).reset()
+    tools = AegisTools(str(root), sandbox="none", allow_unsandboxed=True)
+    wi = [w for w in call(tools, "aegis_plan", {"path": "."})["work_items"] if w["eligible"]][0]["work_item"]
+    tests_dir = root / "tests"
+    victim = next(tests_dir.glob("test_*.py"))
+    victim.write_text("def test_nothing():\n    assert True\n")  # an agent weakening the existing tests
+    r = call(tools, "aegis_qualify_patch", _reference(wi))
+    assert r["verdict"].startswith("HOLD - uncommitted changes") and r["attempt"] is None
+    assert Budget(4).used(str(root), wi) == 0
+
+
+def test_default_docker_runner_has_a_concrete_image(ws):
+    r = AegisTools(str(ws))._runner()
+    assert r.backend == "docker" and isinstance(r.image, str) and r.image
+
+
+def test_verify_recomputes_hashes_from_the_record(ws, aegis_home):
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)
+    wi = _item(tools)
+    args = _reference(wi); args["path"] = "svc"
+    res = call(tools, "aegis_qualify_patch", args)
+    assert res["verdict"] == "SHIP"
+    rec_path = ws / res["attestation"]
+    rec = json.loads(rec_path.read_text())
+    ok = call(tools, "aegis_verify", {"record": res["attestation"], "trusted": [aegis_home["bundle"]]})
+    assert ok["ok"] and ok["checks"]["merkle_root_matches"] is True
+    rec["inventory"]["findings"] = rec["inventory"]["findings"][:-1]  # drop a finding: the evidence no longer matches
+    (ws / "tampered.json").write_text(json.dumps(rec))
+    bad = call(tools, "aegis_verify", {"record": "tampered.json", "trusted": [aegis_home["bundle"]]})
+    assert bad["ok"] is False and bad["checks"]["inventory_hash_matches"] is False
+
+
+def test_stdio_tool_calls_keep_stdout_pure_json_rpc(tmp_path, aegis_home):
+    root = tmp_path / "repo"; _git_repo(root)
+    env = {**os.environ, "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..")}
+    p = subprocess.Popen([sys.executable, "-m", "aegis", "mcp", "--workspace", str(root), "--sandbox", "none",
+                          "--allow-unsandboxed"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, env=env)
+
+    def send(m):
+        p.stdin.write((json.dumps(m) + "\n").encode()); p.stdin.flush()
+
+    def recv(want_id):
+        while True:
+            line = p.stdout.readline()
+            assert line, "server closed stdout"
+            msg = json.loads(line)  # every stdout line must be JSON-RPC
+            assert msg.get("jsonrpc") == "2.0"
+            if msg.get("id") == want_id:
+                return msg
+    try:
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}})
+        recv(1)
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "aegis_scan", "arguments": {"path": "."}}})
+        assert "result" in recv(2)
+        send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "aegis_plan", "arguments": {"path": "."}}})
+        plan = json.loads(recv(3)["result"]["content"][0]["text"])
+        wi = [w for w in plan["work_items"] if w["eligible"]][0]["work_item"]
+        send({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+              "params": {"name": "aegis_qualify_patch", "arguments": _reference(wi)}})
+        res = json.loads(recv(4)["result"]["content"][0]["text"])
+        assert res["verdict"] in ("SHIP",) or res["verdict"].startswith("HOLD"), res
+    finally:
+        p.kill(); p.wait(timeout=10)
