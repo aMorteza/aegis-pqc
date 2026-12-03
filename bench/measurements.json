@@ -35,6 +35,34 @@
     "baseline_tests_pass": true,
     "correct": true,
     "expected": "SHIP",
+    "family": "ED25519 token service (Go, CIRCL ML-DSA-65)",
+    "fixture": "go_token",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 8,
+    "mutants_total": 8
+   },
+   {
+    "acceptance_passed": null,
+    "actual": "HOLD",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "HOLD",
+    "family": "Legitimate HOLD: signing key is a non-exportable HSM object without ML-DSA support",
+    "fixture": "hsm_keys",
+    "gate_passed": null,
+    "hold_reason": "refusal",
+    "mutants_equivalent": 0,
+    "mutants_killed": null,
+    "mutants_total": null
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
     "family": "JWT/token (hand-rolled EdDSA JWS)",
     "fixture": "jwt_eddsa",
     "gate_passed": true,
@@ -91,6 +119,20 @@
     "baseline_tests_pass": true,
     "correct": true,
     "expected": "HOLD",
+    "family": "Legitimate HOLD: signature format pinned by a partner's verifier",
+    "fixture": "partner_interop",
+    "gate_passed": null,
+    "hold_reason": "refusal",
+    "mutants_equivalent": 0,
+    "mutants_killed": null,
+    "mutants_total": null
+   },
+   {
+    "acceptance_passed": null,
+    "actual": "HOLD",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "HOLD",
     "family": "Legitimate HOLD: wire format pinned by immutable hardware",
     "fixture": "pinned_wire",
     "gate_passed": null,
@@ -98,6 +140,20 @@
     "mutants_equivalent": 0,
     "mutants_killed": null,
     "mutants_total": null
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "ED25519 token service (Rust, RustCrypto ml-dsa)",
+    "fixture": "rs_token",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 7,
+    "mutants_total": 7
    },
    {
     "acceptance_passed": true,
@@ -142,9 +198,9 @@
     "mutants_total": 9
    }
   ],
-  "mutants_killed": "56/56",
-  "score": "10/10",
-  "templates_green": "9/9"
+  "mutants_killed": "71/71",
+  "score": "14/14",
+  "templates_green": "11/11"
  },
  "scanner": {
   "confirmed": {
