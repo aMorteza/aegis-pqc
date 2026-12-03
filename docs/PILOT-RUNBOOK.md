@@ -64,24 +64,27 @@ aegis keygen --show || true     # smoke test: prints "no keys under ..." on a fr
 - For Amazon Bedrock also run `pip install 'anthropic[bedrock]'`; for Google Vertex AI, `pip install 'anthropic[vertex]'`.
 - For KMS signing also run `pip install 'aegis-pqc[kms]'`.
 
-Two files are not in the wheel. Take them from the source tree of the same release tag (the GitHub release's source
-archive, or `git checkout vX.Y.Z`):
+The standalone verifier, `tools/aegis-verify.py`, is one file that needs only `pqcrypto`. It is attached, with
+its Sigstore signature, to every GitHub release, so relying parties can verify bundles without installing Aegis.
 
-- `tools/aegis-verify.py`: the standalone verifier (one file; it needs only `pqcrypto`).
-- `docker/sandbox-python.Dockerfile`: the sandbox image.
+The sandbox image:
 
-Build the sandbox image once. This needs network access to Docker Hub and PyPI, or your mirrors of them:
+By default `aegis remediate` and `aegis qualify` use the signed image published for your Aegis version,
+`ghcr.io/exocognosis/aegis-sandbox-python:<version>` (`aegis sandbox show` prints it). Verify it with cosign as in
+docs/OFFLINE-INSTALL.md. To use a mirror instead, set `AEGIS_SANDBOX_IMAGE` (or pass `--image`), ideally pinned
+by digest. To build the image yourself from the Dockerfile shipped in the package:
 
 ```bash
-docker build -f docker/sandbox-python.Dockerfile -t aegis-sandbox-python:local .
+aegis sandbox build                     # tags aegis-sandbox-python:local
+export AEGIS_SANDBOX_IMAGE=aegis-sandbox-python:local
 ```
 
-Pass `--image aegis-sandbox-python:local` to every `aegis remediate` and `aegis qualify` run. The default image,
-`python:3.12-slim-bookworm`, has no pytest and no PQC library, so with it the baseline tests fail and every item HOLDs.
+If the image is missing, the item HOLDs with a reason that names these options. A bare `python:*` image cannot be
+used: tests run with no network, so pytest and the PQC libraries must already be in the image.
 
 **Offline or air-gapped hosts:** see docs/OFFLINE-INSTALL.md (to be published). Until then, the dry-run script below
 shows the mechanics. Fill a wheelhouse once with `--wheelhouse DIR` on a connected machine, copy it across, then run
-`pip install --no-index --find-links DIR 'aegis-pqc[agents]'`. On such hosts `aegis remediate` still needs an
+`pip install --no-index --find-links DIR 'aegis-pqc[agents]'` (the `[agents]` extra adds the Anthropic SDK, needed for the anthropic/bedrock/vertex/foundry providers). On such hosts `aegis remediate` still needs an
 internal index for the dependency-resolve phase (`--index-url`), unless the repository has no third-party
 dependencies.
 
@@ -90,7 +93,7 @@ dependencies.
 From a checkout of the release tag:
 
 ```bash
-docker build -f docker/sandbox-python.Dockerfile -t aegis-sandbox-python:local .   # once
+aegis sandbox build   # once; or use the signed ghcr.io image (the default)
 tools/pilot-dryrun.sh --wheelhouse ~/aegis-wheelhouse     # fills the wheelhouse from your index, then runs
 tools/pilot-dryrun.sh --wheelhouse ~/aegis-wheelhouse --offline                    # proves the offline path
 ```
@@ -163,7 +166,7 @@ Other options you may need:
 
 | Option | Default | Use |
 |---|---|---|
-| `--image TAG` | `python:3.12-slim-bookworm` | Always pass `aegis-sandbox-python:local`. |
+| `--image TAG` | `$AEGIS_SANDBOX_IMAGE`, else the signed `ghcr.io/exocognosis/aegis-sandbox-python:<version>` | Pass a mirror or `aegis-sandbox-python:local` from `aegis sandbox build`. |
 | `--attempts N` / `--test-attempts N` | 4 / 3 | Patch and test retry budgets per work item. |
 | `--index-url URL` | PyPI | Package index for the dependency-resolve phase. The repository can never choose it. |
 | `--egress-host HOST` | none | An extra host the resolve phase may reach, e.g. a separate file host for your index. |
