@@ -169,6 +169,73 @@ To verify, recompute `payload` from the evidence bytes and the record's time and
 - both key fingerprints are pinned.
 
 `anchored_at_utc` is the signer's own clock (`timestamp_source` says so). It is not a third-party timestamp.
+For third-party time, add an RFC 3161 token (next section).
+
+## RFC 3161 timestamp (anchor formats 2 and 3, optional)
+
+`aegis reanchor <file> --tsa URL` and `aegis reanchor-artifact ... --tsa URL` also ask a Time-Stamping Authority for a
+token over the record's payload, after the PQC signatures are made:
+
+- `TimeStampReq` v1, message imprint `SHA-256(payload bytes)`, a random 64-bit nonce, `certReq` TRUE;
+- sent with an HTTP POST (`application/timestamp-query`); only PKIStatus granted or grantedWithMods is accepted;
+- the engine checks the returned token (imprint, nonce, CMS signature) before writing anything. If the TSA call or
+  any check fails, nothing is written.
+
+The payload bytes are exactly the bytes the PQC keys sign: for format 2 the UTF-8 of `payload`; for format 3
+`"AEGIS-REANCHOR-ARTIFACT-3\n" || hex(SHA3-256(canonical_json(statement)))`. The token is stored as an additional,
+**unsigned**, top-level record field (never inside the format 3 `statement`):
+
+```
+rfc3161 = {tsa_url, hash_alg: "sha256", nonce: "<decimal string>", token_b64: base64(DER TimeStampToken)}
+```
+
+The payload, the signatures and every existing field are unchanged, so **the anchor version is not bumped**: a
+record with a token is still format 2 or 3, and a record without one is byte-for-byte what it was. `timestamp_source`
+still describes `anchored_at_utc` (the signer's clock) and is left as is.
+
+What the token proves: the payload existed no later than the TSA's `genTime`. It does **not** cover the PQC
+signatures. Because the payload binds the evidence hash (and, in format 3, the classical signature), `genTime` is a
+third-party upper bound on when that evidence was re-anchored, which is what `--anchored-not-after` needs.
+`tsa_url` is informational and never trusted.
+
+### Trust model
+
+The TSA is pinned like every other key. The pin is `hex(SHA-256(DER of the TSA signing certificate))`, passed with
+`--tsa-trust` (repeatable) or `AEGIS_TSA_TRUSTED_CERTS` (comma separated; colons and case are ignored). It is a
+separate pin set: `--trust` and `--classical-trust` never satisfy it. No certificate chain or revocation check is
+done; the pin replaces them. `aegis reanchor --tsa` prints the fingerprint to pin, which you should confirm out of
+band with the TSA operator.
+
+### Verification
+
+Run only when the record has an `rfc3161` field. The verifier recomputes the payload itself and never uses the
+record's `payload` string for the imprint. All of these must hold:
+
+| check | meaning |
+|---|---|
+| `rfc3161_record_well_formed` | `hash_alg` is `sha256`, `token_b64` is a string, `nonce` (if any) is a decimal string |
+| `rfc3161_token_well_formed` | strict DER; ContentInfo is `signedData`; SignedData v3; eContentType is `id-ct-TSTInfo`; TSTInfo v1; **exactly one** SignerInfo; signedAttrs present, with exactly one `contentType` (= `id-ct-TSTInfo`), one `messageDigest` and a `signingCertificate`/`signingCertificateV2`, no duplicated attribute; no critical TSTInfo extension; exactly one certificate in the token matches the SignerIdentifier |
+| `rfc3161_imprint_matches` | imprint algorithm is SHA-256 and the imprint equals `SHA-256(recomputed payload)` |
+| `rfc3161_nonce_matches` | (when a nonce is recorded) the token carries the same nonce |
+| `rfc3161_tsa_pinned` | SHA-256 of the signer certificate DER is in the TSA pin set |
+| `rfc3161_message_digest_matches` | `messageDigest` equals the hash of the encapsulated TSTInfo |
+| `rfc3161_signing_cert_bound` | the ESS `certHash` names the signer certificate |
+| `rfc3161_signature_valid` | the signature over the DER signed attributes verifies: RSA PKCS#1 v1.5, RSASSA-PSS (explicit SHA-2 parameters only) or ECDSA, with SHA-256/384/512; SHA-1 and MD5 are rejected |
+| `rfc3161_tsa_cert_usage` | the certificate has the `timeStamping` extended key usage and `genTime` is inside its validity period |
+
+`rfc3161_gen_time` (ISO 8601) and `rfc3161_tsa_cert_sha256` are reported but are not checks. A token that is present
+but unpinned or invalid fails the whole record. A malformed token fails; it never raises. A record without a token
+gets no `rfc3161_*` checks and verifies exactly as before.
+
+With `--anchored-not-after <ISO-8601>` (formats 2 and 3), the cutoff is checked against `genTime` when the token
+passes every check above, and against `anchored_at_utc` otherwise; `anchored_not_after_time_source` says which
+(`rfc3161_gen_time` or `signer_clock`). Stripping the token from a record falls back to the signer's clock, so a
+relying party that needs third-party time should require `anchored_not_after_time_source == "rfc3161_gen_time"`.
+
+The DER parser and token verifier are written for this (no new dependency). They are copied verbatim into
+`tools/aegis-verify.py`, and a test asserts the two copies are identical. Tests issue real tokens from an in-test
+TSA and cross-check them with `openssl ts -verify` (and `openssl cms -verify` for RSASSA-PSS) when OpenSSL is
+installed.
 
 ## Artifact re-anchor record (anchor format 3)
 
@@ -253,7 +320,10 @@ Every check is recomputed. A missing field is a failure, never a skipped check.
    - the Ed25519 signature **still verifies** over the artifact. The verifier checks this itself and never relies on
      the signer having checked it.
 6. `trust_root.statement` and `from_utc` match as described above.
-7. Optional policy, `--anchored-not-after <ISO-8601>`: `anchored_at_utc` must not be later than the cutoff.
+7. Optional policy, `--anchored-not-after <ISO-8601>`: `anchored_at_utc` must not be later than the cutoff. When the
+   record carries a valid RFC 3161 token under a pinned TSA, the TSA `genTime` is used instead (see
+   [RFC 3161 timestamp](#rfc-3161-timestamp-anchor-formats-2-and-3-optional)).
+8. If the record has an `rfc3161` field, every `rfc3161_*` check must pass.
 
 ### Threat analysis
 

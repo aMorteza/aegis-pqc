@@ -1,0 +1,522 @@
+"""RFC 3161 timestamps for re-anchor records (anchor formats 2 and 3).
+
+A re-anchor's anchored_at_utc is the signer's own clock. With `--tsa URL` the
+engine also asks a Time-Stamping Authority for a token over the exact signed
+payload bytes (SHA-256 message imprint, random nonce, certReq true) and stores
+it as an additional, unsigned record field:
+
+    rfc3161: {tsa_url, hash_alg: "sha256", nonce: "<decimal>", token_b64}
+
+The PQC signatures and payload are unchanged, so the anchor version is not
+bumped. The token proves the payload existed no later than the TSA genTime; it
+does not cover the PQC signatures. A verifier trusts the TSA only through a
+pinned SHA-256 fingerprint of the TSA signing certificate DER (--tsa-trust /
+AEGIS_TSA_TRUSTED_CERTS), like every other key in Aegis.
+
+The parser and verifier between the SHARED markers are copied verbatim into
+tools/aegis-verify.py (stdlib + lazily imported `cryptography` only); a test
+enforces that the two copies are identical."""
+import base64
+import datetime
+import hashlib
+import os
+
+
+class TimestampError(Exception):
+    """The TSA call or its response failed; nothing is written."""
+
+
+# ---- BEGIN SHARED RFC3161 (verbatim copy in tools/aegis-verify.py; tests enforce parity) ----
+RFC3161_OID_SIGNED_DATA = "1.2.840.113549.1.7.2"
+RFC3161_OID_TSTINFO = "1.2.840.113549.1.9.16.1.4"
+RFC3161_OID_CONTENT_TYPE = "1.2.840.113549.1.9.3"
+RFC3161_OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.4"
+RFC3161_OID_SIGNING_CERT = "1.2.840.113549.1.9.16.2.12"
+RFC3161_OID_SIGNING_CERT_V2 = "1.2.840.113549.1.9.16.2.47"
+RFC3161_OID_EKU_TIMESTAMPING = "1.3.6.1.5.5.7.3.8"
+RFC3161_HASHES = {"2.16.840.1.101.3.4.2.1": "sha256", "2.16.840.1.101.3.4.2.2": "sha384",
+                  "2.16.840.1.101.3.4.2.3": "sha512"}
+RFC3161_RSA = "1.2.840.113549.1.1.1"
+RFC3161_RSA_PSS = "1.2.840.113549.1.1.10"
+RFC3161_MGF1 = "1.2.840.113549.1.1.8"
+RFC3161_RSA_SIGS = {"1.2.840.113549.1.1.11": "sha256", "1.2.840.113549.1.1.12": "sha384",
+                    "1.2.840.113549.1.1.13": "sha512"}
+RFC3161_ECDSA_SIGS = {"1.2.840.10045.4.3.2": "sha256", "1.2.840.10045.4.3.3": "sha384",
+                      "1.2.840.10045.4.3.4": "sha512"}
+RFC3161_INFO_KEYS = ("rfc3161_gen_time", "rfc3161_tsa_cert_sha256", "rfc3161_error", "anchored_not_after_time_source")
+RFC3161_MAX_TOKEN = 1 << 20
+
+
+class DERError(ValueError):
+    """Malformed or non-DER input."""
+
+
+def der_read(buf, off):
+    """One TLV at buf[off:] -> (tag, value_start, value_end). Strict DER: low tag numbers, definite minimal lengths."""
+    if off + 2 > len(buf):
+        raise DERError("truncated header")
+    tag, n, p = buf[off], buf[off + 1], off + 2
+    if tag & 0x1F == 0x1F:
+        raise DERError("high tag numbers are not supported")
+    if n & 0x80:
+        k = n & 0x7F
+        if k == 0 or k > 4:
+            raise DERError("indefinite or oversized length")
+        if p + k > len(buf):
+            raise DERError("truncated length")
+        if buf[p] == 0:
+            raise DERError("non-minimal length")
+        n = int.from_bytes(buf[p:p + k], "big")
+        p += k
+        if n < 0x80:
+            raise DERError("non-minimal length")
+    if p + n > len(buf):
+        raise DERError("truncated value")
+    return tag, p, p + n
+
+
+def der_parse(buf):
+    """Exactly one TLV, no trailing bytes -> (tag, value, raw)."""
+    buf = bytes(buf)
+    tag, s, e = der_read(buf, 0)
+    if e != len(buf):
+        raise DERError("trailing bytes")
+    return tag, buf[s:e], buf
+
+
+def der_children(value):
+    out, off = [], 0
+    while off < len(value):
+        tag, s, e = der_read(value, off)
+        out.append((tag, value[s:e], value[off:e]))
+        off = e
+    return out
+
+
+def der_seq(node, tag=0x30):
+    if node[0] != tag:
+        raise DERError(f"expected tag 0x{tag:02x}, got 0x{node[0]:02x}")
+    return der_children(node[1])
+
+
+def der_prim(node, tag, what):
+    if node[0] != tag:
+        raise DERError(f"expected {what}")
+    return node[1]
+
+
+def der_int(node):
+    v = der_prim(node, 0x02, "INTEGER")
+    if not v or (len(v) > 1 and ((v[0] == 0 and v[1] < 0x80) or (v[0] == 0xFF and v[1] >= 0x80))):
+        raise DERError("non-minimal INTEGER")
+    return int.from_bytes(v, "big", signed=True)
+
+
+def der_bool(node):
+    v = der_prim(node, 0x01, "BOOLEAN")
+    if v not in (b"\x00", b"\xff"):
+        raise DERError("non-DER BOOLEAN")
+    return v == b"\xff"
+
+
+def der_oid(node):
+    v = der_prim(node, 0x06, "OBJECT IDENTIFIER")
+    if not v or v[-1] & 0x80:
+        raise DERError("bad OID")
+    arcs, cur, start = [], 0, True
+    for b in v:
+        if start and b == 0x80:
+            raise DERError("non-minimal OID arc")
+        cur, start = (cur << 7) | (b & 0x7F), not (b & 0x80)
+        if start:
+            arcs.append(cur)
+            cur = 0
+    first = min(arcs[0] // 40, 2)
+    return ".".join(str(a) for a in [first, arcs[0] - 40 * first] + arcs[1:])
+
+
+def der_algid(node, allow_params=False):
+    """AlgorithmIdentifier -> (oid, params node or None). Hash identifiers allow only absent or NULL params."""
+    kids = der_seq(node)
+    if not 1 <= len(kids) <= 2:
+        raise DERError("bad AlgorithmIdentifier")
+    params = kids[1] if len(kids) == 2 else None
+    if params is not None and not allow_params and params[2] != b"\x05\x00":
+        raise DERError("unexpected algorithm parameters")
+    return der_oid(kids[0]), params
+
+
+def der_hash(node):
+    oid, _ = der_algid(node)
+    if oid not in RFC3161_HASHES:
+        raise DERError(f"unsupported hash algorithm {oid}")
+    return RFC3161_HASHES[oid]
+
+
+def der_gentime(node):
+    """GeneralizedTime in DER form YYYYMMDDHHMMSS[.f]Z -> aware UTC datetime."""
+    s = der_prim(node, 0x18, "GeneralizedTime").decode("ascii")
+    if len(s) < 15 or s[-1] != "Z" or not s[:14].isdigit():
+        raise DERError("genTime must be YYYYMMDDHHMMSS[.f]Z")
+    frac = s[14:-1]
+    micro = 0
+    if frac:
+        if frac[0] != "." or len(frac) < 2 or not frac[1:].isdigit() or frac[-1] == "0":
+            raise DERError("bad genTime fraction")
+        micro = int(frac[1:7].ljust(6, "0"))
+    return datetime.datetime(int(s[0:4]), int(s[4:6]), int(s[6:8]), int(s[8:10]), int(s[10:12]), int(s[12:14]),
+                             micro, tzinfo=datetime.timezone.utc)
+
+
+def der_tbs_issuer_serial(cert_der):
+    """(issuer Name raw DER, serial) from a certificate's TBSCertificate."""
+    tbs = der_seq(der_seq(der_parse(cert_der))[0])
+    i = 1 if tbs and tbs[0][0] == 0xA0 else 0
+    return tbs[i + 2][2], der_int(tbs[i])
+
+
+def rfc3161_parse_tstinfo(econtent):
+    t = der_seq(der_parse(econtent))
+    if len(t) < 5:
+        raise DERError("TSTInfo too short")
+    if der_int(t[0]) != 1:
+        raise DERError("TSTInfo version is not 1")
+    der_oid(t[1])
+    mi = der_seq(t[2])
+    if len(mi) != 2:
+        raise DERError("bad MessageImprint")
+    info = {"imprint_alg": der_hash(mi[0]), "imprint": der_prim(mi[1], 0x04, "OCTET STRING"),
+            "serial": der_int(t[3]), "gen_time": der_gentime(t[4]), "nonce": None}
+    rest, order = t[5:], [0x30, 0x01, 0x02, 0xA0, 0xA1]   # accuracy, ordering, nonce, tsa, extensions
+    pos = 0
+    for node in rest:
+        while pos < len(order) and order[pos] != node[0]:
+            pos += 1
+        if pos == len(order):
+            raise DERError("unexpected or out-of-order TSTInfo field")
+        if node[0] == 0x01:
+            der_bool(node)
+        elif node[0] == 0x02:
+            info["nonce"] = der_int(node)
+        elif node[0] == 0xA1:
+            for ext in der_children(node[1]):
+                e = der_seq(ext)
+                der_oid(e[0])
+                if len(e) == 3 and der_bool(e[1]):
+                    raise DERError("unknown critical TSTInfo extension")
+                if len(e) not in (2, 3) or e[-1][0] != 0x04:
+                    raise DERError("bad TSTInfo extension")
+        pos += 1
+    return info
+
+
+def rfc3161_parse_token(der):
+    """TimeStampToken (CMS ContentInfo / SignedData / TSTInfo) -> dict. Raises DERError on anything unexpected."""
+    if not isinstance(der, (bytes, bytearray)) or len(der) > RFC3161_MAX_TOKEN:
+        raise DERError("token must be at most 1 MiB of bytes")
+    ci = der_seq(der_parse(der))
+    if len(ci) != 2 or der_oid(ci[0]) != RFC3161_OID_SIGNED_DATA:
+        raise DERError("content type is not signedData")
+    wrap = der_seq(ci[1], 0xA0)
+    if len(wrap) != 1:
+        raise DERError("bad ContentInfo content")
+    sd = der_seq(wrap[0])
+    if len(sd) < 4 or der_int(sd[0]) != 3:
+        raise DERError("SignedData version is not 3")
+    digest_algs = {der_hash(a) for a in der_seq(sd[1], 0x31)}
+    encap = der_seq(sd[2])
+    if len(encap) != 2 or der_oid(encap[0]) != RFC3161_OID_TSTINFO:
+        raise DERError("eContentType is not id-ct-TSTInfo")
+    ec = der_seq(encap[1], 0xA0)
+    if len(ec) != 1:
+        raise DERError("bad eContent")
+    econtent = der_prim(ec[0], 0x04, "eContent OCTET STRING")
+    rest, certs = sd[3:], []
+    if rest and rest[0][0] == 0xA0:
+        certs = [c[2] for c in der_children(rest[0][1])]
+        rest = rest[1:]
+    if rest and rest[0][0] == 0xA1:
+        rest = rest[1:]
+    if len(rest) != 1:
+        raise DERError("bad SignedData tail")
+    signers = der_seq(rest[0], 0x31)
+    if len(signers) != 1:
+        raise DERError(f"exactly one SignerInfo required, got {len(signers)}")
+    si = der_seq(signers[0])
+    if len(si) not in (6, 7) or si[3][0] != 0xA0:
+        raise DERError("SignerInfo without signedAttrs")
+    version, sid = der_int(si[0]), si[1]
+    digest = der_hash(si[2])
+    if digest not in digest_algs:
+        raise DERError("signer digest algorithm not listed in SignedData")
+    signed_attrs = b"\x31" + si[3][2][1:]   # signature is over the SET OF, not the [0] IMPLICIT tag
+    attrs = {}
+    for a in der_children(si[3][1]):
+        kids = der_seq(a)
+        if len(kids) != 2:
+            raise DERError("bad attribute")
+        oid = der_oid(kids[0])
+        if oid in attrs:
+            raise DERError(f"duplicate signed attribute {oid}")
+        attrs[oid] = der_seq(kids[1], 0x31)
+    for oid in (RFC3161_OID_CONTENT_TYPE, RFC3161_OID_MESSAGE_DIGEST):
+        if len(attrs.get(oid, ())) != 1:
+            raise DERError(f"signed attribute {oid} missing or multi-valued")
+    if der_oid(attrs[RFC3161_OID_CONTENT_TYPE][0]) != RFC3161_OID_TSTINFO:
+        raise DERError("signed contentType is not id-ct-TSTInfo")
+    ess = [o for o in (RFC3161_OID_SIGNING_CERT_V2, RFC3161_OID_SIGNING_CERT) if o in attrs]
+    if not ess or any(len(attrs[o]) != 1 for o in ess):
+        raise DERError("signingCertificate(V2) attribute missing or multi-valued")
+    sig_oid, sig_params = der_algid(si[4], allow_params=True)
+    if len(si) == 7 and si[6][0] != 0xA1:
+        raise DERError("bad SignerInfo tail")
+    if version == 1 and sid[0] == 0x30:
+        sk = der_seq(sid)
+        if len(sk) != 2:
+            raise DERError("bad IssuerAndSerialNumber")
+        want = ("issuer", sk[0][2], der_int(sk[1]))
+    elif version == 3 and sid[0] == 0x80:
+        want = ("ski", sid[1], None)
+    else:
+        raise DERError("bad SignerIdentifier")
+    return {"tst": rfc3161_parse_tstinfo(econtent), "econtent": econtent, "certs": certs, "digest": digest,
+            "signed_attrs": signed_attrs, "attrs": attrs, "ess": ess, "sig_oid": sig_oid, "sig_params": sig_params,
+            "signature": der_prim(si[5], 0x04, "signature OCTET STRING"), "sid": want}
+
+
+def rfc3161_signer_cert(tok):
+    """The single certificate in the token that matches the SignerIdentifier."""
+    from cryptography import x509
+    kind, a, b = tok["sid"]
+    hits = []
+    for c in tok["certs"]:
+        if kind == "issuer":
+            if der_tbs_issuer_serial(c) == (a, b):
+                hits.append(c)
+        else:
+            try:
+                ski = x509.load_der_x509_certificate(c).extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+            except x509.ExtensionNotFound:
+                continue
+            if ski.value.digest == a:
+                hits.append(c)
+    if len(hits) != 1:
+        raise DERError(f"expected exactly one signer certificate in the token, found {len(hits)}")
+    return hits[0]
+
+
+def rfc3161_ess_bound(tok, cert_der):
+    """Every signingCertificate(V2) attribute present names this certificate first."""
+    for oid in tok["ess"]:
+        first = der_seq(der_seq(der_seq(tok["attrs"][oid][0])[0])[0])
+        if oid == RFC3161_OID_SIGNING_CERT_V2:
+            alg = "sha256"
+            if first and first[0][0] == 0x30:
+                alg, first = der_hash(first[0]), first[1:]
+        else:
+            alg = "sha1"
+        if not first or der_prim(first[0], 0x04, "certHash") != hashlib.new(alg, cert_der).digest():
+            return False
+    return True
+
+
+def rfc3161_signature_valid(tok, cert):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+    h = {"sha256": hashes.SHA256, "sha384": hashes.SHA384, "sha512": hashes.SHA512}[tok["digest"]]()
+    pk, oid, sig, data = cert.public_key(), tok["sig_oid"], tok["signature"], tok["signed_attrs"]
+    if oid == RFC3161_RSA or oid in RFC3161_RSA_SIGS:
+        if (oid in RFC3161_RSA_SIGS and RFC3161_RSA_SIGS[oid] != tok["digest"]) or not isinstance(pk, rsa.RSAPublicKey):
+            return False
+        if tok["sig_params"] is not None and tok["sig_params"][2] != b"\x05\x00":
+            return False
+        pk.verify(sig, data, padding.PKCS1v15(), h)
+        return True
+    if oid == RFC3161_RSA_PSS:
+        if not isinstance(pk, rsa.RSAPublicKey) or tok["sig_params"] is None:
+            return False
+        p = {n[0]: n for n in der_seq(tok["sig_params"])}
+        if set(p) - {0xA0, 0xA1, 0xA2, 0xA3} or 0xA0 not in p or 0xA1 not in p:
+            return False   # SHA-1 defaults are not accepted
+        mgf_oid, mgf_params = der_algid(der_seq(p[0xA1], 0xA1)[0], allow_params=True)
+        if (der_hash(der_seq(p[0xA0], 0xA0)[0]) != tok["digest"] or mgf_oid != RFC3161_MGF1 or mgf_params is None
+                or der_hash(mgf_params) != tok["digest"]):
+            return False
+        if 0xA3 in p and der_int(der_seq(p[0xA3], 0xA3)[0]) != 1:
+            return False
+        salt = der_int(der_seq(p[0xA2], 0xA2)[0]) if 0xA2 in p else 20
+        pk.verify(sig, data, padding.PSS(mgf=padding.MGF1(h), salt_length=salt), h)
+        return True
+    if oid in RFC3161_ECDSA_SIGS:
+        if RFC3161_ECDSA_SIGS[oid] != tok["digest"] or not isinstance(pk, ec.EllipticCurvePublicKey) \
+                or tok["sig_params"] is not None:
+            return False
+        pk.verify(sig, data, ec.ECDSA(h))
+        return True
+    return False
+
+
+def rfc3161_verify_token(der, payload, nonce=None, pins=()):
+    """Check a TimeStampToken over `payload` (the verifier's own recomputed bytes). Never raises.
+    Boolean rfc3161_* checks must all be True; rfc3161_gen_time / rfc3161_tsa_cert_sha256 are informational."""
+    checks = {}
+    try:
+        from cryptography import x509
+        tok = rfc3161_parse_token(der)
+        cert_der = rfc3161_signer_cert(tok)
+        cert = x509.load_der_x509_certificate(cert_der)
+    except Exception as e:
+        return {"rfc3161_token_well_formed": False, "rfc3161_error": f"{type(e).__name__}: {e}"[:200]}
+    tst = tok["tst"]
+    checks["rfc3161_token_well_formed"] = True
+    checks["rfc3161_imprint_matches"] = (tst["imprint_alg"] == "sha256" and isinstance(payload, (bytes, bytearray))
+                                         and tst["imprint"] == hashlib.sha256(payload).digest())
+    if nonce is not None:
+        checks["rfc3161_nonce_matches"] = tst["nonce"] is not None and str(tst["nonce"]) == str(nonce)
+    fpr = hashlib.sha256(cert_der).hexdigest()
+    checks["rfc3161_tsa_pinned"] = fpr in {str(p).lower().replace(":", "") for p in pins or ()}
+    try:
+        checks["rfc3161_message_digest_matches"] = (
+            der_prim(tok["attrs"][RFC3161_OID_MESSAGE_DIGEST][0], 0x04, "messageDigest")
+            == hashlib.new(tok["digest"], tok["econtent"]).digest())
+    except Exception:
+        checks["rfc3161_message_digest_matches"] = False
+    try:
+        checks["rfc3161_signing_cert_bound"] = rfc3161_ess_bound(tok, cert_der)
+    except Exception:
+        checks["rfc3161_signing_cert_bound"] = False
+    try:
+        checks["rfc3161_signature_valid"] = rfc3161_signature_valid(tok, cert)
+    except Exception:
+        checks["rfc3161_signature_valid"] = False
+    try:
+        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        checks["rfc3161_tsa_cert_usage"] = (
+            any(u.dotted_string == RFC3161_OID_EKU_TIMESTAMPING for u in eku)
+            and cert.not_valid_before_utc <= tst["gen_time"] <= cert.not_valid_after_utc)
+    except Exception:
+        checks["rfc3161_tsa_cert_usage"] = False
+    checks["rfc3161_gen_time"] = tst["gen_time"].isoformat()
+    checks["rfc3161_tsa_cert_sha256"] = fpr
+    return checks
+
+
+def rfc3161_check_record(field, payload, pins):
+    """Checks for a record's `rfc3161` field. Never raises."""
+    if not isinstance(field, dict):
+        return {"rfc3161_record_well_formed": False}
+    nonce = field.get("nonce")
+    ok = (field.get("hash_alg") == "sha256" and isinstance(field.get("token_b64"), str)
+          and (nonce is None or (isinstance(nonce, str) and nonce.isdigit())))
+    checks = {"rfc3161_record_well_formed": ok}
+    try:
+        der = base64.b64decode(field.get("token_b64") or "", validate=True)
+    except Exception:
+        der = b""
+    checks.update(rfc3161_verify_token(der, payload, nonce if ok else None, pins))
+    return checks
+
+
+def rfc3161_ok(checks):
+    """True only when a token was checked and every boolean rfc3161_* check passed."""
+    keys = [k for k in checks if k.startswith("rfc3161_") and k not in RFC3161_INFO_KEYS]
+    return "rfc3161_token_well_formed" in checks and all(checks[k] is True for k in keys)
+
+
+def rfc3161_verdict(checks):
+    """Every non-informational check must be exactly True."""
+    return all(v is True for k, v in checks.items() if k not in RFC3161_INFO_KEYS)
+
+
+def rfc3161_apply_cutoff(checks, signer_time, not_after):
+    """--anchored-not-after: the TSA genTime when a valid pinned token is present, else the signer's clock."""
+    if not_after is None:
+        return
+    use_tsa = rfc3161_ok(checks)
+    checks["anchored_not_after_time_source"] = "rfc3161_gen_time" if use_tsa else "signer_clock"
+    try:
+        t = datetime.datetime.fromisoformat(str(checks["rfc3161_gen_time"] if use_tsa else signer_time).replace("Z", "+00:00"))
+        c = datetime.datetime.fromisoformat(str(not_after).replace("Z", "+00:00"))
+        checks["anchored_not_after_cutoff"] = t.tzinfo is not None and c.tzinfo is not None and t <= c
+    except Exception:
+        checks["anchored_not_after_cutoff"] = False
+# ---- END SHARED RFC3161 ----
+
+
+def trusted_from_env():
+    return [t.strip().lower().replace(":", "") for t in os.environ.get("AEGIS_TSA_TRUSTED_CERTS", "").split(",")
+            if t.strip()]
+
+
+def _tlv(tag, content):
+    n = len(content)
+    head = bytes([n]) if n < 0x80 else bytes([0x80 | ((n.bit_length() + 7) // 8)]) + n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([tag]) + head + content
+
+
+def _int(n):
+    return _tlv(0x02, n.to_bytes(n.bit_length() // 8 + 1, "big", signed=True))
+
+
+SHA256_ALGID = _tlv(0x30, bytes.fromhex("0609608648016503040201") + b"\x05\x00")
+
+
+def build_request(digest: bytes, nonce: int) -> bytes:
+    """TimeStampReq v1: SHA-256 imprint, nonce, certReq TRUE."""
+    imprint = _tlv(0x30, SHA256_ALGID + _tlv(0x04, digest))
+    return _tlv(0x30, _int(1) + imprint + _int(nonce) + _tlv(0x01, b"\xff"))
+
+
+def parse_response(der: bytes) -> bytes:
+    """TimeStampResp -> raw TimeStampToken DER. Only PKIStatus granted(0) / grantedWithMods(1) is accepted."""
+    kids = der_seq(der_parse(der))
+    if not 1 <= len(kids) <= 2:
+        raise DERError("bad TimeStampResp")
+    status = der_int(der_seq(kids[0])[0])
+    if status not in (0, 1):
+        raise DERError(f"TSA refused the request (PKIStatus {status})")
+    if len(kids) != 2:
+        raise DERError("TSA granted but returned no token")
+    return kids[1][2]
+
+
+def http_transport(url: str, request: bytes, timeout: float = 30) -> bytes:
+    """POST a TimeStampReq (RFC 3161 section 3.4). Only http/https URLs."""
+    import urllib.request
+    if not url.lower().startswith(("http://", "https://")):
+        raise TimestampError("TSA URL must be http:// or https://")
+    req = urllib.request.Request(url, data=request, method="POST",
+                                 headers={"Content-Type": "application/timestamp-query",
+                                          "Accept": "application/timestamp-reply"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (scheme checked above)
+        body = resp.read(RFC3161_MAX_TOKEN + 1)
+    if len(body) > RFC3161_MAX_TOKEN:
+        raise TimestampError("TSA response larger than 1 MiB")
+    return body
+
+
+TRANSPORT = http_transport  # injectable: tests replace it, so they never use the network
+
+
+def timestamp(payload: bytes, url: str, transport=None) -> dict:
+    """Request a token over `payload` and check it (imprint, nonce, CMS signature; the TSA is not pinned here).
+    Returns the record field. Raises TimestampError."""
+    nonce = int.from_bytes(os.urandom(8), "big")
+    try:
+        resp = (transport or TRANSPORT)(url, build_request(hashlib.sha256(payload).digest(), nonce))
+        token = parse_response(resp)
+    except TimestampError:
+        raise
+    except Exception as e:
+        raise TimestampError(f"timestamp request to {url} failed: {type(e).__name__}: {e}") from e
+    checks = rfc3161_verify_token(token, payload, str(nonce), pins=())
+    bad = [k for k, v in checks.items() if k not in RFC3161_INFO_KEYS and k != "rfc3161_tsa_pinned" and v is not True]
+    if bad:
+        raise TimestampError(f"TSA token from {url} failed checks: {', '.join(bad)} {checks.get('rfc3161_error', '')}".strip())
+    return {"tsa_url": url, "hash_alg": "sha256", "nonce": str(nonce), "token_b64": base64.b64encode(token).decode()}
+
+
+def describe(field) -> str:
+    """One line for the CLI: genTime and the certificate fingerprint to pin."""
+    c = rfc3161_verify_token(base64.b64decode(field["token_b64"]), None)
+    return f"RFC 3161 token: genTime {c.get('rfc3161_gen_time')}, TSA cert SHA-256 {c.get('rfc3161_tsa_cert_sha256')} (pin with --tsa-trust)"

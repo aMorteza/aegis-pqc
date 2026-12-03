@@ -81,7 +81,7 @@ def main(argv=None):
         ok,msg=verify_bundle(data.get("bundle", data), trusted)
         print(msg); return 0 if ok else 1
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp>")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>]")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -232,24 +232,52 @@ def fuzz_cmd(argv):
 def reanchor_cmd(argv):
     import json as _json
 
+    from . import rfc3161
     from .reanchor import reanchor, verify_anchor
-    if argv[0]=="verify":
+    if argv and argv[0]=="verify":
         from .signing import trusted_from_env
-        with open(argv[1]) as f: anchor=_json.load(f)
-        with open(argv[2],"rb") as f: evidence=f.read()
-        checks=verify_anchor(anchor, evidence, _trust_args(argv[3:]) or trusted_from_env()); print(_json.dumps(checks, indent=2))
+        try: opts, pos = _value_flags(argv[1:], ("--trust", "--tsa-trust", "--anchored-not-after"))
+        except ValueError as e: print(e); return 2
+        if len(pos)!=2: print("Usage: python -m aegis reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>]"); return 2
+        cutoff=(opts["--anchored-not-after"] or [None])[-1]
+        if cutoff is not None:
+            import datetime as _dt
+            try: ok_tz=_dt.datetime.fromisoformat(cutoff.replace("Z","+00:00")).tzinfo is not None
+            except ValueError: ok_tz=False
+            if not ok_tz: print("--anchored-not-after must be an ISO 8601 time with a timezone"); return 2
+        with open(pos[0]) as f: anchor=_json.load(f)
+        with open(pos[1],"rb") as f: evidence=f.read()
+        tsa=[t.lower().replace(":","") for t in opts["--tsa-trust"]] or rfc3161.trusted_from_env()
+        checks=verify_anchor(anchor, evidence, [t.lower() for t in opts["--trust"]] or trusted_from_env(), tsa, cutoff)
+        print(_json.dumps(checks, indent=2))
         return 0 if checks["verdict"].startswith("ANCHORED") else 1
     from .keystore import KeyMissing
-    path=argv[0]
+    try: opts, pos = _value_flags(argv, ("--tsa",))
+    except ValueError as e: print(e); return 2
+    if len(pos)!=1: print("Usage: python -m aegis reanchor <file> [--tsa URL]"); return 2
+    path=pos[0]
     with open(path,"rb") as f: evidence=f.read()
-    try: anchor=reanchor(evidence, label=os.path.basename(path).replace("|","_"))
-    except KeyMissing as e: print(e); return 1
-    out=path+".anchor.json"; _json.dump(anchor, open(out,"w"), indent=2)
+    try: anchor=reanchor(evidence, label=os.path.basename(path).replace("|","_"), tsa_url=(opts["--tsa"] or [None])[-1])
+    except (KeyMissing, rfc3161.TimestampError) as e: print(f"REFUSED: {e}"); return 1
+    out=path+".anchor.json"
+    with open(out,"w") as f: _json.dump(anchor, f, indent=2)
     print(f"Re-anchored {path} ({len(evidence)} bytes)")
     print(f"  evidence SHA3-256: {anchor['evidence_sha3_256'][:24]}...")
     print("  ML-DSA-65 (FIPS 204): signed | SLH-DSA-SHA2-128f (FIPS 205): signed")
+    if "rfc3161" in anchor: print(f"  {rfc3161.describe(anchor['rfc3161'])}")
     print(f"  Anchor record: {out}")
     return 0
+
+def _value_flags(argv, names):
+    """Split argv into {flag: [values]} for the given value-taking flags, and positional arguments."""
+    opts, pos, i = {n: [] for n in names}, [], 0
+    while i < len(argv):
+        if argv[i] in names:
+            if i+1 >= len(argv): raise ValueError(f"{argv[i]} needs a value")
+            opts[argv[i]].append(argv[i+1]); i += 2; continue
+        if argv[i].startswith("--"): raise ValueError(f"unknown option {argv[i]}")
+        pos.append(argv[i]); i += 1
+    return opts, pos
 
 def _trust_args(argv):
     return [argv[i+1].lower() for i,a in enumerate(argv) if a=="--trust" and i+1<len(argv)]

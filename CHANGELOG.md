@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **RFC 3161 timestamps for re-anchors.** `aegis reanchor` and `aegis reanchor-artifact` take `--tsa URL` and store
+  a TimeStampToken over the exact signed payload in an unsigned `rfc3161` field. Anchor formats 2 and 3 are
+  unchanged (no version bump). `aegis reanchor verify` and `tools/aegis-verify.py` (`anchor`, `reanchor-artifact`)
+  verify it with a new pinned TSA set (`--tsa-trust <sha256 of the TSA cert DER>`, `AEGIS_TSA_TRUSTED_CERTS`), and
+  `--anchored-not-after` prefers the TSA genTime. The standalone `anchor` command now honours `--anchored-not-after`
+  (it was ignored before).
+
 ## [0.10.0] - 2026-12-03
 
 First release published to PyPI (`pip install aegis-pqc`), with Sigstore-signed artifacts and a CycloneDX SBOM.

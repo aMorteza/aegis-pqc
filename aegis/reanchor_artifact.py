@@ -15,7 +15,10 @@ The original signature file is never modified; a copy is embedded as history.
 Residual risk (see docs/ATTESTATION-FORMAT.md, anchor format 3): a signature
 forged under a PINNED key (key theft, or after a CRQC) verifies like a real one.
 Re-anchoring must happen before that; the verifier's --anchored-not-after
-cutoff enforces it, but anchored_at_utc is the signer's own clock."""
+cutoff enforces it, but anchored_at_utc is the signer's own clock. With --tsa URL
+the record also carries an RFC 3161 token over the exact payload bytes (unsigned
+`rfc3161` field, aegis/rfc3161.py); the verifier then applies the cutoff to the
+TSA genTime, under a pinned TSA certificate. The anchor version is unchanged."""
 import hashlib
 import json
 import os
@@ -116,8 +119,9 @@ def _sign_statement(statement):
 
 
 def reanchor_artifact(artifact: bytes, name: str, classical_pk_blob: bytes, sig_blob: bytes, classical_trusted,
-                      estate_artifact_id=None, estate_key_id=None):
-    """Verify the classical signature under a pinned key, then dual-sign. Raises RefuseReanchor."""
+                      estate_artifact_id=None, estate_key_id=None, tsa_url=None, tsa_transport=None):
+    """Verify the classical signature under a pinned key, then dual-sign. Raises RefuseReanchor.
+    With tsa_url, adds an RFC 3161 token over the payload (raises rfc3161.TimestampError on failure)."""
     pins = {t.lower() for t in classical_trusted or ()}
     if not pins:
         raise RefuseReanchor("no classical key pinned: pass --classical-trust <fp> or set AEGIS_CLASSICAL_TRUSTED_KEYS")
@@ -129,7 +133,11 @@ def reanchor_artifact(artifact: bytes, name: str, classical_pk_blob: bytes, sig_
         raise RefuseReanchor("classical Ed25519 signature does not verify over the artifact bytes")
     ml_pk, _, slh_pk, _ = _keys()
     st = build_statement(artifact, name, pk, sig, ml_pk, slh_pk, keystore.now(), estate_artifact_id, estate_key_id)
-    return _sign_statement(st)
+    rec = _sign_statement(st)
+    if tsa_url:
+        from . import rfc3161
+        rec["rfc3161"] = rfc3161.timestamp(rec["payload"].encode(), tsa_url, tsa_transport)
+    return rec
 
 
 def tnfl_event(record):
@@ -149,7 +157,7 @@ def tnfl_event(record):
 
 
 USAGE = ("Usage: python -m aegis reanchor-artifact <artifact> --sig <sig-file> --classical-key <pub-file> "
-         "--classical-trust <fp> [--classical-trust <fp>...] [--estate-artifact-id ID] [--estate-key-id ID] [--out record.json]\n"
+         "--classical-trust <fp> [--classical-trust <fp>...] [--estate-artifact-id ID] [--estate-key-id ID] [--tsa URL] [--out record.json]\n"
          "Writes <out> (default <artifact>.reanchor.json) and <out minus .json>.tnfl-event.json. "
          "Never modifies the artifact or its signature file.")
 
@@ -163,6 +171,7 @@ def cli_main(argv):
     ap.add_argument("--classical-trust", action="append", default=[])
     ap.add_argument("--estate-artifact-id")
     ap.add_argument("--estate-key-id")
+    ap.add_argument("--tsa", metavar="URL", help="RFC 3161 Time-Stamping Authority to timestamp the payload")
     ap.add_argument("--out")
     try:
         a = ap.parse_args(argv)
@@ -171,10 +180,12 @@ def cli_main(argv):
     with open(a.artifact, "rb") as f: artifact = f.read()
     with open(a.sig, "rb") as f: sig = f.read()
     with open(a.classical_key, "rb") as f: pk = f.read()
+    from .rfc3161 import TimestampError, describe
     try:
         rec = reanchor_artifact(artifact, os.path.basename(a.artifact), pk, sig,
-                                a.classical_trust or classical_trusted_from_env(), a.estate_artifact_id, a.estate_key_id)
-    except (RefuseReanchor, keystore.KeyMissing) as e:
+                                a.classical_trust or classical_trusted_from_env(), a.estate_artifact_id, a.estate_key_id,
+                                tsa_url=a.tsa)
+    except (RefuseReanchor, keystore.KeyMissing, TimestampError) as e:
         print(f"REFUSED: {e}"); return 1
     out = a.out or a.artifact + ".reanchor.json"
     ev_out = (out[:-5] if out.endswith(".json") else out) + ".tnfl-event.json"
@@ -186,5 +197,7 @@ def cli_main(argv):
     st = rec["statement"]
     print(f"Re-anchored {a.artifact}: {CLASSICAL_ALG} signature by pinned key {st['classical']['key_fingerprint_sha3_256'][:16]}... verified")
     print(f"  trust root from {st['trust_root']['from_utc']}: ML-DSA-65 {rec['ml_dsa_65']['key_id'][:16]}... + SLH-DSA {rec['slh_dsa_sha2_128f']['key_id'][:16]}...")
+    if "rfc3161" in rec:
+        print(f"  {describe(rec['rfc3161'])}")
     print(f"  record: {out}\n  TNFL event: {ev_out}")
     return 0
