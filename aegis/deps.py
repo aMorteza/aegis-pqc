@@ -35,6 +35,7 @@ import re
 import secrets
 import shutil
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
@@ -724,3 +725,169 @@ def host_image_id() -> str:
     except ImportError:
         pv = "?"
     return f"host:{sys.implementation.name}-{sys.version.split()[0]}-{sys.platform}-pip{pv}"
+
+
+# --------------------------------------------------------------------------- Go / Rust: add declared dependencies
+#
+# A Go or Rust patch declares its new dependencies (`new_dependencies`); no model can produce go.sum or
+# Cargo.lock hashes, so Aegis adds them itself after the patch applies. The networked step sees only the
+# repository's own manifest and lockfile (the patch may not have touched them), an Aegis-written stub
+# target, and validated `name@version` strings: never model-written code or manifests. Nothing it runs
+# executes package code (`go get` and `cargo add` resolve and download only; no build scripts run).
+
+ECOSYSTEM_HOSTS = {"Go": ("proxy.golang.org", "sum.golang.org"), "Rust": ("index.crates.io", "static.crates.io")}
+ECOSYSTEM_FILES = {"Go": ("go.mod", "go.sum"), "Rust": ("Cargo.toml", "Cargo.lock")}
+_GO_MODVER = re.compile(r"^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+incompatible)?$")
+_CARGO_REQ = re.compile(r"^[~^=]?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?$")
+_GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?([^\s()]+)\s+v\S+")
+# The networked step may not be steered by the operator's or the repository's tool config.
+_GO_ENV = {"GOPROXY": "https://proxy.golang.org", "GOSUMDB": "sum.golang.org", "GOTOOLCHAIN": "local",
+           "GOFLAGS": "-mod=mod", "GONOSUMDB": "", "GONOSUMCHECK": "", "GOPRIVATE": "", "GOINSECURE": "",
+           "GONOPROXY": "", "GOWORK": "off", "CGO_ENABLED": "0",
+           "GOENV": "off"}  # no `go env -w` file: GOPRIVATE/GOINSECURE there would skip the checksum DB
+_CARGO_ENV = {"CARGO_REGISTRIES_CRATES_IO_PROTOCOL": "sparse", "CARGO_NET_OFFLINE": "false",
+              "CARGO_TERM_COLOR": "never"}
+
+
+def declared_dependencies(language: str, tree: str) -> set[str]:
+    """Names the manifest at the tree root already requires (Go module paths; normalized crate names)."""
+    files = ECOSYSTEM_FILES.get(language)
+    if not files or not os.path.isfile(os.path.join(tree, files[0])):
+        return set()
+    text = _read(tree, files[0]).decode("utf-8", "replace")
+    if language == "Go":
+        out, block = set(), False
+        for line in text.splitlines():
+            s = line.split("//")[0].strip()
+            if s.startswith("require ("):
+                block = True; continue
+            if block and s == ")":
+                block = False; continue
+            if block or s.startswith("require "):
+                m = _GO_REQUIRE.match(s)
+                if m:
+                    out.add(m.group(1))
+        return out
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ManifestError(f"Cargo.toml does not parse: {e}") from None
+    tables = [doc.get(k, {}) for k in ("dependencies", "dev-dependencies", "build-dependencies")]
+    tables += [t.get(k, {}) for t in doc.get("target", {}).values() if isinstance(t, dict)
+               for k in ("dependencies", "dev-dependencies", "build-dependencies")]
+    return {normalize(n) for t in tables if isinstance(t, dict) for n in t}
+
+
+def missing_dependencies(language: str, tree: str, declared: list[dict]) -> list[dict]:
+    """The proposal's declared dependencies that the tree's manifest does not require yet."""
+    have = declared_dependencies(language, tree)
+    key = (lambda n: n) if language == "Go" else normalize
+    seen, out = set(), []
+    for d in declared:
+        if key(d["name"]) not in have and key(d["name"]) not in seen:
+            seen.add(key(d["name"])); out.append(d)
+    return out
+
+
+def _go_version(v: str) -> str:
+    v = str(v).strip()
+    if re.fullmatch(r"\d+\.\d+\.\d+.*", v):
+        v = "v" + v
+    if not _GO_MODVER.match(v):
+        raise ManifestError(f"{v!r} is not a Go module version (vMAJOR.MINOR.PATCH)")
+    return v
+
+
+def dependency_argv(language: str, deps: list[dict], allowed, import_paths=()) -> list[str]:
+    """One validated command that adds `deps`. Names must be allowlisted; versions must be plain registry
+    versions. Go fetches the package import paths the patch uses under each module (so go.sum gets the
+    zip hashes the build needs), or the module itself when it imports none."""
+    allowed_set = set(allowed) if language == "Go" else {normalize(a) for a in allowed}
+    specs = []
+    for d in deps:
+        name = d["name"] if language == "Go" else normalize(d["name"])
+        if name not in allowed_set:
+            raise ManifestError(f"dependency not on the allowlist: {d['name']}")
+        if language == "Go":
+            ver = _go_version(d.get("version", ""))
+            pkgs = sorted(p for p in import_paths if p == name or p.startswith(name + "/")) or [name]
+            specs += [f"{p}@{ver}" for p in pkgs]
+        elif language == "Rust":
+            ver = str(d.get("version", "")).strip()
+            if not _CARGO_REQ.match(ver):
+                raise ManifestError(f"{ver!r} is not a plain crates.io version requirement")
+            specs.append(f"{d['name']}@{ver}")
+        else:
+            raise ManifestError(f"adding dependencies is not supported for {language}")
+    if language == "Go":
+        return ["go", "get", *specs]
+    return ["cargo", "add", "--quiet", "--", *specs]
+
+
+@dataclass
+class DependencyChange:
+    language: str
+    added: list               # [{name, version}] as declared
+    argv: list
+    egress_hosts: list
+    files: dict               # {manifest/lockfile name: (before text or None, after text)}
+    backend: str
+
+    def record(self) -> dict:
+        return {"status": "added", "language": self.language, "added": self.added, "argv": self.argv,
+                "egress_hosts": self.egress_hosts, "backend": self.backend,
+                "files": {k: {"before_sha3": _sha3(b.encode()) if b is not None else None,
+                              "after_sha3": _sha3(a.encode())} for k, (b, a) in sorted(self.files.items())}}
+
+
+def add_dependencies(language: str, tree: str, deps: list[dict], runner, allowed, import_paths=(),
+                     extra_hosts=()) -> DependencyChange:
+    """Add `deps` to the manifest and lockfile at the root of `tree` (which is NOT modified: the caller re-checks
+    the result before copying it in). Raises ManifestError (refused before running) or ResolveError (ran, failed)."""
+    files = ECOSYSTEM_FILES.get(language)
+    if not files:
+        raise ManifestError(f"adding dependencies is not supported for {language}")
+    if not os.path.isfile(os.path.join(tree, files[0])):
+        raise ManifestError(f"no {files[0]} at the repository root to add dependencies to")
+    argv = dependency_argv(language, deps, allowed, import_paths)
+    hosts = sorted(set(ECOSYSTEM_HOSTS[language]) | {h.strip().lower() for h in extra_hosts if h and h.strip()})
+    staging = tempfile.mkdtemp(prefix="aegis-depadd-")
+    try:
+        before = {}
+        for name in files:
+            src = os.path.join(tree, name)
+            if os.path.isfile(src) and not os.path.islink(src):
+                shutil.copyfile(src, os.path.join(staging, name))
+                before[name] = _read(tree, name).decode("utf-8", "replace")
+        os.makedirs(os.path.join(staging, "tmp"))
+        if language == "Rust":  # cargo refuses a package without a target; never the repository's code
+            os.makedirs(os.path.join(staging, "src"))
+            with open(os.path.join(staging, "src", "lib.rs"), "w"):
+                pass
+        env = dict(_GO_ENV if language == "Go" else _CARGO_ENV)
+        try:
+            r = runner.add_dependencies(staging, argv, hosts, env)
+        except OSError as e:
+            raise ResolveError(f"dependency step could not start ({type(e).__name__}: {argv[0]} not available?)") from None
+        if not r.passed:
+            raise ResolveError(failure_reason(r, "", hosts))
+        after = {}
+        for name in files:
+            p = os.path.join(staging, name)
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    after[name] = fh.read()
+        if language == "Go" and "go.mod" in after:
+            # `go get` in a code-less stub marks everything `// indirect`; the patch imports the declared modules
+            # directly (what `go mod tidy` would write, without letting tidy see a tree that drops requires).
+            for d in deps:
+                if any(p == d["name"] or p.startswith(d["name"] + "/") for p in import_paths):
+                    after["go.mod"] = re.sub(rf"(?m)^(\s*(?:require\s+)?{re.escape(d['name'])}\s+v\S+)\s+// indirect$",
+                                             r"\1", after["go.mod"])
+        changed = {k: (before.get(k), v) for k, v in after.items() if before.get(k) != v}
+        if files[0] not in changed:
+            raise ResolveError(f"{argv[0]} ran but {files[0]} did not change")
+        return DependencyChange(language, [{"name": d["name"], "version": d.get("version")} for d in deps],
+                                argv, hosts, changed, getattr(runner, "backend", "?"))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)

@@ -99,7 +99,8 @@ PROXY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "egress_
 
 
 def docker_resolve_argv(staging: str, image: str, pip_args: list[str], limits: SandboxLimits, name: str,
-                        network: str = "bridge", proxy_url: str | None = None, cmd: list[str] | None = None) -> list[str]:
+                        network: str = "bridge", proxy_url: str | None = None, cmd: list[str] | None = None,
+                        env: dict | None = None) -> list[str]:
     """Phase (a): only the staging directory mounted (never the repository tree). `network` is the per-resolve
     --internal network whose only way out is the allowlisting proxy at `proxy_url`."""
     staging = os.path.abspath(staging)
@@ -110,6 +111,7 @@ def docker_resolve_argv(staging: str, image: str, pip_args: list[str], limits: S
             "-e", "HOME=/deps/tmp", "-e", "TMPDIR=/deps/tmp", "-e", "PIP_CONFIG_FILE=/dev/null",
             "-e", "PYTHONNOUSERSITE=1",
             *(["-e", f"AEGIS_PROXY={proxy_url}"] if proxy_url else []),
+            *[a for k, v in sorted((env or {}).items()) for a in ("-e", f"{k}={v}")],
             "-v", f"{staging}:/deps:rw",
             "-w", "/deps", *_user(), image, *cmd]
 
@@ -187,13 +189,14 @@ class SandboxRunner:
                     pass
 
     def run_in_resolve_network(self, staging: str, cmd: list[str], allow_hosts: list[str], watchdog=None,
-                               timeout: int | None = None) -> SandboxResult:
+                               timeout: int | None = None, env: dict | None = None) -> SandboxResult:
         """Run `cmd` in a phase-(a) container (staging at /deps, proxy URL in $AEGIS_PROXY). Docker only.
         The proxy's DENY lines are appended to stderr as `[egress] DENY host:port why`."""
         name = f"aegis-res-{secrets.token_hex(6)}"
         with self.egress(allow_hosts) as (net, url, logs):
             argv = docker_resolve_argv(staging, self.image, [], self.limits, name, network=net, proxy_url=url,
-                                       cmd=[a.replace("{proxy}", url) for a in cmd])
+                                       cmd=[a.replace("{proxy}", url) for a in cmd],
+                                       env={k: v.replace("{proxy}", url) for k, v in (env or {}).items()})
             r = self._exec(argv, None, None, timeout or self.limits.resolve_timeout_s, name, watchdog)
             denied = [ln for ln in logs().splitlines() if ln.startswith("DENY ")]
         if denied:
@@ -219,6 +222,30 @@ class SandboxRunner:
             tmp = os.path.join(staging, "tmp")
             env = {**os.environ, "TMPDIR": tmp, "HOME": tmp, "PIP_CONFIG_FILE": os.devnull}
         return self._exec(argv, staging, env, self.limits.resolve_timeout_s, name, watchdog)
+
+    # Host variables that could point the Go/Cargo dependency step at another registry or proxy.
+    _DEP_ENV_DROP = ("GO", "CARGO_REGISTR", "CARGO_SOURCE", "CARGO_HTTP", "CARGO_NET", "HTTP_PROXY", "HTTPS_PROXY",
+                     "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
+    _DEP_ENV_KEEP = ("GOPATH", "GOMODCACHE", "GOROOT", "GOCACHE")
+
+    def add_dependencies(self, staging: str, argv: list[str], allow_hosts: list[str], env: dict) -> SandboxResult:
+        """Phase (a) for Go/Rust: run `argv` (`go get ...` / `cargo add ...`) in `staging`, which holds only the
+        repository's manifest and lockfile plus an Aegis stub, never the repository tree. On Docker the only way
+        out is the allowlisting proxy (the image must carry the toolchain). On "none" the host's module caches
+        are used so the offline test phase finds what was fetched; registry/proxy overrides are dropped."""
+        staging = os.path.abspath(staging)
+        if self.backend == "docker":
+            if not allow_hosts:
+                raise ValueError("a Docker dependency step needs a non-empty egress allowlist")
+            proxied = {**env, "HTTPS_PROXY": "{proxy}", "HTTP_PROXY": "{proxy}", "GOPATH": "/deps/tmp/go",
+                       "CARGO_HOME": "/deps/tmp/cargo"}
+            return self.run_in_resolve_network(staging, argv, allow_hosts, env=proxied)
+        base = {k: v for k, v in os.environ.items()
+                if k in self._DEP_ENV_KEEP or not k.startswith(self._DEP_ENV_DROP)}
+        tmp = os.path.join(staging, "tmp")
+        full = {**base, "TMPDIR": tmp, **{k: v for k, v in env.items() if v != ""}}
+        name = f"aegis-dep-{secrets.token_hex(6)}"
+        return self._exec(argv, staging, full, self.limits.resolve_timeout_s, name)
 
     def run(self, tree: str, cmd: list[str], deps=None) -> SandboxResult:
         """Phase (b). deps: a deps.ResolvedDeps (or None), mounted read-only; the network stays off."""

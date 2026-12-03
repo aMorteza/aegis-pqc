@@ -1,6 +1,6 @@
 """Remediation orchestrator: one deterministic state machine per work item.
 
-    PLANNED -> CONTEXT_BUILT -> PATCH_PROPOSED -> PATCH_APPLIED -> TESTS_PASS -> PATCHED
+    PLANNED -> CONTEXT_BUILT -> PATCH_PROPOSED -> PATCH_APPLIED [-> DEPENDENCIES_ADDED] -> TESTS_PASS -> PATCHED
     any failure -> RETRY (deterministic feedback only, within budget) -> HOLD
 
 After PATCHED: MUTANTS_GENERATED -> TESTS_PROPOSED -> DIFF_TESTS_PASS ->
@@ -15,6 +15,7 @@ repository's own tests in the sandbox, and decides.
 from __future__ import annotations
 
 import datetime
+import difflib
 import hashlib
 import json
 import os
@@ -81,6 +82,7 @@ class ItemRun:
     pr: dict | None = None
     findings: list = field(default_factory=list)
     eligibility: dict | None = None
+    dependency_change: dict | None = None
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
 
     def to(self, state: str, note: str = ""):
@@ -270,6 +272,8 @@ class Orchestrator:
                   "policy_definition": policy_definition(w.policy, w.language), "scope_document": self.scope.document, "bundle": b}
         if self.deps is not None:
             record["dependencies"] = self.deps.record()
+        if it.dependency_change is not None:
+            record["dependency_change"] = it.dependency_change
         dst = os.path.join(tree, ".aegis", "attestations", f"{w.id}.json")
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as fh:
@@ -326,6 +330,9 @@ class Orchestrator:
                                 + "\n".join(f"- {p} (scope pattern {g})" for p, g in excluded))
                     it.to("RETRY", f"patch touched {len(excluded)} scope-excluded path(s)"); continue
                 it.to("PATCH_APPLIED", ", ".join(res.paths))
+                added, hold = self._add_dependencies(scratch, w, it, proposal, res.paths)
+                if hold:
+                    it.to("HOLD", hold); it.verdict = f"HOLD - dependency add failed: {hold}"; return None
                 r = self._run_tests(scratch, cmd)
                 if not r.passed:
                     feedback = "Existing tests failed after applying your patch:\n" + _tail(r)
@@ -333,12 +340,57 @@ class Orchestrator:
                 it.to("TESTS_PASS")
                 # Promote the scratch result into the working tree.
                 shutil.rmtree(tree); shutil.copytree(scratch, tree)
-            it.applied_diff = proposal["diff"]
+            it.applied_diff = proposal["diff"] + added
             it.to("PATCHED")
-            return proposal["diff"]
+            return it.applied_diff
         it.to("HOLD", "patch attempt budget exhausted")
         it.verdict = f"HOLD - budget: {self.budgets.patch_attempts} patch attempts failed"
         return None
+
+    def _add_dependencies(self, scratch: str, w: WorkItem, it: ItemRun, proposal: dict, paths) -> tuple[str, str | None]:
+        """Go/Rust: add the proposal's declared dependencies that the manifest does not require yet (the model
+        cannot write go.sum / Cargo.lock hashes). The result is re-checked by the patch applier's manifest rules
+        and recorded. Returns (manifest/lockfile diff to append to the applied diff, HOLD reason or None)."""
+        it.dependency_change = None  # from an earlier attempt
+        files = depres.ECOSYSTEM_FILES.get(w.language)
+        if not files:
+            return "", None
+        try:
+            missing = depres.missing_dependencies(w.language, scratch, proposal.get("new_dependencies", []))
+        except depres.ManifestError as e:
+            return "", str(e)
+        if not missing:
+            return "", None
+        names = ", ".join(d["name"] for d in missing)
+        edited = sorted(p for p in paths if p in files)
+        if edited:
+            return "", (f"the patch edits {', '.join(edited)} but does not require the declared {names}; declare "
+                        "dependencies in new_dependencies only and leave the manifest to Aegis")
+        if self.sandbox.backend != "docker" and not self.allow_unsandboxed:
+            return "", "dependency step was not isolated; pass allow_unsandboxed=True to accept"
+        imports = re.findall(r'"([A-Za-z0-9._~/-]+)"', "\n".join(
+            ln for ln in _added_lines(proposal["diff"], ".go")))
+        try:
+            change = depres.add_dependencies(w.language, scratch, missing, self.sandbox,
+                                             ALLOWED_DEPS.get(w.language, ()), imports, self.egress_hosts)
+        except (depres.ManifestError, depres.ResolveError) as e:
+            return "", f"{names}: {e}"
+        diff = "".join(
+            "".join(difflib.unified_diff((before or "").splitlines(True), after.splitlines(True),
+                                         f"a/{name}" if before is not None else "/dev/null", f"b/{name}"))
+            for name, (before, after) in sorted(change.files.items()))
+        errs = patcher._check_manifest(proposal["diff"] + diff, files[0], w.language)
+        if errs:
+            return "", "the added dependencies changed the manifest in a way the patch rules refuse: " + "; ".join(errs)
+        for name, (_, after) in change.files.items():
+            with open(os.path.join(scratch, name), "w", encoding="utf-8") as fh:
+                fh.write(after)
+        manifest_diff = "".join(difflib.unified_diff(
+            (change.files[files[0]][0] or "").splitlines(True), change.files[files[0]][1].splitlines(True),
+            f"a/{files[0]}", f"b/{files[0]}"))
+        it.dependency_change = {**change.record(), "manifest_diff": manifest_diff}
+        it.to("DEPENDENCIES_ADDED", f"{names} via {' '.join(change.argv[:2])}")
+        return diff, None
 
     def _check_test_files(self, tree: str, w: WorkItem, files: list) -> list[str]:
         errs = []
@@ -501,6 +553,16 @@ def _item_inventory(inv: dict, w: WorkItem) -> dict:
     algs = sorted({f["algorithm"] for f in findings})
     return {**inv, "findings": findings, "finding_count": len(findings),
             "by_algorithm": {a: sum(1 for f in findings if f["algorithm"] == a) for a in algs}}
+
+
+def _added_lines(diff: str, ext: str):
+    """Lines a unified diff adds to files ending in `ext`."""
+    on = False
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            on = line.rstrip().endswith(ext)
+        elif on and line.startswith("+"):
+            yield line[1:]
 
 
 def _now() -> str:
