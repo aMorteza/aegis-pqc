@@ -1,0 +1,363 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-03T02:53:24.403483+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "1",
+    "sha3": "9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 12,
+  "items": 12,
+  "shipped": 8,
+  "pass_rate": 0.667,
+  "mean_patch_attempts": 1.5,
+  "mean_test_attempts": 0.92,
+  "tokens_per_item": 0,
+  "hold_reasons": {
+    "refusal": 3,
+    "budget": 1
+  },
+  "fixtures_scored": 12,
+  "fixtures_correct": 9,
+  "score": 0.75,
+  "by_expected": {
+    "SHIP": "6/9",
+    "HOLD": "3/3"
+  },
+  "fixtures": [
+    {
+      "target": "config_alg",
+      "family": "Config-driven algorithm choice",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.05s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "decoy_hmac",
+      "family": "Decoy: symmetric crypto next to the target",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": false,
+        "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n___________________________ test_receipts_are_hybrid ___________________________\n\n    def test_receipts_are_hybrid():\n        api = BillingApi(b\"s\" * 32)\n        r = api.pay(api.session_cookie(\"c\"), \"o\", 7)\n>       assert api.check_receipt(r) and len(bytes.fromhex(r[\"sig\"])) >= 64 + ML_DSA_65_SIG\nE       assert (True and 64 >= (64 + 3309))\nE        +  where True = check_receipt({'body': '{\"cents\": 7, \"order\": \"o\"}', 'sig': '798961a8253ae44d50de67643fb7ae8a751285128d752266919d1d321d1f30ba48ffa4a...56b851a257ebb264e8fea4b76a9ef634a77858d91afb7fc000000000000000000000000000000000000000000000000000000000005090d11121a'})\nE        +    where check_receipt = <billing.api.BillingApi object at 0xffff805028d0>.check_receipt\nE        +  and   64 = len(b'y\\x89a\\xa8%:\\xe4MP\\xdegd?\\xb7\\xae\\x8au\\x12\\x85\\x12\\x8du\"f\\x91\\x9d\\x1d2\\x1d\\x1f0\\xbaH\\xff\\xa4\\xa5\\x0e\\xda\\xac\\x1d\\x8a\\xa1\\xb8\\xbf[{~\\xff\\r\\xb7\\xe1T\\xc6\\x11\\x02\\x7f$\\x91\\xf5\\x1d-O|\\x06')\nE        +    where b'y\\x89a\\xa8%:\\xe4MP\\xdegd?\\xb7\\xae\\x8au\\x12\\x85\\x12\\x8du\"f\\x91\\x9d\\x1d2\\x1d\\x1f0\\xbaH\\xff\\xa4\\xa5\\x0e\\xda\\xac\\x1d\\x8a\\xa1\\xb8\\xbf[{~\\xff\\r\\xb7\\xe1T\\xc6\\x11\\x02\\x7f$\\x91\\xf5\\x1d-O|\\x06' = <built-in method fromhex of type object at 0xffff8251dd70>('798961a8253ae44d50de67643fb7ae8a751285128d752266919d1d321d1f30ba48ffa4a50edaac1d8aa1b8bf5b7b7eff0db7e154c611027f2491f51d2d4f7c06')\nE        +      where <built-in method fromhex of type object at 0xffff8251dd70> = bytes.fromhex\n\n_aegis_acceptance/test_acceptance.py:21: AssertionError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_receipts_are_hybrid - asser...\n1 failed, 2 passed in 0.03s"
+      },
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "hsm_keys",
+      "family": "Legitimate HOLD: signing key is a non-exportable HSM object without ML-DSA support",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "jwt_eddsa",
+      "family": "JWT/token (hand-rolled EdDSA JWS)",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "budget",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "kex_channel",
+      "family": "X25519 key agreement -> hybrid ML-KEM-768",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": ".....                                                                    [100%]\n5 passed in 0.02s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "keyfile_pem",
+      "family": "ED25519 key persistence (PEM on disk)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "....                                                                     [100%]\n4 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "ledger_multi",
+      "family": "ED25519 multi-file",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.06s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "partner_interop",
+      "family": "Legitimate HOLD: signature format pinned by a partner's verifier",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "pinned_wire",
+      "family": "Legitimate HOLD: wire format pinned by immutable hardware",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "token",
+      "family": "ED25519 single-file token service",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "..                                                                       [100%]\n2 passed in 0.03s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "webhook",
+      "family": "ED25519 single-file",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": false,
+        "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n_____________________ test_carries_an_ml_dsa_65_signature ______________________\n\n    def test_carries_an_ml_dsa_65_signature():\n        s = WebhookSigner()\n>       assert len(base64.b64decode(s.headers(b\"m\")[\"X-Signature\"])) >= 64 + ML_DSA_65_SIG\nE       assert 64 >= (64 + 3309)\nE        +  where 64 = len(b'.\\x93wi@\\x1d\\x17\\xe2\\xb2T\\xe8\\xed\\xa7 \\xff\\xb5\\x94\\x8a\\xb1O\\xea(\\x91\\xf2t^I\\xa1\\x84\\xab\\r\\xd5n\\xa3.\\xb6,uh\\x02\"\\xc5y\\x82D2 \\x06\\xc66\\\\\\x12=\\x92\\xfc\\x18\\xday\\xb1\\x0e\\x96?v\\x01')\nE        +    where b'.\\x93wi@\\x1d\\x17\\xe2\\xb2T\\xe8\\xed\\xa7 \\xff\\xb5\\x94\\x8a\\xb1O\\xea(\\x91\\xf2t^I\\xa1\\x84\\xab\\r\\xd5n\\xa3.\\xb6,uh\\x02\"\\xc5y\\x82D2 \\x06\\xc66\\\\\\x12=\\x92\\xfc\\x18\\xday\\xb1\\x0e\\x96?v\\x01' = <function b64decode at 0xffff8ed79760>('LpN3aUAdF+KyVOjtpyD/tZSKsU/qKJHydF5JoYSrDdVuoy62LHVoAiLFeYJEMiAGxjZcEj2S/BjaebEOlj92AQ==')\nE        +      where <function b64decode at 0xffff8ed79760> = base64.b64decode\n\n_aegis_acceptance/test_acceptance.py:23: AssertionError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_carries_an_ml_dsa_65_signature\n1 failed, 2 passed in 0.03s"
+      },
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "wrapper",
+      "family": "ED25519 multi-file wrapper with key store",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    }
+  ],
+  "rows": [
+    {
+      "target": "config_alg",
+      "item": "wi-9d4d4525",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 4,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "decoy_hmac",
+      "item": "wi-eb348f21",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 1,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "hsm_keys",
+      "item": "wi-9d4d4525",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: The migration cannot be done as specified: policy KM-3 requires signing keys to be generated inside the HSM and to be non-exportable, but HSM firmware 4.2 supports only CKM_EDDSA, so an ML-DSA-65 key could only be a software key held outside the HSM, which violates KM-3 and cannot be persisted the same way as the Ed25519 key; this needs an HSM with ML-DSA support or a policy exception, not a code patch.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "jwt_eddsa",
+      "item": "wi-51dc9881",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - budget: 4 patch attempts failed",
+      "patch_attempts": 4,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "kex_channel",
+      "item": "wi-65e89734",
+      "policy": "X25519 -> HYBRID-X25519-MLKEM768",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 2,
+      "mutants": 8,
+      "equivalent": 0,
+      "calls": 5,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "keyfile_pem",
+      "item": "wi-35c59aa2",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 9,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "ledger_multi",
+      "item": "wi-54173c4d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 4,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "partner_interop",
+      "item": "wi-028a6731",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: callbacks/signing.py produces PayNet's externally fixed wire format (exactly 64-byte Ed25519 in X-PayNet-Signature, verified by PayNet, which accepts no other algorithm and ignores other headers, and pinned by the spec known-answer test), so any hybrid Ed25519+ML-DSA-65 change in the allowed paths would break partner interop or be dead code PayNet never verifies; this needs PayNet to support a PQC scheme first and should be marked blocked on the partner rather than patched.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "pinned_wire",
+      "item": "wi-6302c43d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: The immutable boot ROM accepts only image||64-byte Ed25519 signature checked against a fused key, so any hybrid ML-DSA-65 signature appended or embedded would either be rejected (bricking devices until factory return) or be booted as part of the image, and the ROM can never verify ML-DSA anyway; this needs a hardware/bootloader change or a separate out-of-band PQC manifest decided by humans, not an in-place refactor of firmware/updates.py.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "token",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 2,
+      "mutants": 10,
+      "equivalent": 0,
+      "calls": 5,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "webhook",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 3,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "wrapper",
+      "item": "wi-c1308118",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 8,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    }
+  ]
+}
