@@ -209,3 +209,18 @@ def test_openai_compat_request_and_refusal():
 def test_openai_compat_rejects_plain_http_to_remote():
     with pytest.raises(ValueError):
         OpenAICompatPort("http://models.example.com/v1", "m")
+
+
+@pytest.mark.parametrize("reply, kind", [
+    (patch(diff="", rationale="The boot ROM pins a 64-byte Ed25519 signature; no patch can change that."), "refusal"),
+    (patch(diff="  \n", rationale="Wire format fixed by a partner spec."), "refusal"),
+    (patch(diff="", rationale="  "), "invalid_output"),            # no reason given: not a decline
+    (patch(diff="", rationale="x", work_item=5), "invalid_output"),  # otherwise schema-invalid: not a decline
+    (patch(diff="not a diff", rationale="x"), "invalid_output"),     # non-empty garbage diff
+])
+def test_in_schema_decline_is_a_refusal(reply, kind):
+    """Finding E: an empty diff with a rationale is the model declining, recorded as a refusal HOLD."""
+    out, hold = call_or_hold(RecordedPort([reply]).propose_patch, preq())
+    assert out is None and hold.startswith(f"HOLD - {kind}"), hold
+    if kind == "refusal":
+        assert "declined with an empty diff" in hold
