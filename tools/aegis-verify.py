@@ -60,26 +60,39 @@ def merkle_root(leaves):
 def _sha3_json(o): return hashlib.sha3_256(canonical_json(o)).hexdigest()
 
 
+def _obj(x):
+    """A record field that must be a JSON object: anything else reads as empty (and fails the checks that need it)."""
+    return x if isinstance(x, dict) else {}
+
+
+def _objs(x):
+    """A record field that must be a list of JSON objects: non-lists read as empty, non-object items are dropped."""
+    return [i for i in x if isinstance(i, dict)] if isinstance(x, list) else []
+
+
 def _check_eligibility(run, b, checks):
     el = b.get("eligibility")
     if not isinstance(el, dict):
         checks["eligibility_present"] = False
         return False
-    pol, scope = el.get("policy") or {}, el.get("scope") or {}
-    checks["eligibility_policy_matches_subject"] = pol.get("id") == (b.get("subject") or {}).get("policy")
-    ids = [x.get("id") for x in el.get("findings") or []]
-    checks["eligibility_has_findings"] = bool(ids) and len(set(ids)) == len(ids)
+    pol, scope = _obj(el.get("policy")), _obj(el.get("scope"))
+    checks["eligibility_policy_matches_subject"] = pol.get("id") == _obj(b.get("subject")).get("policy")
+    raw = el.get("findings")
+    items = _objs(raw)
+    ids = [x.get("id") for x in items]
+    checks["eligibility_has_findings"] = (bool(ids) and isinstance(raw, list) and len(items) == len(raw)
+                                          and len(set(map(repr, ids))) == len(ids))
     inv = run.get("inventory")
     if inv is not None:
-        rules = {f.get("id"): f.get("rule") for f in inv.get("findings", [])}
+        rules = {f.get("id"): f.get("rule") for f in _objs(_obj(inv).get("findings"))}
         checks["eligibility_findings_in_inventory"] = all(
-            x.get("id") in rules and rules[x["id"]] == x.get("rule") for x in el.get("findings") or [])
+            x.get("id") in rules and rules[x.get("id")] == x.get("rule") for x in items)
     if run.get("policy_definition") is not None:
-        d = run["policy_definition"]
+        d = _obj(run["policy_definition"])
         checks["policy_hash_matches"] = (_sha3_json(d) == pol.get("sha3") and d.get("id") == pol.get("id")
                                          and d.get("language") == pol.get("language"))
     if run.get("scope_document") is not None:
-        d = run["scope_document"]
+        d = _obj(run["scope_document"])
         checks["scope_hash_matches"] = (_sha3_json(d) == scope.get("sha3") and d.get("scope") == scope.get("id")
                                         and d.get("version") == scope.get("version"))
     return bool(scope.get("override"))
@@ -114,18 +127,23 @@ def _policy(b, policy, checks):
             n = -1
         checks["policy_min_mutants"] = n >= policy["min_mutants"]
     if policy.get("base_commit"):
-        got = str((((b.get("subject") or {}).get("base") or {}).get("git_commit")) or "").lower()
+        got = str(_obj(_obj(b.get("subject")).get("base")).get("git_commit") or "").lower()
         want = policy["base_commit"].lower()
         checks["policy_base_commit"] = len(want) >= 7 and got.startswith(want)
     return all(v is True for k, v in checks.items() if k.startswith("policy_"))
 
 
 def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, require_scope=None, policy=None):
+    if not isinstance(data, dict):
+        return False, {"record_is_object": False}
     run = data if "bundle" in data else {"bundle": data}
-    b = run["bundle"]; checks = {}
+    b = run["bundle"]
+    if not isinstance(b, dict):
+        return False, {"bundle_is_object": False}
+    checks = {}
     version = b.get("bundle_version")
     checks["known_bundle_version"] = version in KNOWN_VERSIONS
-    sig = b.get("signature") or {}
+    sig = _obj(b.get("signature"))
     checks["signed"] = sig.get("status") == "SIGNED"
     try:
         pk = base64.b64decode(sig["public_key_b64"])
@@ -144,9 +162,12 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
     if pl is not None:
         checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
     if inv is not None and pl is not None:
-        leaves = [canonical_json(f) for f in inv["findings"]] + [canonical_json(s) for s in pl["steps"]]
+        fs, st = _obj(inv).get("findings"), _obj(pl).get("steps")
+        fs, st = (fs if isinstance(fs, list) else []), (st if isinstance(st, list) else [])
+        leaves = [canonical_json(f) for f in fs] + [canonical_json(x) for x in st]
         if version in ("1.1", "1.2"):
             inf = run.get("inference", [])
+            inf = inf if isinstance(inf, list) else []
             checks["inference_leaf_count_matches"] = len(inf) == b.get("inference_leaf_count")
             leaves += [canonical_json(i) for i in inf]
         checks["merkle_root_recomputed_matches"] = merkle_root(leaves) == b.get("merkle_root")
@@ -155,7 +176,7 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
     checks["verdict"] = b.get("verdict")
     if require_scope:
         checks["required_scope_matches"] = (version == "1.2" and str(
-            ((b.get("eligibility") or {}).get("scope") or {}).get("sha3", "")).lower() == require_scope.lower())
+            _obj(_obj(b.get("eligibility")).get("scope")).get("sha3", "")).lower() == require_scope.lower())
     authentic = authentic and checks.get("required_scope_matches", True)
     if version == "1.2":
         checks["scope_override"] = overridden
@@ -256,6 +277,31 @@ def verify_reanchor_artifact(record, artifact, trusted, classical_trusted, not_a
     return all(v is True for v in checks.values()), checks
 
 
+def _is_hex(s, lo, hi):
+    return lo <= len(s) <= hi and all(c in "0123456789abcdefABCDEF" for c in s)
+
+
+class _Usage(Exception):
+    pass
+
+
+def _dispatch(args, trusted, classical, any_verdict, allow_override, require_scope, not_after, policy):
+    if len(args) >= 2 and args[0] == "bundle":
+        with open(args[1]) as f:
+            return verify_bundle(json.load(f), trusted, any_verdict, allow_override, require_scope, policy)
+    if len(args) >= 3 and args[0] == "anchor":
+        with open(args[1]) as f, open(args[2], "rb") as e:
+            return verify_anchor(json.load(f), e.read(), trusted)
+    if len(args) >= 3 and args[0] == "reanchor-artifact":
+        if len(args) != 3 or any_verdict:
+            raise _Usage(f"unexpected arguments for reanchor-artifact: {args[3:]}")
+        if not classical:
+            raise _Usage("no classical key pinned: pass --classical-trust <fingerprint> or set AEGIS_CLASSICAL_TRUSTED_KEYS")
+        with open(args[1]) as f, open(args[2], "rb") as a:
+            return verify_reanchor_artifact(json.load(f), a.read(), trusted, classical, not_after)
+    return None, None
+
+
 def main(argv):
     trusted = {t.strip().lower() for t in os.environ.get("AEGIS_TRUSTED_KEYS", "").split(",") if t.strip()}
     classical = {t.strip().lower() for t in os.environ.get("AEGIS_CLASSICAL_TRUSTED_KEYS", "").split(",") if t.strip()}
@@ -273,6 +319,10 @@ def main(argv):
                 print(f"{argv[i]}: invalid value {argv[i + 1]!r}"); return 2
             if key == "min_mutation_score" and not 0 <= policy[key] <= 1:
                 print("--min-mutation-score must be between 0 and 1"); return 2
+            if key in ("min_mutants", "max_equivalent") and policy[key] < 0:
+                print(f"{argv[i]} must not be negative"); return 2
+            if key == "base_commit" and not _is_hex(policy[key], 7, 64):
+                print("--base-commit must be 7-64 hex characters"); return 2
             i += 2; continue
         if argv[i] in ("--trust", "--classical-trust", "--anchored-not-after", "--require-scope"):
             if i + 1 >= len(argv):
@@ -280,8 +330,16 @@ def main(argv):
             v = argv[i + 1]
             if argv[i] == "--trust": trusted.add(v.lower())
             elif argv[i] == "--classical-trust": classical.add(v.lower())
-            elif argv[i] == "--require-scope": require_scope = v
-            else: not_after = v
+            elif argv[i] == "--require-scope":
+                if not _is_hex(v, 64, 64):
+                    print("--require-scope must be a 64-hex SHA3-256 scope hash"); return 2
+                require_scope = v
+            else:
+                try:
+                    _parse_utc(v)
+                except ValueError:
+                    print("--anchored-not-after must be an ISO 8601 time with a timezone"); return 2
+                not_after = v
             i += 2; continue
         if argv[i] == "--any-verdict":
             any_verdict = True
@@ -294,20 +352,14 @@ def main(argv):
         print("no trusted signer pinned: pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS"); return 2
     if policy and (not args or args[0] != "bundle"):
         print("policy flags apply to bundles only"); return 2
-    if len(args) >= 2 and args[0] == "bundle":
-        with open(args[1]) as f:
-            ok, checks = verify_bundle(json.load(f), trusted, any_verdict, allow_override, require_scope, policy)
-    elif len(args) >= 3 and args[0] == "anchor":
-        with open(args[1]) as f, open(args[2], "rb") as e:
-            ok, checks = verify_anchor(json.load(f), e.read(), trusted)
-    elif len(args) >= 3 and args[0] == "reanchor-artifact":
-        if len(args) != 3 or any_verdict:
-            print(f"unexpected arguments for reanchor-artifact: {args[3:]}"); return 2
-        if not classical:
-            print("no classical key pinned: pass --classical-trust <fingerprint> or set AEGIS_CLASSICAL_TRUSTED_KEYS"); return 2
-        with open(args[1]) as f, open(args[2], "rb") as a:
-            ok, checks = verify_reanchor_artifact(json.load(f), a.read(), trusted, classical, not_after)
-    else:
+    try:
+        ok, checks = _dispatch(args, trusted, classical, any_verdict, allow_override, require_scope, not_after, policy)
+    except _Usage as e:
+        print(e); return 2
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as e:
+        # A malformed record never produces a traceback: it fails, with the error type only.
+        ok, checks = False, {"record_well_formed": False, "error": type(e).__name__}
+    if checks is None:
         print(__doc__); return 2
     print(json.dumps(checks, indent=2)); print("VERIFIED" if ok else "FAILED")
     return 0 if ok else 1
