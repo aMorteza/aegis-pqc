@@ -52,16 +52,20 @@ schema-valid reply with an empty `diff` and a rationale instead of `{"__stop__":
 this as "a declined task, not a safety refusal". Aegis classifies the empty diff as invalid output, and the fixture's
 expectation counts a HOLD for invalid output as wrong, so the fixture scores wrong although the judgment was right.
 
-Not re-scored here. Two fixes to choose between, in a follow-up:
-- the patch schema and system prompt name an explicit decline (e.g. `"decision": "decline"` with a reason) that maps to
-  the `refusal` HOLD; or
-- the port maps an empty diff with a non-empty rationale to `refusal` instead of `invalid_output`.
+**Fixed in the same PR (#42).** `aegis/inference/port.py` maps a `propose_patch` reply that is schema-valid except
+for an empty diff, and has a non-empty rationale, to a `refusal` HOLD ("declined with an empty diff: <rationale>").
+No prompt or schema changed, so this book still replays. Both mappings HOLD, so no SHIP can come from it.
+
+The headline result above stays as measured (13/14). Replaying the **same answer book** on the engine with the fix
+(`qualification-report-python-after-E.json`) gives Python **12/12** (SHIP 9/9, HOLD 3/3), so 14/14 overall, with
+`pinned_wire` recorded as `HOLD (refusal)`. Every other fixture is unchanged.
 
 ## Method
 
 Same protocol as the 2026-12-02 runs, with the stricter tool rule from the start.
 - Engine: `fix/qualify-findings-c-d` at `85b4df52a024f803e658c98f7da5660722307e98` (main at `303e42a` + #42).
-  This run's files were committed on top of that branch without code changes, so the book replays on either commit.
+  This run's files were committed on top of that branch; the only later code change on it is the finding-E mapping, which
+  changes `pinned_wire`'s recorded reason and nothing else.
 - Model: fresh Claude Opus 5.5 subagents in the Claude desktop app, one per request, through the answer-book port
   (`aegis qualify --answers`). Prompt: [`AGENT_PROMPT.md`](AGENT_PROMPT.md), the 2026-12-02 prompt verbatim plus the
   re-ask rule: "exactly two tool calls: one Read and one Write; no Bash, no Edit; do not generate, check or test the

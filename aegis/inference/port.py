@@ -247,11 +247,25 @@ class BasePort:
         except ValueError:
             raise PortError("invalid_output", "response is not JSON", meta) from None
         errors = validate(op, value) if isinstance(value, dict) else ["<root>: not an object"]
+        if _declined_patch(op, value, errors):
+            # Finding E: a model that declines inside the schema (empty diff, reason in the rationale) is refusing,
+            # not producing invalid output. Both HOLD; only the recorded reason differs.
+            raise PortError("refusal", "declined with an empty diff: " + value["rationale"].strip()[:200], meta)
         if errors:
             raise PortError("invalid_output", "; ".join(errors)[:200], meta)
         if "work_item" in value and value["work_item"] != req.work_item:
             raise PortError("invalid_output", "work_item mismatch", meta)
         return Inferred(value=value, meta=meta)
+
+
+def _declined_patch(op: str, value, errors: list) -> bool:
+    """A propose_patch reply that is schema-valid except for an empty diff, with a non-empty rationale."""
+    if op != "propose_patch" or not isinstance(value, dict):
+        return False
+    diff, why = value.get("diff"), value.get("rationale")
+    if not (isinstance(diff, str) and not diff.strip() and isinstance(why, str) and why.strip()):
+        return False
+    return all(e.startswith("diff: not a unified diff") for e in errors)
 
 
 def call_or_hold(fn, *args):
