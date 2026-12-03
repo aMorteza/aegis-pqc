@@ -7,8 +7,10 @@ recomputes that payload from the record and the evidence, so no field can be
 swapped. Both signer keys must match pinned fingerprints.
 
 Limitation: anchored_at_utc is the signer's own clock. It proves when the
-signer claims to have signed, not when the evidence existed. Pair the anchor
-with an RFC 3161 timestamp or a transparency-log entry for third-party time."""
+signer claims to have signed, not when the evidence existed. Pass tsa_url
+(CLI: --tsa URL) to add an RFC 3161 token over the exact payload bytes as the
+unsigned `rfc3161` field (see aegis/rfc3161.py); the verifier then reports the
+TSA genTime, checked against a pinned TSA certificate."""
 import hashlib
 from . import keystore
 
@@ -42,13 +44,13 @@ def _payload(digest, ts, label):
     return f"{PREFIX}|{digest}|{ts}|{label}".encode()
 
 
-def reanchor(evidence: bytes, label: str = ""):
+def reanchor(evidence: bytes, label: str = "", tsa_url=None, tsa_transport=None):
     ml, slh = _algs()
     ml_pk, ml_sk, slh_pk, slh_sk = _keys()
     digest = hashlib.sha3_256(evidence).hexdigest()
     ts = keystore.now()
     payload = _payload(digest, ts, label)
-    return {"anchor_version": "2", "label": label, "anchored_at_utc": ts,
+    rec = {"anchor_version": "2", "label": label, "anchored_at_utc": ts,
             "timestamp_source": "self-asserted signer clock (not an RFC 3161 token)",
             "evidence_sha3_256": digest, "evidence_bytes": len(evidence),
             "payload": payload.decode(),
@@ -59,12 +61,22 @@ def reanchor(evidence: bytes, label: str = ""):
                                   "public_key_b64": keystore.b64(slh_pk),
                                   "signature_b64": keystore.b64(slh.sign(slh_sk, payload))},
             "meaning": "The signer countersigned evidence with this exact SHA3-256 hash under FIPS 204 and FIPS 205."}
+    if tsa_url:
+        from . import rfc3161
+        rec["rfc3161"] = rfc3161.timestamp(payload, tsa_url, tsa_transport)
+    return rec
 
 
-def verify_anchor(anchor, evidence: bytes, trusted=None):
-    """trusted: fingerprints that must include BOTH the ML-DSA and SLH-DSA keys."""
+def verify_anchor(anchor, evidence: bytes, trusted=None, tsa_trusted=None, not_after=None, require_tsa=False):
+    """trusted: fingerprints that must include BOTH the ML-DSA and SLH-DSA keys.
+    tsa_trusted: SHA-256 fingerprints of TSA signing certificates; needed only when the record carries `rfc3161`.
+    not_after: ISO 8601 cutoff, checked against the TSA genTime when a valid pinned token is present.
+    require_tsa: a valid token under a pinned TSA is mandatory (rfc3161_required); implied by not_after + TSA pins."""
+    from . import rfc3161
     from .signing import trusted_from_env
     ml, slh = _algs()
+    if not isinstance(anchor, dict):
+        return {"record_is_object": False, "verdict": "FAILED"}
     trusted = {t.lower() for t in (trusted if trusted is not None else trusted_from_env())}
     checks = {}
     digest = hashlib.sha3_256(evidence).hexdigest()
@@ -83,6 +95,12 @@ def verify_anchor(anchor, evidence: bytes, trusted=None):
         except Exception:
             checks.setdefault(f"{name}_key_trusted", False)
             checks[f"{name}_valid"] = False
+    pins = tsa_trusted if tsa_trusted is not None else rfc3161.trusted_from_env()
+    if "rfc3161" in anchor:
+        checks.update(rfc3161.rfc3161_check_record(anchor["rfc3161"], expected or b"", pins))
+    rfc3161.rfc3161_apply_cutoff(checks, anchor.get("anchored_at_utc"), not_after)
+    rfc3161.rfc3161_apply_required(checks, require_tsa, pins, not_after)
+    tsa = ", RFC 3161 token valid under a pinned TSA" if "rfc3161" in anchor else ""
     checks["verdict"] = ("ANCHORED - both FIPS 204 and FIPS 205 signatures valid, bound to the evidence hash, signers pinned"
-                         if all(checks.values()) else "FAILED")
+                         + tsa if rfc3161.rfc3161_verdict(checks) else "FAILED")
     return checks

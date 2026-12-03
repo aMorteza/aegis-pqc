@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **RFC 3161 timestamps for re-anchors.** `aegis reanchor` and `aegis reanchor-artifact` take `--tsa URL` and store
+  a TimeStampToken over the exact signed payload in an unsigned `rfc3161` field. Anchor formats 2 and 3 are
+  unchanged (no version bump). `aegis reanchor verify` and `tools/aegis-verify.py` (`anchor`, `reanchor-artifact`)
+  verify it with a new pinned TSA set (`--tsa-trust <sha256 of the TSA cert DER>`, `AEGIS_TSA_TRUSTED_CERTS`), and
+  `--anchored-not-after` prefers the TSA genTime. The standalone `anchor` command now honours `--anchored-not-after`
+  (it was ignored before). `--require-tsa` makes a missing or untrusted token fail (`rfc3161_required`); it is implied
+  by `--anchored-not-after` with a pinned TSA, so a stripped token cannot pass on the signer's clock.
 - **Signed multi-arch container images.** `.github/workflows/container.yml` builds the scanner
   (`ghcr.io/exocognosis/aegis-pqc`) and sandbox (`ghcr.io/exocognosis/aegis-sandbox-python`) images for linux/amd64
   and linux/arm64 on `vX.Y.Z` tags, with SBOM and provenance attestations, and signs each digest keylessly with cosign.
