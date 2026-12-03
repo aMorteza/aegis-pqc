@@ -1,0 +1,106 @@
+{
+ "go_token": {
+  "states": [
+   "CONTEXT_BUILT",
+   "PATCH_PROPOSED",
+   "PATCH_APPLIED",
+   "DEPENDENCIES_ADDED",
+   "TESTS_PASS",
+   "PATCHED",
+   "MUTANTS_GENERATED",
+   "TESTS_PROPOSED",
+   "DIFF_TESTS_PASS",
+   "MUTANTS_KILLED",
+   "ATTESTED"
+  ],
+  "dependency_change": {
+   "status": "added",
+   "language": "Go",
+   "added": [
+    {
+     "name": "github.com/cloudflare/circl",
+     "version": "v1.6.1"
+    }
+   ],
+   "argv": [
+    "go",
+    "get",
+    "github.com/cloudflare/circl/sign/mldsa/mldsa65@v1.6.1"
+   ],
+   "egress_hosts": [
+    "proxy.golang.org",
+    "sum.golang.org"
+   ],
+   "backend": "none",
+   "files": {
+    "go.mod": {
+     "before_sha3": "35e6e2b6dc2826030e1aff643ae9a1370071b072f33289e062cca1ee37b75293",
+     "after_sha3": "95c7723dc6cbec765cd51122c4b116d350edb0b5ca8684e6c25540b6c04077af"
+    },
+    "go.sum": {
+     "before_sha3": null,
+     "after_sha3": "7543fb479f1c73522398311914b80d51a89c25105ef890044c520abd761e4478"
+    }
+   },
+   "manifest_diff": "--- a/go.mod\n+++ b/go.mod\n@@ -1,3 +1,8 @@\n module tokenservice\n \n go 1.25.0\n+\n+require (\n+\tgithub.com/cloudflare/circl v1.6.1\n+\tgolang.org/x/sys v0.10.0 // indirect\n+)\n"
+  },
+  "verdict": "SHIP"
+ },
+ "rs_token": {
+  "states": [
+   "CONTEXT_BUILT",
+   "PATCH_PROPOSED",
+   "PATCH_APPLIED",
+   "DEPENDENCIES_ADDED",
+   "TESTS_PASS",
+   "PATCHED",
+   "MUTANTS_GENERATED",
+   "TESTS_PROPOSED",
+   "DIFF_TESTS_PASS",
+   "RETRY",
+   "TESTS_PROPOSED",
+   "DIFF_TESTS_PASS",
+   "MUTANTS_KILLED",
+   "ATTESTED"
+  ],
+  "dependency_change": {
+   "status": "added",
+   "language": "Rust",
+   "added": [
+    {
+     "name": "ml-dsa",
+     "version": "0.1.0-rc.2"
+    },
+    {
+     "name": "sha2",
+     "version": "0.10"
+    }
+   ],
+   "argv": [
+    "cargo",
+    "add",
+    "--quiet",
+    "--",
+    "ml-dsa@0.1.0-rc.2",
+    "sha2@0.10"
+   ],
+   "egress_hosts": [
+    "index.crates.io",
+    "static.crates.io"
+   ],
+   "backend": "none",
+   "files": {
+    "Cargo.lock": {
+     "before_sha3": "3f21a89b2f10dd35295adc5989be4d6f4ea67add985e7a151d0ed5f6f2f0f9d9",
+     "after_sha3": "3af57c87e4c60c744415ef2a6b9a250286574250ea9814832f7867c933bdae74"
+    },
+    "Cargo.toml": {
+     "before_sha3": "c9b5bf6471a068f1f8e660b0b966d8c961c7955f09373cb9ec8af1cab622fc3b",
+     "after_sha3": "0bdc5e97afd18504ca7d05f7e9562b36d6c4046f4cf5358c5b05cc86e387629d"
+    }
+   },
+   "manifest_diff": "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -4,4 +4,6 @@\n edition = \"2021\"\n [dependencies]\n ed25519-dalek = \"2\"\n+ml-dsa = \"0.1.0-rc.2\"\n+sha2 = \"0.10\"\n signature = \"2\"\n"
+  },
+  "verdict": "SHIP"
+ }
+}
