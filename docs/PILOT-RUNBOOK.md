@@ -1,0 +1,350 @@
+# Pilot runbook: week one
+
+This is the implementation partner's playbook for the first week of an Aegis-PQC pilot. You run everything inside
+your own network, with your own model account and your own signing key. Aegis never sends anything to its authors.
+By Friday you should have:
+
+- an inventory of the quantum-vulnerable cryptography in one repository;
+- at least one reviewed pull request that migrates an in-scope Ed25519 call site to hybrid Ed25519 + ML-DSA-65;
+- a signed bundle for that pull request, verified independently;
+- a first draft of the pilot report.
+
+What the pilot may change is fixed by the pilot scope, [PILOT-SCOPE.md](PILOT-SCOPE.md) (`aegis-pilot` version 2).
+Read it first. It takes five minutes.
+
+## Terms used below
+
+| Term | Meaning |
+|---|---|
+| Finding | One detected use of classical cryptography (file, line, rule, evidence), with a stable ID `F1-…` that survives line shifts. See [SCANNER-EVIDENCE.md](SCANNER-EVIDENCE.md). |
+| HNDL / TNFL | Harvest-now-decrypt-later (encryption and key agreement that is recorded today and decrypted later) and trust-now-forge-later (signatures that can be forged later). They are the two risk axes used for ranking. |
+| Work item | The findings Aegis migrates together, usually in one directory, under one policy. Its ID looks like `wi-ff5f53da`. One work item becomes one pull request. |
+| Policy | A supported migration, e.g. `ED25519 -> HYBRID-ED25519-MLDSA65`. The pilot scope allows exactly one policy, for Python code using pyca/cryptography. |
+| Scope hash | SHA3-256 of the pilot scope document: `704b6be44accb9ae569cf27769976017408539609cc6b7cf752d2e52c7f2c49a` for `aegis-pilot@2`. It is signed into every bundle. |
+| Mutation gate | Aegis derives small faults ("mutants") from its own patch. The new tests must fail on every one of them (100 % kill). A mutant that cannot change behaviour can be marked *equivalent* (with a human justification, signed into the gate result) only through the Python API in this release; the CLI has no option for it. |
+| SHIP / HOLD | The verdict for each work item. SHIP means every gate passed and a signed bundle was written. HOLD means Aegis stopped and changed nothing, and it gives a reason (see [HOLD reasons](#hold-reasons-and-what-to-do)). |
+| Bundle / run record | The signed evidence for one work item: `.aegis/attestations/<work_item>.json`, committed in the pull request. Format 1.2, specified in [ATTESTATION-FORMAT.md](ATTESTATION-FORMAT.md). |
+| Fingerprint | SHA3-256 of your ML-DSA-65 public key. Verifiers accept only bundles signed by a fingerprint they pinned with `--trust`. |
+| Answer book | A recorded model run stored as files, one answer per model call. It lets Aegis run with no model key, as in the dry run. |
+
+## Day 1: prerequisites, install, dry run
+
+### Prerequisites
+
+- **Python 3.11 or later** (3.12 recommended: the sandbox image uses 3.12), with `venv` and `pip`.
+- **Docker** (Docker Engine or Docker Desktop). The repository's tests, the mutation gate and the new tests all run in
+  a container with `--network none`.
+- **git**, and a clone of the repository you will pilot on, with a clean working tree.
+- **Outbound network access**, and nothing else:
+  - your model endpoint (Claude API, Amazon Bedrock, Google Vertex AI, Microsoft Foundry, or your own
+    OpenAI-compatible server);
+  - a package index, used in two places only: installing Aegis, and the dependency-resolve phase of
+    `aegis remediate`. That phase runs in the sandbox image with network on and the repository not mounted, and
+    downloads the repository's own dependencies as wheels into a cache. The index is PyPI by default; pass
+    `--index-url https://pypi.internal.example/simple` to use an internal one.
+- About 3 GB of disk: the sandbox image, the dependency cache (capped at 20 GiB by default, see
+  `--deps-cache-max-gib`) and the run outputs.
+
+### Install from the signed release
+
+```bash
+python3.12 -m venv ~/aegis-venv && . ~/aegis-venv/bin/activate
+pip install 'aegis-pqc[agents]==X.Y.Z'      # [agents] adds the model SDK and jsonschema, which remediate needs
+aegis keygen --show || true                   # smoke test: prints "no keys under ..." on a fresh install
+```
+
+- `X.Y.Z` is the release your Aegis contact named for the pilot.
+- Verify the wheel's Sigstore signature before you install it: see
+  [RELEASING.md](RELEASING.md#verifying-a-release-users).
+- Without `[agents]`, `aegis scan` works but `aegis remediate` fails on the first model call.
+- For Amazon Bedrock also run `pip install 'anthropic[bedrock]'`; for Google Vertex AI, `pip install 'anthropic[vertex]'`.
+- For KMS signing also run `pip install 'aegis-pqc[kms]'`.
+
+Two files are not in the wheel. Take them from the source tree of the same release tag (the GitHub release's source
+archive, or `git checkout vX.Y.Z`):
+
+- `tools/aegis-verify.py`: the standalone verifier (one file; it needs only `pqcrypto`).
+- `docker/sandbox-python.Dockerfile`: the sandbox image.
+
+Build the sandbox image once. This needs network access to Docker Hub and PyPI, or your mirrors of them:
+
+```bash
+docker build -f docker/sandbox-python.Dockerfile -t aegis-sandbox-python:local .
+```
+
+Pass `--image aegis-sandbox-python:local` to every `aegis remediate` and `aegis qualify` run. The default image,
+`python:3.12-slim-bookworm`, has no pytest and no PQC library, so with it the baseline tests fail and every item HOLDs.
+
+**Offline or air-gapped hosts:** see docs/OFFLINE-INSTALL.md (to be published). Until then, the dry-run script below
+shows the mechanics. Fill a wheelhouse once with `--wheelhouse DIR` on a connected machine, copy it across, then run
+`pip install --no-index --find-links DIR 'aegis-pqc[agents]'`.
+
+### Dry run (30 minutes, no model key, no internet after install)
+
+From a checkout of the release tag:
+
+```bash
+docker build -f docker/sandbox-python.Dockerfile -t aegis-sandbox-python:local .   # once
+tools/pilot-dryrun.sh --wheelhouse ~/aegis-wheelhouse     # fills the wheelhouse from your index, then runs
+tools/pilot-dryrun.sh --wheelhouse ~/aegis-wheelhouse --offline                    # proves the offline path
+```
+
+The script runs the whole flow on a small Ed25519 token service, with a throwaway key and a temporary `AEGIS_HOME`:
+
+1. builds the wheel and installs it into a fresh venv;
+2. scans the target;
+3. remediates it under the pilot scope from a recorded answer book (Claude Opus 5.5; no API call);
+4. verifies the bundle with `tools/aegis-verify.py` alone in an empty directory;
+5. exports and verifies a DSSE envelope.
+
+After the install step it blocks outbound connections (`sandbox-exec` on macOS, `unshare --net` on Linux where
+possible). It prints a PASS/FAIL summary and exits non-zero on any failure. If it passes on your build host, the host
+is ready. If it fails, send the summary (see [support checklist](#support-checklist)).
+
+## Day 2: signing key and model
+
+### Signing key
+
+Local key file, which is fine for the pilot:
+
+```bash
+export AEGIS_HOME=/secure/path/aegis-pilot      # default ~/.aegis; keys are written with mode 0600
+aegis keygen                                    # bundle key (ML-DSA-65) plus re-anchor keys; never overwrites
+aegis keygen --show                             # prints the fingerprints
+```
+
+Publish the **bundle key (ML-DSA-65) fingerprint** where reviewers and auditors will find it, through a channel they
+already trust: an internal wiki page owned by security, a signed commit in a policy repository, or a ticket. Everyone
+who verifies a bundle pins that value with `--trust`. Back up `$AEGIS_HOME/aegis.key.json` like any other signing key:
+anyone who holds it can sign bundles as you.
+
+**AWS KMS** (recommended once the pilot moves past a single laptop):
+
+```bash
+pip install 'aegis-pqc[kms]'
+export AEGIS_SIGNER=kms
+export AEGIS_KMS_KEY_ID=arn:aws:kms:eu-west-1:111122223333:key/...   # key spec ML_DSA_65, usage SIGN_VERIFY
+# export AEGIS_KMS_ALGORITHM=ML_DSA_SHAKE_256                        # default
+aegis kms-check                                 # "ready": true needs AEGIS_SIGNER=kms, the key id and boto3
+```
+
+The process signs with your normal AWS credentials and needs `kms:Sign` and `kms:GetPublicKey` on the key. To get the
+fingerprint to publish:
+
+```bash
+aws kms get-public-key --key-id "$AEGIS_KMS_KEY_ID" --query PublicKey --output text | base64 -d > kms-pub.der
+python -c "import hashlib; from aegis.kms_signer import spki_to_raw; print(hashlib.sha3_256(spki_to_raw(open('kms-pub.der','rb').read())).hexdigest())"
+```
+
+`aegis export-dsse` refuses to run with `AEGIS_SIGNER=kms`, because KMS signs messages of at most 4096 bytes. Bundles
+signed through KMS verify as usual.
+
+### Model provider
+
+Every option below works the same for `aegis remediate` and `aegis qualify`. The flags are defined in `aegis/cli.py`
+(`_provider_args`). Credentials are read by the provider's own SDK; Aegis ships none and stores none.
+
+| Provider | Flags | Credentials and environment |
+|---|---|---|
+| Claude API (default) | `--provider anthropic [--model claude-opus-5-5]` | `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`); `ANTHROPIC_BASE_URL` for a gateway. Server-side refusal fallbacks are on, and the model that actually answered is recorded; `--no-fallbacks` turns them off. |
+| Amazon Bedrock | `--provider bedrock --region eu-west-1 [--model anthropic.claude-opus-5-5]` | Standard AWS credential chain (`AWS_PROFILE`, instance role, ...). Region from `--region` or `AWS_REGION` / `AWS_DEFAULT_REGION`. `ANTHROPIC_BEDROCK_MANTLE_BASE_URL` for a VPC endpoint. Needs `pip install 'anthropic[bedrock]'`. |
+| Google Vertex AI | `--provider vertex --project my-project --region us-east5` | Google Application Default Credentials (`gcloud auth application-default login` or a service account). `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` work in place of the flags. Needs `pip install 'anthropic[vertex]'`. |
+| Microsoft Foundry | `--provider foundry` | `ANTHROPIC_FOUNDRY_API_KEY`, plus `ANTHROPIC_FOUNDRY_RESOURCE` (resource name) or `ANTHROPIC_FOUNDRY_BASE_URL`. There are no Aegis flags for these. |
+| OpenAI-compatible (vLLM, Ollama, LM Studio, a gateway) | `--provider openai-compat --base-url https://llm.internal/v1 --model <name>` | `AEGIS_OPENAI_COMPAT_API_KEY` if the server needs a key. Both flags are required. |
+
+Other options you may need:
+
+| Option | Default | Use |
+|---|---|---|
+| `--image TAG` | `python:3.12-slim-bookworm` | Always pass `aegis-sandbox-python:local`. |
+| `--attempts N` / `--test-attempts N` | 4 / 3 | Patch and test retry budgets per work item. |
+| `--index-url URL` | PyPI | Package index for the dependency-resolve phase. The repository can never choose it. |
+| `--egress-host HOST` | none | An extra host the resolve phase may reach, e.g. a separate file host for your index. |
+| `--no-resolve-deps` | off | Skip the resolve phase. Use it only if the repository has no third-party dependencies, or they are baked into your image. |
+| `--require-locked-deps` | off | HOLD unless dependencies are hash-locked (`uv.lock`, `poetry.lock`, `requirements.txt` with `--hash`). |
+| `--deps-cache DIR` | `$AEGIS_DEPS_CACHE` or `~/.cache/aegis/deps` | Dependency cache location. |
+| `--sandbox none --allow-unsandboxed` | off | Runs tests on the host. Never use this for a pilot run: tests would run with your network and credentials. |
+
+### Qualify your model (optional, spends tokens)
+
+```bash
+aegis qualify --out qual --fixtures <release checkout>/tests/fixtures/remediation \
+    --image aegis-sandbox-python:local --provider bedrock --region eu-west-1
+```
+
+The fixtures are not in the wheel, so `--fixtures` must point at the release checkout. This runs 14 fixtures through
+your model, with hidden acceptance tests, and reports a pass rate and a score. The two Go and Rust fixtures need `go`
+and `cargo`, which the Python sandbox image lacks, so they HOLD there. They are outside the pilot scope: report the
+12 Python fixtures. The pilot report asks for this number. The reference run, Claude Opus 5.5, scored 14/14 after
+finding E; see `bench/qualification/2026-12-03-opus-5.5-in-app-cd/`. Qualification uses the wider
+`aegis-qualification` scope on purpose, so its bundles do not verify under `--require-scope`.
+
+## Day 3: scan and triage
+
+```bash
+aegis scan path/to/repo --out scan
+```
+
+This writes:
+
+- `scan/REPORT.md`: the human summary;
+- `scan/inventory.json`: every finding, with ID, rule, evidence, confidence and context flags;
+- `scan/migration-plan.json`: findings ranked by HNDL/TNFL exposure;
+- `scan/aegis.sarif`: SARIF 2.1.0, with stable finding IDs as fingerprints;
+- `scan/attestation-bundle.json`: a signed inventory, with no migration.
+
+Triage:
+
+1. **Read the SARIF in your usual tool.** In GitHub, use the Action with `upload-sarif: true` (see the README); in
+   VS Code, use the SARIF Viewer extension.
+2. **Suppress false positives with a reason and an expiry.** For example, a region code "RSA" or a key-type string in
+   a protocol table. Write them to `<repo>/.aegis/suppressions.json`; the file format is in
+   [SUPPRESSIONS.md](SUPPRESSIONS.md). Entries without a reason, expiry or author fail the scan. Expired entries stop
+   applying. Suppressed findings stay in the inventory and are still protected from patches.
+3. **Baseline what you accept for now.** Run `aegis scan path/to/repo --out scan --write-baseline baseline.json`
+   once, then `--baseline baseline.json` on later scans to see only new findings. Baselined findings are not
+   remediated.
+4. **Decide the pilot target.** Look for Ed25519 findings matching pattern `PY-ED25519-001` (pyca/cryptography: an
+   import of the `ed25519` module or use of `Ed25519PrivateKey` / `Ed25519PublicKey`), in
+   non-test, non-vendored Python. These are the only ones the pilot scope migrates. Everything else is reported, not
+   patched; [PILOT-SCOPE.md](PILOT-SCOPE.md) lists what is out of scope.
+
+## Day 4: remediate and review
+
+```bash
+git -C path/to/repo status --short     # must be clean: the bundle records the HEAD commit as the base
+aegis remediate path/to/repo --out remediation --image aegis-sandbox-python:local \
+    --provider anthropic               # or your provider flags from day 2
+```
+
+The output starts with `Scope: aegis-pilot@2 sha3=704b6be4…`. Then it prints one line per work item, ending in `SHIP`
+or `HOLD - <reason>`. The exit status is 0 only if every item shipped.
+
+- `remediation/remediation-run.json` is the full run record: every finding ID, the scope, and for each item its state
+  transitions, attempts, token usage, mutants, gate result, the PR title and body, and the verdict.
+- `remediation/tree/` is a patched copy of the repository, including `.aegis/attestations/<work_item>.json` for each
+  SHIP. The original repository is never modified.
+
+Run Aegis from the repository root, at a commit. If the path is not a git repository root, the bundle records no base
+commit, and `--base-commit` verification fails.
+
+### Turn a SHIP into a pull request
+
+Aegis never pushes, merges or opens pull requests. A person does:
+
+```bash
+cd path/to/repo
+git switch -c aegis/wi-ff5f53da
+rsync -a --exclude .git ../remediation/tree/ ./     # copies the patch, the new tests and the bundle
+git status && git diff                              # review: only the work item's files, new tests, .aegis/attestations/
+git add -A && git commit -m "<PR title from remediation-run.json>"
+git push -u origin aegis/wi-ff5f53da
+```
+
+Copy the PR title and body from `items[].pr` in `remediation-run.json` (`title`, `summary`, `risk_notes`,
+`touched_files`, `new_dependencies`). Reviewers should check:
+
+- the diff touches only the files listed for the item, plus new test files and `.aegis/attestations/`;
+- the existing signature field now carries the hybrid encoding. A separate side-channel field would have been HELD,
+  but check anyway;
+- `new_dependencies` (normally `pqcrypto`) is acceptable, and the lockfile change, if any, is what you expect;
+- the repository's own CI passes on the branch;
+- the rollout plan for signers and verifiers: the PR changes a signature format, and deployed verifiers must accept
+  the hybrid before signers emit it. Aegis does not plan cross-service rollout (out of scope).
+
+### Verify the bundle (reviewer, auditor, or CI)
+
+```bash
+python3 tools/aegis-verify.py bundle .aegis/attestations/wi-ff5f53da.json \
+    --trust <published bundle fingerprint> \
+    --require-scope 704b6be44accb9ae569cf27769976017408539609cc6b7cf752d2e52c7f2c49a \
+    --min-mutation-score 1.0 --min-mutants 1 --max-equivalent 0 \
+    --base-commit <commit the PR branch was cut from>
+```
+
+The verifier needs Python 3 and `pqcrypto`, and nothing else from Aegis. It prints each check as JSON, then `VERIFIED`
+(exit 0) or `FAILED` (exit 1). What each check means:
+
+| Check | Fails when |
+|---|---|
+| signature, signer pin | The bundle was altered, or signed by a key whose fingerprint you did not pass with `--trust`. |
+| inventory / plan hashes, Merkle root | The recorded findings or plan were edited after signing. |
+| policy hash, scope hash, `--require-scope` | The run used a different policy or scope document, or is not format 1.2 under exactly `aegis-pilot@2`. |
+| scope override | Someone ran with `--scope-override`. Verifiers reject this unless you pass `--allow-scope-override`. |
+| `--min-mutation-score F` | Fewer than F of the judged mutants were killed. Use 1.0 for the pilot. |
+| `--min-mutants N` | The gate judged fewer than N mutants. A patch with almost nothing to mutate proves little. |
+| `--max-equivalent N` | More than N mutants were marked equivalent by a human. |
+| `--base-commit SHA` | The bundle's `subject.base.git_commit` does not start with SHA (7 to 64 hex characters). |
+
+For in-toto/DSSE tooling, wrap the same record:
+
+```bash
+aegis export-dsse .aegis/attestations/wi-ff5f53da.json --out wi-ff5f53da.dsse.json
+aegis verify-dsse wi-ff5f53da.dsse.json --trust <fingerprint>
+```
+
+`export-dsse` must run where the signing key is (`AEGIS_HOME`), because it signs the envelope with the same key.
+
+## HOLD reasons and what to do
+
+A HOLD never changes your repository. The reason is in the console line, in `items[].verdict` and in
+`items[].transitions` of `remediation-run.json`. The reasons come from `aegis/remediate/eligibility.py`,
+`aegis/remediate/orchestrator.py`, `aegis/inference/port.py` and `aegis/attest.py`.
+
+**Before any model call.** These cost no tokens.
+
+| Reason starts with | Meaning | What to do |
+|---|---|---|
+| `precondition failed: ... rule ... not accepted` / `language ... not supported` / `context <flag>` | A finding in the item is a construct the policy cannot migrate: wrong rule or language, or a forbidden context such as `wire_identifier` (SSH key type, JOSE `crv`/`alg`), `already_hybrid`, test or vendored code. | Expected. Record it in the pilot report as inventoried, not patched. |
+| `precondition failed: ... missing evidence` / `below the policy's anchor bar` | The scanner could not tie the finding to real code with enough confidence. | Check the finding in `inventory.json`. If it is noise, suppress it with a reason. |
+| `precondition failed: no anchor` | The item has only string literals or code that matches no supported pattern, e.g. Ed25519 through PyNaCl or a home-grown wrapper. | Out of scope for this pilot; record it. |
+| `out of pilot scope aegis-pilot@2: ...` | The construct is valid for the engine but not allowed by the pilot scope: another policy or language, an excluded path, more than 8 files, or a companion finding the scope does not admit. | Record it. `--scope-override "<reason>"` exists for an agreed exception, but the reason is signed into the bundle, and verifiers reject it unless they pass `--allow-scope-override`. Agree any override with your Aegis contact first. |
+| `no existing tests found` | No test suite was detected, so there is nothing to protect behaviour. | Add tests to the repository first. Aegis does not migrate untested code. |
+| `existing tests fail before any change` | The baseline run of the repository's own tests failed in the sandbox. | Run the tests in the image yourself: `docker run --rm --network none -v "$PWD:/w" -w /w aegis-sandbox-python:local python -m pytest -q -p no:cacheprovider`. Usual causes are tests that need network or services, missing system packages, or the wrong `--image`. |
+| `dependency manifest not resolvable: ...` | The manifest uses something the resolver refuses: direct URL, VCS or local-path requirements, options other than `--hash`, dynamic `pyproject.toml` dependencies, or a symlinked manifest. | Pin dependencies from an index. With `--require-locked-deps`, provide a hash-locked lockfile. |
+| `dependency resolution failed: ...` | The resolve phase could not download wheels: index unreachable, no wheel for a package, or over `--deps-max-resolve-gib`. | Check egress to the index (`--index-url`, `--egress-host`), and that every dependency has a wheel. |
+
+**During patching and testing.** These cost tokens.
+
+| Reason starts with | Meaning | What to do |
+|---|---|---|
+| `refusal: ...` | The model declined, or replied with an empty diff and a rationale ("declined with an empty diff"). This is often correct, e.g. a pinned 64-byte signature in firmware. | Read the rationale. If the model is right, record it as a correct HOLD. |
+| `invalid_output: ...` | The reply was not valid JSON for the schema, or named the wrong work item. | Retry once. If it repeats, send the run record. |
+| `max_tokens: ...` / `provider_error: ...` | The output was truncated, or the provider returned an error (auth, quota, network). | Check credentials, quotas and egress to the model endpoint. |
+| `awaiting_answer: ...` | Answer-book mode only: a recorded answer is missing. | Expected while recording an answer book. |
+| `context too large: ...` | A file exceeds the per-file context cap. | Out of scope for this pilot; record it. |
+| `budget: N patch attempts failed` | No proposed patch applied and passed the existing tests within the budget. | See `transitions` for the failures. Raise `--attempts` once; if it still fails, send the run record. |
+| `dependency add failed: ...` | The patch needed a dependency that is not allowed or could not be added to the manifest or lockfile. | Check `items[].dependency_change`. Only the approved PQC library may be added. |
+| `post-patch re-scan: classical ... has no PQC companion in the same code path` | The patch left a classical sign or verify path without its PQC half. | A correct HOLD: shipping would leave a downgrade path. Send the run record. |
+| `wire contract: ... side-channel hybrid ...` | The patch added the PQC signature in a new field and left the original field classical-only, so existing verifiers would still accept classical-only. | A correct HOLD that needs human design: the existing field must carry the hybrid encoding. |
+| `no mutants: the gate cannot judge this patch` | No mutants could be derived from the patch. | Send the run record. |
+| `mutation gate: N mutant(s) do not build` / `mutation gate: N surviving mutant(s) after 3 test attempts` / `budget: N test attempts failed` | The proposed tests did not kill every mutant, or did not pass on the migrated code and fail on the original. | Look at `survivors` in the run record (each mutant's file, line and description). Raise `--test-attempts` once; if it still fails, send the run record. |
+| `bundle unsigned (...)` | Every gate passed, but signing failed: no key, `pqcrypto` missing, or `boto3` missing for KMS. No signature means no SHIP. | Fix what the hint names (`aegis keygen`, `pip install 'aegis-pqc[kms]'`, `aegis kms-check`) and rerun. |
+
+## Day 5: verification and the pilot report
+
+1. Verify every SHIP bundle with the command above, from a machine that has only the verifier and the published
+   fingerprint. Keep the JSON output; the report asks for it.
+2. Rerun the repository's own CI on each PR branch.
+3. Fill in [PILOT-REPORT-TEMPLATE.md](PILOT-REPORT-TEMPLATE.md) from `remediation-run.json` and the bundles. Copy
+   numbers from the files, never retype them. The template covers the inventory disposition, ranked channels, each
+   work item and its HOLD reason, PRs, bundles, verification results, residual risk and next steps.
+4. Keep `scan/`, `remediation/remediation-run.json` and the verifier outputs together for the pilot review.
+
+## Support checklist
+
+When something fails, send these. They contain hashes, finding IDs, rule names, file paths and line numbers, verdicts
+and token counts. They contain **no source code and no secrets**:
+
+- [ ] the console output of the failing command (with the `Scope: ... sha3=...` line);
+- [ ] the `tools/pilot-dryrun.sh` summary block, if the dry run failed;
+- [ ] `aegis-pqc` version (`pip show aegis-pqc`), Python version, OS, Docker version, `--image` used;
+- [ ] provider and model (`--provider`, `--model`). Never send keys or tokens;
+- [ ] for a HOLD: from `remediation-run.json`, each item's `id`, `policy`, `verdict`, `attempts`, `test_attempts`,
+      `transitions` and `eligibility`, plus the top-level `scope`, `dependencies` and `baseline_tests_pass`;
+- [ ] for a verification failure: the verifier's JSON output and the fingerprint you pinned;
+- [ ] `aegis kms-check` output, if you sign with KMS.
+
+**Do not send** the repository, `remediation/tree/`, `applied_diff`, the `inference` entries, test output tails, or
+the answer-book files without reviewing them first. Those contain your source code. Never send anything from
+`$AEGIS_HOME`, and never send environment dumps: they hold your keys.
