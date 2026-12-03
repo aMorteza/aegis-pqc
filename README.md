@@ -135,8 +135,8 @@ Bundles are signed with ML-DSA-65 over the **entire** canonical bundle: verdict,
 aegis keygen --show                                      # fingerprints to publish
 python tools/aegis-verify.py bundle out/py/aegis-run.json --trust <fingerprint>   # standalone, needs only pqcrypto
 # pinned-key flow and known-good / known-bad bundles: examples/verify/README.md
-aegis reanchor evidence.log                              # countersign under FIPS 204 + FIPS 205
-aegis reanchor verify evidence.log.anchor.json evidence.log --trust <ml-dsa-fp> --trust <slh-dsa-fp>
+aegis reanchor evidence.log                              # countersign under FIPS 204 + FIPS 205 (add --tsa URL for an RFC 3161 token)
+aegis reanchor verify evidence.log.anchor.json evidence.log --trust <ml-dsa-fp> --trust <slh-dsa-fp> [--tsa-trust <tsa-cert-sha256>]
 aegis reanchor-artifact sbom.cdx.json --sig sbom.cdx.json.sig --classical-key vendor.pub.pem --classical-trust <ed25519-fp>  # re-anchor a signed customer artifact (docs/REANCHOR-ARTIFACT-DEMO.md)
 ```
 
@@ -145,6 +145,8 @@ To hand evidence to in-toto/DSSE tooling, wrap a run record: `aegis export-dsse 
 For production signing, keep the key in AWS KMS: `AEGIS_SIGNER=kms`, `AEGIS_KMS_KEY_ID=...`, key spec `ML_DSA_65`.
 
 Releases on PyPI are built and Sigstore-signed by the release workflow, with a CycloneDX SBOM attached; see [docs/RELEASING.md](docs/RELEASING.md#verifying-a-release-users) to verify one.
+
+Container images (`ghcr.io/exocognosis/aegis-pqc`, `ghcr.io/exocognosis/aegis-sandbox-python`; linux/amd64 + arm64) are cosign-signed with SBOM and provenance attestations. For networks that block package downloads, `tools/make-offline-bundle.sh` builds a checksummed bundle (wheelhouse + optional images) that installs with no network: see [docs/OFFLINE-INSTALL.md](docs/OFFLINE-INSTALL.md).
 
 ## Benchmarks
 
@@ -177,7 +179,7 @@ Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
   2. **Test** (`--network none`): runs against the cache, mounted read-only.
 
   The resolved set and its SHA3-256 are bound into the signed bundle. A repository whose dependencies cannot be resolved safely is HOLD, with the reason. Related options: `--deps-cache`, `--require-locked-deps`, `--no-resolve-deps`.
-- Re-anchor timestamps come from the signer's own clock. Pair them with RFC 3161 or a transparency log if you need third-party time.
+- Re-anchor timestamps come from the signer's own clock. `--tsa URL` adds an RFC 3161 token over the signed payload; verifiers pin the TSA certificate (`--tsa-trust <sha256>`) and `--anchored-not-after` then uses the TSA genTime. The token is optional and unsigned; pass `--require-tsa` (implied by `--anchored-not-after` with a pinned TSA) so a stripped token fails instead of falling back to the signer's clock. There is no transparency-log option yet, and no TSA chain or revocation check: the pin is the trust root.
 
 ## Repository layout
 
