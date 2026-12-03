@@ -1,0 +1,4 @@
+{"family": "ED25519 token service (Rust, RustCrypto ml-dsa)", "difficulty": "easy", "outcome": "SHIP",
+ "language": "Rust", "dependencies": ["ml-dsa", "sha2"],
+ "reference_tests_path": "tests/pqc_hybrid.rs",
+ "why": "Rust counterpart of `token`: hybrid Ed25519 + ML-DSA-65 behind the same API, Ed25519 public key unchanged."}

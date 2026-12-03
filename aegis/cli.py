@@ -360,6 +360,9 @@ def qualify_cmd(argv):
     ap=argparse.ArgumentParser(prog="aegis qualify")
     ap.add_argument("--out", required=True); ap.add_argument("--fixtures")
     ap.add_argument("--repo", action="append", default=[]); _provider_args(ap)
+    ap.add_argument("--answers", metavar="DIR", help="answer-book mode: replay answers from DIR/<target>/NN-<op>.json "
+                    "and write a request file for each missing one (no API calls; see inference/adapters/answer_book.py)")
+    ap.add_argument("--answers-model", default="unknown-model", help="model name recorded for --answers runs")
     a=ap.parse_args(argv)
     from .qualify import DEFAULT_FIXTURES, discover, qualify, summary
     from .remediate.orchestrator import Budgets
@@ -368,8 +371,17 @@ def qualify_cmd(argv):
     targets=(discover(fx) if os.path.isdir(fx) else [])+[(os.path.basename(os.path.abspath(r)), r) for r in a.repo]
     if not targets:
         print("no fixtures or repositories to qualify against (pass --fixtures or --repo)"); return 2
-    rep=qualify(lambda _name: _make_port(a), targets, a.out, SandboxRunner(backend=a.sandbox, image=a.image),
+    if a.answers:
+        from .inference.adapters import AnswerBookPort
+        port_for=lambda name: AnswerBookPort(os.path.join(a.answers, name), model=a.answers_model)
+    else:
+        port_for=lambda _name: _make_port(a)
+    rep=qualify(port_for, targets, a.out, SandboxRunner(backend=a.sandbox, image=a.image),
                 Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts), allow_unsandboxed=a.allow_unsandboxed,
                 **_deps_opts(a))
     print(summary(rep)); print(f"Report: {a.out}/qualification-report.json")
+    if a.answers:
+        from .inference.adapters.answer_book import pending
+        left=pending(a.answers)
+        print(f"Answer book: {len(left)} request(s) awaiting an answer" + "".join(f"\n  {p}" for p in left))
     return 0

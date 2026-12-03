@@ -24,7 +24,7 @@ from .scrub import scrub
 
 T = TypeVar("T")
 
-HOLD_KINDS = ("refusal", "invalid_output", "provider_error", "max_tokens", "budget")
+HOLD_KINDS = ("refusal", "invalid_output", "provider_error", "max_tokens", "budget", "awaiting_answer")
 
 
 class PortError(Exception):
