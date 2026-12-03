@@ -28,7 +28,7 @@ Most post-quantum tools stop at a scan and leave you with a backlog. Aegis-PQC g
 ## Quickstart
 
 ```bash
-pip install "git+https://github.com/exocognosis/aegis-pqc"
+pip install aegis-pqc                                   # or the latest main: pip install "git+https://github.com/exocognosis/aegis-pqc"
 
 aegis scan path/to/your/repo --out aegis-report        # inventory + plan + REPORT.md
 aegis dashboard path/to/your/repo --out dashboard.html  # self-contained HTML + CycloneDX CBOM
@@ -117,7 +117,7 @@ flowchart LR
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: exocognosis/aegis-pqc@v0.9.0
+- uses: exocognosis/aegis-pqc@v0.10.0
   with:
     path: .
     name: My Service
@@ -143,6 +143,8 @@ aegis reanchor-artifact sbom.cdx.json --sig sbom.cdx.json.sig --classical-key ve
 To hand evidence to in-toto/DSSE tooling, wrap a run record: `aegis export-dsse out/run.json` writes a DSSE envelope (in-toto Statement v1, predicate = the signed Aegis bundle, envelope signed with ML-DSA-65 by the same pinned key); `aegis verify-dsse out/run.dsse.json --trust <fingerprint>` checks both signatures.
 
 For production signing, keep the key in AWS KMS: `AEGIS_SIGNER=kms`, `AEGIS_KMS_KEY_ID=...`, key spec `ML_DSA_65`.
+
+Releases on PyPI are built and Sigstore-signed by the release workflow, with a CycloneDX SBOM attached; see [docs/RELEASING.md](docs/RELEASING.md#verifying-a-release-users) to verify one.
 
 ## Benchmarks
 
