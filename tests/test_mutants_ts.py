@@ -1,5 +1,6 @@
 """Go and Rust patch-derived mutants (tree-sitter backend) and their mutation gate."""
 import difflib
+import json
 import os
 import shutil
 from pathlib import Path
@@ -430,6 +431,125 @@ def test_weak_tests_leave_survivors_and_hold(tmp_path, cargo_target, name, test_
     assert it["state"] == "HOLD" and "surviving mutant" in it["verdict"], it["verdict"]
     op_of = {m["id"]: m["operator"] for m in it["mutants"]}
     assert "strip-pqc-verify" in {op_of[s["id"]] for s in it["survivors"]}
+
+
+# ------------------------------------------------- declared dependencies: Aegis edits go.mod/Cargo.toml itself
+
+MANIFEST_FILES = ("go.mod", "go.sum", "Cargo.toml", "Cargo.lock")
+DECLARED = [
+    pytest.param("go_token", "pqc_hybrid_test.go", GO_TESTS, {"github.com/cloudflare/circl": "v1.6.5"},
+                 "go.sum", marks=needs_go, id="go"),
+    pytest.param("rs_token", "tests/pqc_hybrid.rs", RS_TESTS, {"ml-dsa": "0.1", "sha2": "0.10"},
+                 "Cargo.lock", marks=needs_cargo, id="rust"),
+]
+
+
+def _code_only_script(tmp_path, name, test_path, tests, deps):
+    """The reference patch without its manifest/lockfile edits, declaring the dependencies with real versions."""
+    from test_remediate import items_for, make_diff
+    before = os.path.join(FIX, name, "before")
+    after = tmp_path / "after-code"
+    shutil.copytree(os.path.join(FIX, name, "after"), after)
+    for f in MANIFEST_FILES:
+        (after / f).unlink(missing_ok=True)
+        if os.path.exists(os.path.join(before, f)):
+            shutil.copyfile(os.path.join(before, f), after / f)
+    (w,) = items_for(name)
+    diff, touches = make_diff(before, str(after))
+    assert not set(touches) & set(MANIFEST_FILES)
+    eco = "go" if name.startswith("go") else "crates"
+    w2, p, tp = _script(name, test_path, tests, list(deps))
+    p.update(diff=diff, touches=touches,
+             new_dependencies=[{"ecosystem": eco, "name": n, "version": v} for n, v in deps.items()])
+    return p, tp
+
+
+@pytest.mark.parametrize("name,test_path,tests,deps,lockfile", DECLARED)
+def test_declared_dependency_without_manifest_edit_ships(tmp_path, aegis_home, cargo_target, name, test_path, tests,
+                                                         deps, lockfile):
+    """The patch only declares its dependencies; Aegis adds them (and the lockfile hashes) and the item SHIPs."""
+    from aegis.signing import verify_bundle
+    p, tp = _code_only_script(tmp_path, name, test_path, tests, deps)
+    rec, _ = _run(tmp_path, name, [p, tp])
+    (it,) = rec["items"]
+    assert it["state"] == "ATTESTED" and it["verdict"] == "SHIP", (it["verdict"], it["transitions"])
+    assert "DEPENDENCIES_ADDED" in [t["state"] for t in it["transitions"]]
+    dc = it["dependency_change"]
+    assert dc["status"] == "added" and {d["name"] for d in dc["added"]} == set(deps)
+    manifest = "go.mod" if name.startswith("go") else "Cargo.toml"
+    assert lockfile in dc["files"] and manifest in dc["files"]
+    for n in deps:
+        assert n in dc["manifest_diff"]
+    # the lockfile Aegis produced is the reference one (same resolved versions and hashes)
+    tree = tmp_path / "out" / "tree"
+    assert (tree / lockfile).read_text() == Path(FIX, name, "after", lockfile).read_text()
+    assert f"+++ b/{manifest}" in it["applied_diff"]
+    if name.startswith("go"):  # the imported module is a direct requirement; its own deps stay indirect
+        mod = (tree / "go.mod").read_text()
+        assert "github.com/cloudflare/circl v1.6.5\n" in mod and "golang.org/x/sys v0.47.0 // indirect" in mod
+    rec_file = json.loads((tree / ".aegis" / "attestations" / f"{it['id']}.json").read_text())
+    assert rec_file["dependency_change"]["added"] == dc["added"]
+    assert verify_bundle(it["bundle"], [aegis_home["bundle"]])[0]
+
+
+@needs_go
+def test_dependency_step_failure_holds_with_reason(tmp_path, monkeypatch):
+    from aegis.sandbox import SandboxResult, SandboxRunner
+    seen = {}
+
+    def fail(self, staging, argv, allow_hosts, env):
+        seen.update(argv=argv, files=sorted(os.listdir(staging)), hosts=allow_hosts, env=env)
+        return SandboxResult(1, "", "go: github.com/cloudflare/circl@v1.6.5: reading proxy: 404 Not Found",
+                             False, False, "none")
+    monkeypatch.setattr(SandboxRunner, "add_dependencies", fail)
+    p, tp = _code_only_script(tmp_path, "go_token", "pqc_hybrid_test.go", GO_TESTS,
+                              {"github.com/cloudflare/circl": "v1.6.5"})
+    rec, port = _run(tmp_path, "go_token", [p, tp])
+    (it,) = rec["items"]
+    assert it["state"] == "HOLD" and it["verdict"].startswith("HOLD - dependency add failed:"), it["verdict"]
+    assert "404 Not Found" in it["verdict"] and len(port.calls) == 1
+    # only the repository's own manifest (no model-written code) reaches the networked step
+    assert seen["argv"] == ["go", "get", "github.com/cloudflare/circl/sign/mldsa/mldsa65@v1.6.5"]
+    assert seen["files"] == ["go.mod", "tmp"] and seen["hosts"] == ["proxy.golang.org", "sum.golang.org"]
+    assert seen["env"]["GOTOOLCHAIN"] == "local" and seen["env"]["GOPROXY"] == "https://proxy.golang.org"
+
+
+def test_dependency_argv_validates_names_and_versions():
+    from aegis import deps
+    allowed = ("github.com/cloudflare/circl",)
+    assert deps.dependency_argv("Go", [{"name": "github.com/cloudflare/circl", "version": "1.6.5"}], allowed) == \
+        ["go", "get", "github.com/cloudflare/circl@v1.6.5"]
+    for bad in ("1", "latest", "v1.6.5 -x", "master", "v1.6.5;rm"):
+        with pytest.raises(deps.ManifestError):
+            deps.dependency_argv("Go", [{"name": "github.com/cloudflare/circl", "version": bad}], allowed)
+    with pytest.raises(deps.ManifestError, match="allowlist"):
+        deps.dependency_argv("Go", [{"name": "github.com/evil/x", "version": "v1.0.0"}], allowed)
+    assert deps.dependency_argv("Rust", [{"name": "ml-dsa", "version": "0.1"}], ("ml-dsa",)) == \
+        ["cargo", "add", "--quiet", "--", "ml-dsa@0.1"]
+    for bad in ("*", ">=0.1", "0.1 --git x", "git+https://x"):
+        with pytest.raises(deps.ManifestError):
+            deps.dependency_argv("Rust", [{"name": "ml-dsa", "version": bad}], ("ml-dsa",))
+
+
+def test_missing_dependencies_reads_the_manifest(tmp_path):
+    from aegis import deps
+    (tmp_path / "go.mod").write_text("module m\n\ngo 1.25.0\n\nrequire (\n\tgithub.com/cloudflare/circl v1.6.5 "
+                                     "// indirect\n)\n")
+    want = [{"name": "github.com/cloudflare/circl", "version": "v1.6.5"}]
+    assert deps.missing_dependencies("Go", str(tmp_path), want) == []
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "x"\n[dependencies]\nml_dsa = "0.1"\n')
+    got = deps.missing_dependencies("Rust", str(tmp_path), [{"name": "ml-dsa", "version": "0.1"},
+                                                              {"name": "sha2", "version": "0.10"}])
+    assert [d["name"] for d in got] == ["sha2"]
+
+
+def test_context_shows_the_manifest_to_the_model():
+    from test_remediate import items_for
+    from aegis.remediate.context import build_context
+    for name, manifest in (("go_token", "go.mod"), ("rs_token", "Cargo.toml")):
+        (w,) = items_for(name)
+        paths = [f.path for f in build_context(os.path.join(FIX, name, "before"), w)]
+        assert manifest in paths and "go.sum" not in paths and "Cargo.lock" not in paths
 
 
 @needs_go

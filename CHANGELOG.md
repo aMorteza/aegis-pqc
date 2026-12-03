@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Go and Rust patches no longer need to edit manifests. When a patch declares an allowlisted dependency in
+  `new_dependencies` that `go.mod` / `Cargo.toml` does not require, Aegis runs `go get <pkg>@<version>` /
+  `cargo add <crate>@<version>` in the dependency phase. That step sees only the repository's manifest and
+  lockfile plus a stub, never model code.
+  - The resulting manifest diff is re-checked with the patch applier's manifest rules.
+  - The change is recorded as `dependency_change` on the item and in its attestation record.
+  - Any failure HOLDs with the reason.
+  - `go.mod` / `Cargo.toml` are now part of the patch context.
 - Stable finding IDs (`aegis/findings.py`): hash of rule, path, enclosing symbol, normalized code text and an
   ordinal. Every finding also carries `symbol`, `matched_text`, `evidence` and `context_flags`. Detection is unchanged.
 - Remediation policies declare their preconditions: accepted rules, languages, required evidence, forbidden context
