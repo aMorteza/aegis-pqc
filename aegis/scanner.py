@@ -85,7 +85,10 @@ def scan_path(root, suppressions=None, baseline=None):
     # Stable IDs + evidence (aegis/findings.py): annotation only, detection above is unchanged.
     annotate(root, findings, {rid: rx for rid, rx, *_ in COMPILED}, cache=cache)
     # Non-code findings (manifests, TLS config, PEM), annotated after code so manifests can be corroborated.
-    taken={(f["file"], f["line"]) for f in findings}
+    # Lines the C/C++/C# binding pass newly claims do not hide an embedded PEM the scanner reported before.
+    from .ts_detect import LATE_LANGUAGES
+    taken={(f["file"], f["line"]) for f in findings
+           if not (f.get("parser") == "tree-sitter" and f.get("language") in LATE_LANGUAGES)}
     for rel,(text,_cls) in cache.items():
         noncode_found.extend(noncode.embedded_pem(rel, text, LANGUAGES.get(os.path.splitext(rel)[1].lower(), ""), META, taken))
     findings.extend(noncode_found)

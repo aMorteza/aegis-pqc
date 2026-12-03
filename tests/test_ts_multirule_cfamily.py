@@ -73,7 +73,7 @@ def test_new_findings_never_shift_existing_ids(tmp_path, monkeypatch):
 
     def old_pass(root, cache, existing, meta, langs):  # the scanner before this change
         out, st = real(root, cache, existing, meta, langs)
-        return [f for f in out if not f.get("multi_rule") and f["language"] not in ("C", "C++", "C#")], st
+        return [f for f in out if not f.get("multi_rule") and f["language"] not in ("C", "C++", "C/C++ header", "C#")], st
 
     monkeypatch.setattr(ts_detect, "ts_pass", old_pass)
     old = scan_path(str(tmp_path))
@@ -190,3 +190,21 @@ def test_csharp_global_usings_are_collected_across_files(tmp_path):
     (tmp_path / "A.cs").write_text("class A { byte[] H(byte[] b) { using var h = MD5.Create(); return h.ComputeHash(b); } }\n")
     got = by_line(scan_path(str(tmp_path)), "A.cs")
     assert got[1]["SHA1_MD5"]["confidence"] >= 0.8
+
+
+def test_c_family_lines_do_not_hide_embedded_pem(tmp_path, monkeypatch):
+    """embedded_pem skips lines that already have a finding; lines only the new C/C++/C# pass claims must not count,
+    or a PEM finding the old scanner reported there would be lost."""
+    from aegis import noncode
+    seen = {}
+    real = noncode.embedded_pem
+
+    def spy(rel, text, language, meta, taken):
+        seen[rel] = set(taken)
+        return real(rel, text, language, meta, taken)
+
+    monkeypatch.setattr(noncode, "embedded_pem", spy)
+    (tmp_path / "k.c").write_text("#include <openssl/evp.h>\nvoid *m(void) { return EVP_PKEY_CTX_new_id(EVP_PKEY_EC, 0); }\n")
+    inv = scan_path(str(tmp_path))
+    assert any(f["line"] == 2 and f.get("parser") == "tree-sitter" for f in inv["findings"])
+    assert ("k.c", 2) not in seen["k.c"] and ("k.c", 1) in seen["k.c"]
