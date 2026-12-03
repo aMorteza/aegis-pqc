@@ -38,6 +38,16 @@ def test_round_trip_and_statement(run_record, aegis_home):
     assert ok, checks
 
 
+def test_remediation_subject_with_string_repo():
+    # `aegis remediate` writes subject.repo as a string (remote URL or directory name), not {"url": ...}.
+    b = {"subject": {"repo": "git@example.com:svc.git", "work_item": "wi-2",
+                     "base": {"git_commit": "ab" * 20}, "head": {"tree_sha3": "cc" * 32}}}
+    names = [s["name"] for s in dsse.statement(b)["subject"]]
+    assert names == ["git@example.com:svc.git#wi-2", "git@example.com:svc.git#wi-2@base"]
+    b["subject"]["repo"] = None
+    assert dsse.statement(b)["subject"][0]["name"] == "repository#wi-2"
+
+
 def test_inventory_only_subject(aegis_home):
     inv = scan_path(SAMPLE); b = bundle(inv, plan(inv))
     st = dsse.statement(b)

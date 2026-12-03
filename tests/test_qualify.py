@@ -271,3 +271,27 @@ def test_answer_book_writes_requests_then_replays(tmp_path):
         (book / "token" / f"{i:02d}-{op}.json").write_text(json.dumps(ans))
     rep = run("r2")
     assert rep["fixtures"][0]["correct"] and rep["model"]["provider"] == "answer-book" and not pending(str(book))
+
+
+BOOK = os.path.join(os.path.dirname(__file__), "..", "bench", "qualification", "2026-12-03-opus-5.5-in-app-cd", "answers")
+
+
+def test_remediate_cli_answer_book(tmp_path, capsys, aegis_home):
+    """`aegis remediate --answers DIR` replays one repository's book under the default pilot scope (the dry run in
+    tools/pilot-dryrun.sh relies on it); an empty book HOLDs as awaiting_answer and leaves a request file."""
+    import shutil
+
+    from aegis import scope as scopes
+    from aegis.cli import main
+    from aegis.inference.adapters.answer_book import pending
+    repo = os.path.join(_root("token"), "before")
+    opts = ["--sandbox", "none", "--allow-unsandboxed", "--answers-model", "claude-opus-5-5"]
+    assert main(["remediate", repo, "--out", str(tmp_path / "x"), "--answers", str(tmp_path / "missing"), *opts]) == 2
+    empty = tmp_path / "empty"; empty.mkdir()
+    assert main(["remediate", repo, "--out", str(tmp_path / "r0"), "--answers", str(empty), *opts]) == 1
+    assert len(pending(str(empty))) == 1 and "awaiting an answer" in capsys.readouterr().out
+    book = tmp_path / "book"; shutil.copytree(os.path.join(BOOK, "token"), book)
+    assert main(["remediate", repo, "--out", str(tmp_path / "r1"), "--answers", str(book), *opts]) == 0
+    rec = json.load(open(tmp_path / "r1" / "remediation-run.json"))
+    assert rec["model"]["provider"] == "answer-book" and rec["scope"]["sha3"] == scopes.load().sha3
+    assert [it["verdict"] for it in rec["items"]] == ["SHIP"] and not pending(str(book))

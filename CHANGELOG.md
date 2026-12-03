@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `aegis remediate --answers DIR [--answers-model NAME]`: replay one repository's recorded answer book with no
+  API call, as `aegis qualify --answers` already did for fixtures.
+- `tools/pilot-dryrun.sh`: the partner flow end to end with no model key and no network after install. It builds and
+  installs the wheel, then runs keygen, scan, remediate under the pilot scope in the Docker sandbox, standalone
+  verification with policy flags, and DSSE export and verification.
+- `docs/PILOT-RUNBOOK.md`: the implementation partner's week-one playbook.
 - **RFC 3161 timestamps for re-anchors.** `aegis reanchor` and `aegis reanchor-artifact` take `--tsa URL` and store
   a TimeStampToken over the exact signed payload in an unsigned `rfc3161` field. Anchor formats 2 and 3 are
   unchanged (no version bump). `aegis reanchor verify` and `tools/aegis-verify.py` (`anchor`, `reanchor-artifact`)
@@ -23,6 +29,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - Both Dockerfiles pin `python:3.12-slim-bookworm` by multi-arch index digest.
+
+### Fixed
+- `aegis export-dsse` crashed on every `aegis remediate` bundle, because `subject.repo` there is a string, not
+  `{"url": ...}`.
 
 ## [0.10.0] - 2026-12-03
 
