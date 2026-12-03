@@ -27,6 +27,18 @@ patch protection (`lost_findings`) need every finding.
 - `ast_call_resolved`: a Python AST call to the crypto API was resolved through the file's imports
 - `import_resolved`: the file imports a module bound to this rule (aegis/rules.py RULE_IMPORTS)
 - `call_argument`: the match is in a string literal passed to a call (an algorithm selector such as KeyFactory.getInstance("Ed25519") or algorithm="RS256"), not to a log/print/error call, or in the module path of an import statement
+- `manifest_dependency`: a dependency manifest declares a package whose purpose is this primitive (aegis/noncode.py)
+- `code_corroborated`: a confirmed code finding of the same rule exists in the manifest's language
+- `pem_parsed`: a PEM certificate or key, parsed to name its key algorithm (header only when unparseable)
+- `config_key`: a TLS configuration directive (nginx/Apache, HAProxy, Envoy, Kubernetes Ingress)
+
+Non-code findings (`aegis/noncode.py`): manifests matched by exact file name (`Cargo.toml`, `go.mod`, `package.json`,
+`pom.xml`, `build.gradle[.kts]`, `pyproject.toml`, `Pipfile`, `requirements*.txt`), listing only packages whose sole
+purpose is a quantum-vulnerable primitive (general-purpose libraries such as `cryptography` or `ring` are found through
+their use in code); TLS directives in `.conf`/`.cfg`/`.yaml`/`.yml` files; PEM certificates and keys in `.pem`, `.crt`,
+`.cer`, `.cert`, `.pub`, `.key` files and PEM blocks embedded in source (embedded blocks must parse). A dependency alone
+scores 0.5 (needs review); it is confirmed only when code corroborates it. All carry the `non_code` flag, so the planner
+lists them as unplanned: they are inventoried and ranked, never patched.
 
 Import binding: a finding is `import_resolved` when the file imports a module matching the rule's `RULE_IMPORTS`
 pattern (Python imports, Go/JS/TS import and require paths, Java imports, Rust `use` and inline crate paths, C/C++
@@ -42,6 +54,7 @@ pattern (Python imports, Go/JS/TS import and require paths, Java imports, Rust `
 - `unresolved_import`: the file imports no module bound to this rule: a bare-name match (demoted, not dropped)
 - `already_hybrid`: an Ed25519/X25519 finding whose enclosing function or, failing that, file also uses ML-KEM/ML-DSA (or names a hybrid construction such as mlkem768x25519): already hybrid
 - `wire_identifier`: a matched string literal is a protocol or algorithm identifier (SSH key type or KEX name, JOSE crv/alg value); rewriting it breaks interoperability
+- `non_code`: dependency manifest, TLS configuration or PEM object: inventoried and ranked, never a remediation target
 
 ## Confidence
 
@@ -54,6 +67,10 @@ Confidence is the sum of the points of the evidence a finding carries, capped at
 | `call_argument` | 0.4 |
 | `import_resolved` | 0.3 |
 | `ast_call_resolved` | 0.2 |
+| `manifest_dependency` | 0.5 |
+| `code_corroborated` | 0.3 |
+| `pem_parsed` | 0.9 |
+| `config_key` | 0.8 |
 
 `CONFIDENCE_THRESHOLD` = 0.8. A finding is **confirmed** at or above it: code (or a call argument)
 in a file that imports a bound module (0.8), or an AST-resolved call (1.0). A code match without a resolved import
@@ -77,6 +94,11 @@ scores 0.5, a plain string literal with one 0.4; both need review.
 | Inventory before P0 (`scan_path`) | 195 | 100 | 95 | 0.51 | 0.40 |
 | Inventory after P0 (`scan_path`) | 195 | 100 | 95 | 0.51 | 0.40 |
 | Confirmed after P0 (`aegis.scanner:scan_confirmed`) | 115 | 99 | 16 | **0.86** | 0.39 |
+| Inventory + manifests/config/PEM (`scan_path`) | 222 | 127 | 95 | 0.57 | 0.51 |
+| Confirmed + manifests/config/PEM (`scan_confirmed`) | 138 | 122 | 16 | **0.88** | 0.49 |
+
+These rows are measured on the development corpus, which the non-code catalogs were written alongside; treat them as
+tuned. Independent numbers come from the held-out corpus (see `docs/MEASUREMENTS.md`).
 
 Reproduce: `python -m aegis bench-scanner --scanner aegis.scanner:scan_confirmed`. The recall gate
 (`--gate`, label-level against `bench/scanner-baseline.json`) passes unchanged for the inventory.
@@ -84,7 +106,8 @@ Reproduce: `python -m aegis bench-scanner --scanner aegis.scanner:scan_confirmed
 Known gaps: one-hop local wrappers (`keys.NewEd25519()` calling `crypto/ed25519` in another file) are not resolved, so
 such a call is `unresolved_import` (the one positive the confirmed view loses). Recall is bounded by the rule regexes
 (for example `RsaPrivateKey::new` is not an RSA pattern, so a trailing `// RSA` comment is all that matches) and by
-one finding per line; manifests, PEM files and configs are not scanned yet.
+one finding per line. Manifest dependencies that no code corroborates stay below the confirmed threshold (the
+confirmed view loses them by design).
 
 ## Call context (blast radius)
 

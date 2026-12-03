@@ -1,8 +1,9 @@
 import os, re, json, hashlib
-from . import __version__, suppress
+from . import __version__, noncode, suppress
 from .context import attach_call_context
 from .findings import CONFIDENCE_THRESHOLD, annotate, call_arg_mask, classify, ranked
 from .rules import RULES, LANGUAGES, SKIP_DIRS, TNFL_BASE, TNFL_LONG_LIVED
+META = {r[0]: r for r in RULES}
 COMPILED = [(rid, re.compile(pat), alg, cat, sev, hndl, rep, fips) for rid,pat,alg,cat,sev,hndl,rep,fips in RULES]
 
 def _masked(line, row, keep):
@@ -29,12 +30,22 @@ def _winning_rule(line, row, args=frozenset()):
 def scan_path(root, suppressions=None, baseline=None):
     """suppressions: a suppression file path (default: <root>/.aegis/suppressions.json if present).
     baseline: a previous inventory or baseline file whose findings are accepted known findings."""
-    findings=[]; files_scanned=0; loc=0; cache={}
+    findings=[]; files_scanned=0; loc=0; cache={}; noncode_found=[]
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fn in filenames:
             ext=os.path.splitext(fn)[1].lower()
-            if ext not in LANGUAGES: continue
+            if ext not in LANGUAGES:
+                kind=noncode.candidate(fn)
+                if kind:
+                    p=os.path.join(dirpath,fn)
+                    try:
+                        if os.path.getsize(p) > 1_000_000: continue
+                        text=open(p,encoding="utf-8",errors="ignore").read()
+                    except OSError: continue
+                    files_scanned+=1; loc+=text.count("\n")+1
+                    noncode_found.extend(noncode.scan_file(os.path.relpath(p,root), text, kind, META))
+                continue
             p=os.path.join(dirpath,fn)
             try: text=open(p,encoding="utf-8",errors="ignore").read()
             except OSError: continue
@@ -68,6 +79,12 @@ def scan_path(root, suppressions=None, baseline=None):
         ast_status={"status":"error","languages":["Python"],"findings":0,"error":f"{type(e).__name__}: {e}"[:300]}
     # Stable IDs + evidence (aegis/findings.py): annotation only, detection above is unchanged.
     annotate(root, findings, {rid: rx for rid, rx, *_ in COMPILED}, cache=cache)
+    # Non-code findings (manifests, TLS config, PEM), annotated after code so manifests can be corroborated.
+    taken={(f["file"], f["line"]) for f in findings}
+    for rel,(text,_cls) in cache.items():
+        noncode_found.extend(noncode.embedded_pem(rel, text, LANGUAGES.get(os.path.splitext(rel)[1].lower(), ""), META, taken))
+    findings.extend(noncode_found)
+    noncode.annotate_non_code(findings)
     attach_call_context(findings, cache)  # containing function + same-file / same-module callers (confirmed only)
     sup_path=suppressions or (os.path.join(root, suppress.DEFAULT_FILE) if os.path.isfile(os.path.join(root, suppress.DEFAULT_FILE)) else None)
     sup_rec=suppress.apply_suppressions(findings, suppress.load(sup_path) if sup_path else None,
