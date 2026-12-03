@@ -148,6 +148,8 @@ Releases on PyPI are built and Sigstore-signed by the release workflow, with a C
 
 Running a design-partner pilot? Start with the week-one playbook, [docs/PILOT-RUNBOOK.md](docs/PILOT-RUNBOOK.md): install, keys, model providers, scan, remediate, verify, HOLD reasons and what to send back. `tools/pilot-dryrun.sh` runs the whole flow offline, with a recorded model run.
 
+Container images (`ghcr.io/exocognosis/aegis-pqc`, `ghcr.io/exocognosis/aegis-sandbox-python`; linux/amd64 + arm64) are cosign-signed with SBOM and provenance attestations. For networks that block package downloads, `tools/make-offline-bundle.sh` builds a checksummed bundle (wheelhouse + optional images) that installs with no network: see [docs/OFFLINE-INSTALL.md](docs/OFFLINE-INSTALL.md).
+
 ## Benchmarks
 
 Measured with `aegis bench` on an arm64 macOS laptop ([raw](docs/demo/benchmarks.json)):
