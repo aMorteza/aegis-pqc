@@ -358,7 +358,7 @@ def _code_only_script(tmp_path, name, test_path, tests, deps):
 
 
 @pytest.mark.parametrize("name,test_path,tests,deps,lockfile", DECLARED)
-def test_declared_dependency_without_manifest_edit_ships(tmp_path, aegis_home, cargo_target, name, test_path, tests,
+def test_declared_dependency_without_manifest_edit_ships(tmp_path, aegis_home, name, test_path, tests,
                                                          deps, lockfile):
     """The patch only declares its dependencies; Aegis adds them (and the lockfile hashes) and the item SHIPs."""
     from aegis.signing import verify_bundle
