@@ -13,8 +13,9 @@ re-anchors, explicit key management, CI and packaging.
 - [x] SARIF 2.1.0 output for GitHub code scanning
 - [x] versioned, expiring suppressions and baselines
 - [x] published precision/recall on a labelled corpus, checked in CI ([measurements](MEASUREMENTS.md))
-- [ ] tree-sitter parsing for detection in Go, Rust, Java, JS/TS and C/C++ (tree-sitter is used for Go/Rust mutants today)
-- [ ] dependency and config scanning (`go.mod`, `Cargo.toml`, `package.json`, PEM, TLS configs)
+- [x] binding-aware detection (tree-sitter) for Go, Rust, Java and JS/TS, plus Python via `ast`; held-out corpus for independent numbers
+- [ ] the same for C/C++ and C#
+- [x] dependency manifests, TLS configuration and PEM objects
 
 ## Then: general remediation
 - [x] bring-your-own-model inference port (Anthropic API, Bedrock, Vertex, Foundry, OpenAI-compatible)

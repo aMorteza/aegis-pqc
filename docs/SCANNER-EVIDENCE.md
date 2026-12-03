@@ -76,6 +76,24 @@ Confidence is the sum of the points of the evidence a finding carries, capped at
 in a file that imports a bound module (0.8), or an AST-resolved call (1.0). A code match without a resolved import
 scores 0.5, a plain string literal with one 0.4; both need review.
 
+## Binding pass (tree-sitter; Python via the stdlib `ast`)
+
+`aegis/ts_detect.py` resolves crypto API calls and types through each file's own bindings: Go imports (with
+aliases), Rust `use` lists, `as` aliases and `type` aliases, TS/JS named, namespace and default imports and
+`require`, Java imports (single and wildcard), Python `import`/`from ... import ... as`. Algorithm selectors are read
+from literals or same-file string constants, including `X.toLowerCase()`. The catalog is written from the libraries'
+public APIs (JCA `getInstance` names, `node:crypto`, WebCrypto `subtle`, Go `crypto/*`, RustCrypto, ring/openssl,
+pyca/cryptography, hashlib/hmac, PyCryptodome, JWT libraries). Rules for protocol/format libraries (X509, TLS, JWT)
+fire on call sites only in Rust, so a certificate library's every enum mention does not become a finding.
+
+- A finding is emitted only on a line without one (one finding per line), with the same evidence as the Python AST
+  pass (`ast_call_resolved`, `code`, `import_resolved`) and `parser: tree-sitter`.
+- On a line whose existing finding has the **same** rule (for example the regex only matched a trailing comment, as
+  in `RsaPrivateKey::new(..) // RSA`), that finding's evidence is upgraded instead. IDs never depend on evidence, so
+  no finding ID changes: checked on the development corpus and three public repositories (0 IDs lost).
+- The inventory records `tree_sitter_pass` (`ok`, `partial` with `missing_grammars`, or `unavailable` with the
+  error); tree-sitter and the grammars are part of the base install. The Python half needs only the stdlib.
+
 ## Who consumes what
 
 - **Inventory** (`scan_path()["findings"]`, `finding_count`): every finding, with `confidence`. Remediation planning
@@ -96,8 +114,12 @@ scores 0.5, a plain string literal with one 0.4; both need review.
 | Confirmed after P0 (`aegis.scanner:scan_confirmed`) | 115 | 99 | 16 | **0.86** | 0.39 |
 | Inventory + manifests/config/PEM (`scan_path`) | 222 | 127 | 95 | 0.57 | 0.51 |
 | Confirmed + manifests/config/PEM (`scan_confirmed`) | 138 | 122 | 16 | **0.88** | 0.49 |
+| Inventory + binding pass (`scan_path`) | 304 | 209 | 95 | 0.69 | 0.83 |
+| Confirmed + binding pass (`scan_confirmed`) | 224 | 208 | 16 | **0.93** | 0.83 |
 
-These rows are measured on the development corpus, which the non-code catalogs were written alongside; treat them as
+On the independent held-out corpus (`bench/scanner-heldout`, 337 positives) the confirmed view moves from precision
+0.89 / recall 0.38 (before) to 0.91 / 0.48 (manifests/config/PEM) to **0.94 / 0.82** (binding pass); see
+`docs/MEASUREMENTS.md`. The development-corpus rows above, which the non-code catalogs were written alongside; treat them as
 tuned. Independent numbers come from the held-out corpus (see `docs/MEASUREMENTS.md`).
 
 Reproduce: `python -m aegis bench-scanner --scanner aegis.scanner:scan_confirmed`. The recall gate

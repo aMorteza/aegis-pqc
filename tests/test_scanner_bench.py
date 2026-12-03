@@ -272,3 +272,12 @@ def test_report_is_deterministic():
     a, b = sb.bench(CORPUS), sb.bench(CORPUS)
     assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
     assert "root" not in a and not any(os.path.isabs(f["path"]) for f in a["false_positives"])
+
+
+def test_heldout_corpus_is_valid_and_keyless():
+    import pathlib
+    from aegis.scanner_bench import load_labels
+    root = pathlib.Path(__file__).parent.parent / "bench" / "scanner-heldout"
+    labels = load_labels(str(root))
+    assert sum(1 for x in labels if x["expected"] is True) >= 300
+    assert not [p for p in (root / "files").rglob("*") if p.is_file() and b"PRIVATE KEY" in p.read_bytes()]

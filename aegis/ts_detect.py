@@ -674,7 +674,8 @@ def ts_pass(root: str, cache: dict, existing: list, meta: dict, langs_of: dict) 
         for ln, (rule, what) in sorted(hits.items()):
             if (rel, ln) in taken:
                 prev = taken[(rel, ln)]
-                if prev["rule"] == rule:  # same rule proven in code: upgrade evidence, the ID is unchanged
+                if prev["rule"] == rule and not what.startswith(("import ", "use ")):
+                    # same rule proven by a resolved call/type in code: upgrade evidence, the ID is unchanged
                     prev["ts_resolved"] = what
                 continue
             if rule not in meta:

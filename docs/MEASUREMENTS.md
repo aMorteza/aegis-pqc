@@ -11,7 +11,14 @@
 | inventory | 304 | 209 | 95 | 42 | 0.69 | 0.83 |
 | confirmed | 224 | 208 | 16 | 43 | 0.93 | 0.83 |
 
-Per rule, confirmed view:
+**Held-out corpus** `bench/scanner-heldout` (digest `b2fc3bc1889d76cf`), 337 labelled positives, written by a separate agent without access to the development corpus or the scanner source (see its README). The development corpus above is the one detectors are tuned against; the held-out numbers are the independent ones.
+
+| View | Findings | TP | FP | FN | Precision | Recall |
+|---|---|---|---|---|---|---|
+| inventory (held-out) | 325 | 282 | 43 | 55 | 0.87 | 0.84 |
+| confirmed (held-out) | 295 | 278 | 17 | 59 | 0.94 | 0.82 |
+
+Per rule, confirmed view (development corpus):
 
 | Rule | Findings | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|---|
