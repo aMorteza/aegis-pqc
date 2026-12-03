@@ -2,3 +2,4 @@
 anthropic==2.16.0
 jsonschema==4.26.0
 # tree-sitter pins live in requirements.txt (the scanner needs them too).
+mcp==2.3.0

@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **MCP server (`aegis mcp`).** External coding agents (Claude Code, Cursor, any MCP client) drive migrations over
+  stdio: `aegis_scan`, `aegis_plan`, `aegis_context`, `aegis_qualify_patch` (guarded applier, sandboxed tests,
+  patch-derived mutation gate, signed bundle), `aegis_verify` (pinned keys required) and `aegis_explain_hold`. No tool
+  argument can weaken verification; paths are confined to `--workspace`; attempts are budgeted per work item; agent
+  submissions are signed provenance (`provider: mcp-agent`). Optional extra `aegis-pqc[mcp]` (MCP SDK 2.x).
+  `Orchestrator.run(..., only=...)` runs selected work items. See docs/MCP.md.
 - **RFC 3161 timestamps for re-anchors.** `aegis reanchor` and `aegis reanchor-artifact` take `--tsa URL` and store
   a TimeStampToken over the exact signed payload in an unsigned `rfc3161` field. Anchor formats 2 and 3 are
   unchanged (no version bump). `aegis reanchor verify` and `tools/aegis-verify.py` (`anchor`, `reanchor-artifact`)

@@ -45,6 +45,7 @@ Security = "https://github.com/exocognosis/aegis-pqc/security/policy"
 
 [project.optional-dependencies]
 kms = ["boto3>=1.34"]
+mcp = ["mcp>=2.3,<3"]
 agents = ["anthropic>=2.16", "jsonschema>=4.23"]
 test = ["pytest>=8"]
 

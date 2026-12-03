@@ -182,7 +182,9 @@ class Orchestrator:
             reason = f"dependency resolution failed: {e}"
         return {"status": "failed", "reason": reason, "index_url": depres.redact_url(self.index_url)}, reason
 
-    def run(self, repo: str, out_dir: str) -> dict:
+    def run(self, repo: str, out_dir: str, only=None) -> dict:
+        """only: work item ids to run (None = all). Other items are listed as not requested and never reach the
+        port (used by `aegis mcp`, where an external agent submits one work item at a time)."""
         os.makedirs(out_dir, exist_ok=True)
         tree = os.path.join(out_dir, "tree")
         if os.path.exists(tree):
@@ -206,7 +208,12 @@ class Orchestrator:
             elif it.eligibility["scope_overridden"]:
                 it.transitions.append({"state": "PLANNED", "attempt": 0,
                                        "note": f"SCOPE OVERRIDE: {self.scope_override}"[:300]})
-        live = [it for it in items if it.state != "HOLD"]
+        if only is not None:
+            wanted = set(only)
+            for it in items:
+                if it.id not in wanted and it.state != "HOLD":
+                    it.verdict = "NOT REQUESTED"
+        live = [it for it in items if it.state != "HOLD" and it.verdict != "NOT REQUESTED"]
 
         cmd = test_command(tree, self.sandbox.backend)
         # Phase (a): resolve once, from the pristine copy, before any patch exists.
