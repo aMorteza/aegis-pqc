@@ -204,7 +204,8 @@ ok "remediate: $ITEM_LINE"
 # -- 8. standalone verification in an empty directory ------------------------------------------------------------
 V="$WORK/verify"; mkdir -p "$V"
 cp "$REPO_ROOT/tools/aegis-verify.py" "$ATT" "$V/"
-POLICY=(--trust "$FP" --require-scope "$SCOPE_SHA3" --min-mutation-score 1.0 --base-commit "$BASE_COMMIT")
+POLICY=(--trust "$FP" --require-scope "$SCOPE_SHA3" --min-mutation-score 1.0 --min-mutants 1 --max-equivalent 0
+        --base-commit "$BASE_COMMIT")
 ( cd "$V" && g "$VPY" -I aegis-verify.py bundle "$ITEM.json" "${POLICY[@]}" ) > "$V/verify.out" 2>&1 \
   || { cat "$V/verify.out" >&2; die "standalone verifier rejected the bundle"; }
 tail -n 1 "$V/verify.out" | grep -qx VERIFIED || die "verifier did not print VERIFIED"
@@ -213,7 +214,7 @@ tail -n 1 "$V/verify.out" | grep -qx VERIFIED || die "verifier did not print VER
     --base-commit 0000000 ) >/dev/null 2>&1 && die "verifier accepted a wrong --base-commit"
 ( cd "$V" && g "$VPY" -I aegis-verify.py bundle "$ITEM.json" --trust "$(printf '0%.0s' {1..64})" ) >/dev/null 2>&1 \
   && die "verifier accepted an unpinned signer"
-VERIFY_LINE="VERIFIED (aegis-verify.py alone in an empty dir; --trust, --require-scope, --min-mutation-score 1.0, --base-commit); wrong base commit and foreign signer rejected"
+VERIFY_LINE="VERIFIED (aegis-verify.py alone in an empty dir; --trust, --require-scope, --min-mutation-score 1.0, --min-mutants 1, --max-equivalent 0, --base-commit); wrong base commit and foreign signer rejected"
 ok "verify: bundle VERIFIED, negative checks rejected"
 
 # -- 9. DSSE export and verification -------------------------------------------------------------------------------

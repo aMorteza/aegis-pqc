@@ -34,7 +34,7 @@ Read it first. It takes five minutes.
 
 - **Python 3.11 or later** (3.12 recommended: the sandbox image uses 3.12), with `venv` and `pip`.
 - **Docker** (Docker Engine or Docker Desktop), usable by the account that runs Aegis without `sudo`: check that
-  `docker run --rm hello-world` works. The repository's tests, the mutation gate and the new tests all run in a
+  `docker info` works. The repository's tests, the mutation gate and the new tests all run in a
   container with `--network none`.
 - **git**, and a clone of the repository you will pilot on, with a clean working tree.
 - **Outbound network access**, and nothing else:
@@ -180,9 +180,10 @@ aegis qualify --out qual --fixtures <release checkout>/tests/fixtures/remediatio
 ```
 
 The fixtures are not in the wheel, so `--fixtures` must point at the release checkout. This runs 14 fixtures through
-your model, with hidden acceptance tests, and reports a pass rate and a score. The two Go and Rust fixtures need `go`
-and `cargo`, which the Python sandbox image lacks, so they HOLD there. They are outside the pilot scope: report the
-12 Python fixtures. The pilot report asks for this number. For reference, Claude Opus 5.5 scored 12/12 on
+your model, with hidden acceptance tests, and reports a pass rate and a score, plus one `ok`/`MISS` line per fixture.
+The `go_token` and `rs_token` fixtures need `go` and `cargo`, which the Python sandbox image lacks. They show as
+`MISS ... HOLD (existing tests fail before any change)`, so the overall score tops out at 12/14. They are outside the
+pilot scope: report the 12 Python fixtures, counting their `ok` lines. The pilot report asks for this number. For reference, Claude Opus 5.5 scored 12/12 on
 the Python fixtures (`bench/qualification/2026-12-03-opus-5.5-in-app-cd/`). Qualification uses the wider
 `aegis-qualification` scope on purpose, so its bundles do not verify under `--require-scope`.
 
@@ -246,7 +247,7 @@ Aegis never pushes, merges or opens pull requests. A person does:
 ```bash
 cd "$REPO"
 git switch -c aegis/wi-ff5f53da
-rsync -a --exclude .git "$OUT/tree/" ./     # copies the patch, the new tests and the bundle
+rsync -a --exclude .git --exclude __pycache__ --exclude .pytest_cache "$OUT/tree/" ./   # patch, new tests, bundle
 git status && git diff                      # review: only the work item's files, new tests, .aegis/attestations/
 git add -A && git commit -m "<PR title from remediation-run.json>"
 git push -u origin aegis/wi-ff5f53da
