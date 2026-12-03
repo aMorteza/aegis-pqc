@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Signed multi-arch container images.** `.github/workflows/container.yml` builds the scanner
+  (`ghcr.io/exocognosis/aegis-pqc`) and sandbox (`ghcr.io/exocognosis/aegis-sandbox-python`) images for linux/amd64
+  and linux/arm64 on `vX.Y.Z` tags, with SBOM and provenance attestations, and signs each digest keylessly with cosign.
+- **Offline bundle.** `tools/make-offline-bundle.sh` produces `aegis-offline-<version>-<platform>.tar.gz`
+  (wheelhouse, optional images, `SHA256SUMS`, `install.sh`) for networks that block package downloads; see
+  [docs/OFFLINE-INSTALL.md](docs/OFFLINE-INSTALL.md).
+
+### Changed
+- Both Dockerfiles pin `python:3.12-slim-bookworm` by multi-arch index digest.
+
 ## [0.10.0] - 2026-12-03
 
 First release published to PyPI (`pip install aegis-pqc`), with Sigstore-signed artifacts and a CycloneDX SBOM.
