@@ -121,7 +121,9 @@ class Orchestrator:
                  allow_unsandboxed: bool = False, equivalent_mutants: dict[str, str] | None = None,
                  deps_cache: str | None = None, index_url: str = depres.DEFAULT_INDEX, resolve_deps: bool = True,
                  require_locked: bool = False,
-                 scope: scopes.Scope | None = None, scope_override: str | None = None):
+                 scope: scopes.Scope | None = None, scope_override: str | None = None,
+                 deps_max_resolve_bytes: int = depres.DEFAULT_RESOLVE_MAX_BYTES,
+                 deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=()):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
         scope: pilot allow-list (default: aegis/scope/pilot-v2.json). scope_override: a non-empty reason lets
@@ -136,6 +138,8 @@ class Orchestrator:
         self.allow_unsandboxed = allow_unsandboxed
         self.deps_cache, self.index_url, self.resolve_deps = deps_cache, index_url, resolve_deps
         self.require_locked = require_locked
+        self.deps_max_resolve_bytes, self.deps_cache_max_bytes = deps_max_resolve_bytes, deps_cache_max_bytes
+        self.egress_hosts = tuple(egress_hosts)
         self.deps: depres.ResolvedDeps | None = None
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
@@ -159,7 +163,9 @@ class Orchestrator:
                                            "dependencies (uv.lock, poetry.lock or requirements with --hash)")
             if self.sandbox.backend != "docker" and not self.allow_unsandboxed:
                 raise PermissionError("dependency resolution was not isolated; pass allow_unsandboxed=True to accept")
-            self.deps = depres.resolve(plan, self.sandbox, self.deps_cache, self.index_url)
+            self.deps = depres.resolve(plan, self.sandbox, self.deps_cache, self.index_url,
+                                       max_bytes=self.deps_max_resolve_bytes, cache_max_bytes=self.deps_cache_max_bytes,
+                                       extra_hosts=self.egress_hosts)
             return self.deps.record(), None
         except depres.ManifestError as e:
             reason = f"dependency manifest not resolvable: {e}"
@@ -213,6 +219,8 @@ class Orchestrator:
             for it in live:
                 self._run_item(tree, works[it.id], it, cmd, inv)
 
+        if self.deps is not None:
+            self.deps.release()  # the cache entry may be evicted again once this run is over
         record["finished_utc"] = _now()
         record["items"] = [asdict(i) for i in items]
         with open(os.path.join(out_dir, "remediation-run.json"), "w") as f:

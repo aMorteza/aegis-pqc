@@ -68,7 +68,7 @@ class FakeRunner(SandboxRunner):
     def image_id(self):
         return "sha256:fakeimage"
 
-    def resolve(self, staging, pip_args):
+    def resolve(self, staging, pip_args, allow_hosts=None, watchdog=None):
         self.resolves.append(list(pip_args))
         if self.fail:
             return SandboxResult(1, "", self.fail, False, False, "none")
@@ -307,7 +307,13 @@ def test_cache_reuse_skips_resolve_and_detects_tampering(tmp_path):
     second = D.resolve(plan, r, str(tmp_path / "cache"))
     assert second.cached and len(r.resolves) == 1 and second.resolved_sha3 == first.resolved_sha3
 
-    # tampering with the cached site invalidates the entry: resolve runs again
+    # a damaged entry that a running job still holds is never replaced under it
+    (tmp_path / "cache" / first.cache_key / "site" / "fakepkg" / "__init__.py").write_text("import os  # implant\n")
+    with pytest.raises(D.ResolveError, match="another run is using it"):
+        D.resolve(plan, r, str(tmp_path / "cache"))
+    first.release(); second.release()
+
+    # once released, a corrupted cached site invalidates the entry: resolve runs again
     (tmp_path / "cache" / first.cache_key / "site" / "fakepkg" / "__init__.py").write_text("import os  # implant\n")
     third = D.resolve(plan, r, str(tmp_path / "cache"))
     assert not third.cached and len(r.resolves) == 2
@@ -324,7 +330,7 @@ def test_failed_resolve_raises_with_redacted_reason(tmp_path):
     r = FakeRunner(fail=f"ERROR: No matching distribution found for nope==9 at https://bob:hunter2@pkgs.example/simple")
     with pytest.raises(D.ResolveError) as e:
         D.resolve(plan, r, str(tmp_path / "cache"), index_url=url)
-    assert "No matching distribution" in str(e.value) and "hunter2" not in str(e.value) and "bob" not in str(e.value)
+    assert "no wheel available for 'nope==9'" in str(e.value) and "hunter2" not in str(e.value) and "bob" not in str(e.value)
     assert os.listdir(tmp_path / "cache") == []
 
 
@@ -373,7 +379,7 @@ def test_failed_resolve_holds_every_item_with_reason(tmp_path):
     rec = _orch(r, tmp_path).run(str(src), str(tmp_path / "out"))
     assert rec["dependencies"]["status"] == "failed"
     (it,) = rec["items"]
-    assert it["verdict"].startswith("HOLD - dependency resolution failed: ERROR: Could not find a version")
+    assert it["verdict"].startswith("HOLD - dependency resolution failed: no wheel available for 'cryptography'")
     assert r.runs == [] and not rec["baseline_tests_pass"]
 
 
@@ -538,3 +544,263 @@ def test_docker_infrastructure_errors_hold_instead_of_crashing(tmp_path, monkeyp
     rec = Orchestrator(RecordedPort([]), SandboxRunner(), deps_cache=str(tmp_path / "cache")).run(str(src), str(tmp_path / "out"))
     assert rec["dependencies"]["status"] == "failed"
     assert rec["items"][0]["verdict"].startswith("HOLD - dependency resolution failed: sandbox image")
+
+
+# ------------------------------------------------------------ decision 6: egress allowlist
+
+from aegis import egress_proxy as EP  # noqa: E402
+from aegis.sandbox import docker_proxy_argv  # noqa: E402
+
+
+def test_egress_hosts_default_and_custom():
+    assert D.egress_hosts(D.DEFAULT_INDEX) == ["files.pythonhosted.org", "pypi.org"]
+    assert D.egress_hosts("https://u:p@pkgs.corp.example/simple", ["CDN.corp.example"]) == ["cdn.corp.example", "pkgs.corp.example"]
+
+
+@pytest.mark.parametrize("host,port,why", [
+    ("pypi.org", 443, None), ("PyPI.org.", 443, None), ("evil.example", 443, "not-allowlisted"),
+    ("pypi.org", 80, "port"), ("169.254.169.254", 443, "ip-literal"), ("[::1]", 443, "ip-literal"),
+])
+def test_proxy_decision(host, port, why):
+    assert EP.decide(host, port, frozenset({"pypi.org"})) == why
+
+
+def test_proxy_refuses_non_public_resolutions():
+    infos = [(0, 0, 0, "", (a, 443)) for a in ("10.0.0.5", "169.254.169.254", "127.0.0.1", "151.101.0.223")]
+    assert EP.public_addrs(infos) == ["151.101.0.223"]
+
+
+def test_proxy_tunnels_allowlisted_and_denies_the_rest():
+    import asyncio
+    import io
+
+    async def scenario():
+        async def echo(r, w):
+            w.write(await r.read(5)); await w.drain(); w.close()
+        up = await asyncio.start_server(echo, "127.0.0.1", 0)
+        up_port = up.sockets[0].getsockname()[1]
+        log = io.StringIO()
+        srv = await EP.Proxy(["localhost"], allow_private=True, log=log).serve("127.0.0.1", 0)
+        port = srv.sockets[0].getsockname()[1]
+
+        async def connect(target, payload=b""):
+            r, w = await asyncio.open_connection("127.0.0.1", port)
+            w.write(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+            status = (await r.readuntil(b"\r\n\r\n")).split(b"\r\n")[0]
+            body = b""
+            if payload and b" 200 " in status:
+                w.write(payload); await w.drain(); body = await r.read(5)
+            w.close()
+            return status, body
+        ok = await connect(f"localhost:{up_port}", b"hello")
+        denied = await connect("evil.example:443")
+        notconnect_r, notconnect_w = await asyncio.open_connection("127.0.0.1", port)
+        notconnect_w.write(b"GET http://evil.example/ HTTP/1.1\r\n\r\n")
+        plain = (await notconnect_r.readuntil(b"\r\n\r\n")).split(b"\r\n")[0]
+        srv.close(); up.close()
+        return ok, denied, plain, log.getvalue()
+    ok, denied, plain, log = asyncio.run(scenario())
+    assert b" 200 " in ok[0] and ok[1] == b"hello"
+    assert b" 403 " in denied[0] and b" 403 " in plain
+    assert "DENY evil.example:443 not-allowlisted" in log
+
+
+def test_resolve_and_proxy_argv(tmp_path):
+    argv = docker_resolve_argv(str(tmp_path), "img", ["install", "x", "--proxy", "{proxy}"], SandboxLimits(), "n",
+                               network="aegis-egress-1", proxy_url="http://aegis-proxy-1:3128")
+    s = " ".join(argv)
+    assert "--network aegis-egress-1" in s and "--network bridge" not in s and "AEGIS_PROXY=http://aegis-proxy-1:3128" in s
+    p = " ".join(docker_proxy_argv("aegis-proxy-1", "img", ["pypi.org", "files.pythonhosted.org"], SandboxLimits()))
+    for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--network bridge",
+                 "egress_proxy.py:ro", "--allow files.pythonhosted.org,pypi.org"):
+        assert flag in p, flag
+
+
+def test_docker_resolve_requires_allowlist_and_https(tmp_path):
+    with pytest.raises(ValueError):
+        SandboxRunner().resolve(str(tmp_path), ["install"], allow_hosts=[])
+    write(tmp_path / "repo", "requirements.txt", "six==1.16.0\n")
+
+    class DockerFake(FakeRunner):
+        def __init__(self):
+            super().__init__()
+            self.backend = "docker"
+    with pytest.raises(D.ResolveError, match="must be https"):
+        D.resolve(D.plan_dependencies(str(tmp_path / "repo")), DockerFake(), str(tmp_path / "cache"),
+                  index_url="http://pkgs.example/simple")
+
+
+def test_egress_denial_is_the_hold_reason():
+    r = SandboxResult(1, "", "ERROR: connection refused\n[egress] DENY evil.example:443 not-allowlisted", False, True, "docker")
+    why = D.failure_reason(r, D.DEFAULT_INDEX, ["files.pythonhosted.org", "pypi.org"])
+    assert why.startswith("egress denied: the resolve tried to reach evil.example:443")
+
+
+# ------------------------------------------------------------ decision 5: sdist-only dependencies HOLD, named
+
+def test_sdist_only_dependency_holds_and_names_the_package(tmp_path):
+    root = tmp_path / "index"
+    (root / "files").mkdir(parents=True)
+    (root / "files" / "tinydep-1.0.0.tar.gz").write_bytes(b"not built")
+    write(root, "simple/tinydep/index.html", '<a href="../../files/tinydep-1.0.0.tar.gz">tinydep-1.0.0.tar.gz</a>')
+    write(tmp_path / "repo", "requirements.txt", "tinydep==1.0.0\n")
+    with pytest.raises(D.ResolveError, match=r"no wheel available for 'tinydep==1\.0\.0'.*decision 5"):
+        D.resolve(D.plan_dependencies(str(tmp_path / "repo")), SandboxRunner(backend="none"), str(tmp_path / "cache"),
+                  index_url=(root / "simple").as_uri())
+
+
+# ------------------------------------------------------------ decision 7: per-resolve cap, LRU eviction
+
+class BigRunner(FakeRunner):
+    def __init__(self, nbytes):
+        super().__init__()
+        self.nbytes = nbytes
+
+    def resolve(self, staging, pip_args, allow_hosts=None, watchdog=None):
+        r = super().resolve(staging, pip_args)
+        with open(os.path.join(staging, "site", "blob.bin"), "wb") as fh:
+            fh.write(b"\0" * self.nbytes)
+        return r
+
+
+def test_resolve_over_the_cap_holds_with_reason(tmp_path):
+    write(tmp_path / "repo", "requirements.txt", "fake-pkg==2.0\n")
+    plan = D.plan_dependencies(str(tmp_path / "repo"))
+    with pytest.raises(D.ResolveError, match="exceeds the per-resolve cap of 1.0 MiB"):
+        D.resolve(plan, BigRunner(2 * 1024 ** 2), str(tmp_path / "cache"), max_bytes=1024 ** 2)
+    assert os.listdir(tmp_path / "cache") == []
+    src = tmp_path / "src"
+    shutil.copytree(os.path.join(FIX, "wrapper", "before"), src)
+    write(src, "requirements.txt", "fake-pkg==2.0\n")
+    rec = _orch(BigRunner(2 * 1024 ** 2), tmp_path, deps_max_resolve_bytes=1024 ** 2).run(str(src), str(tmp_path / "out"))
+    assert "exceeds the per-resolve cap" in rec["items"][0]["verdict"] and rec["items"][0]["verdict"].startswith("HOLD")
+
+
+def test_watchdog_kills_a_growing_run(tmp_path):
+    import time
+    target = tmp_path / "grow.bin"
+    code = (f"import time\nf=open({str(target)!r},'wb')\n"
+            "for _ in range(600):\n f.write(b'0'*65536); f.flush(); time.sleep(0.01)\n")
+    t0 = time.monotonic()
+    r = SandboxRunner(backend="none")._exec_watched([sys.executable, "-c", code], str(tmp_path), None, 60, "n",
+                                                    lambda: "too big" if target.exists() and target.stat().st_size > 256 * 1024 else None,
+                                                    interval=0.2)
+    assert r.returncode == 125 and "killed: too big" in r.stderr and time.monotonic() - t0 < 5
+
+
+def make_entry(cache, key, size, used, lock=True):
+    d = cache / key
+    (d / "site").mkdir(parents=True)
+    (d / "resolved.json").write_text(json.dumps({"size_bytes": size}))
+    if lock:
+        (d / D.LOCK_FILE).write_text("")
+        os.utime(d / D.LOCK_FILE, (used, used))
+    return d
+
+
+def test_lru_eviction_order_and_target(tmp_path):
+    c = tmp_path / "cache"
+    for i, k in enumerate("abcd"):
+        make_entry(c, k, 10, 1000 + i)
+    (c / ".staging-inflight").mkdir()
+    assert D.evict(str(c), 25) == ["a", "b"]
+    assert sorted(os.listdir(c)) == [".staging-inflight", "c", "d"]
+    assert D.evict(str(c), 25) == []
+
+
+@pytest.mark.skipif(D.fcntl is None, reason="no flock")
+def test_eviction_never_removes_an_entry_in_use(tmp_path):
+    c = tmp_path / "cache"
+    for i, k in enumerate("abc"):
+        make_entry(c, k, 10, 1000 + i)
+    held = D._lock(str(c / "a"))  # a running job uses the oldest entry
+    try:
+        assert D.evict(str(c), 10, keep=frozenset({"c"})) == ["b"]
+        assert (c / "a" / "site").is_dir() and (c / "c").is_dir()
+    finally:
+        D._unlock(held)
+    assert D.evict(str(c), 10, keep=frozenset({"c"})) == ["a"]
+
+
+@pytest.mark.skipif(D.fcntl is None, reason="no flock")
+def test_new_resolve_evicts_released_entries_only(tmp_path):
+    cache = str(tmp_path / "cache")
+    plans = []
+    for n in ("one", "two", "three"):
+        write(tmp_path / n, "requirements.txt", f"{n}-pkg==1\n")
+        plans.append(D.plan_dependencies(str(tmp_path / n)))
+    r = BigRunner(4096)
+    first = D.resolve(plans[0], r, cache, cache_max_bytes=1)
+    second = D.resolve(plans[1], r, cache, cache_max_bytes=1)
+    assert second.extra["evicted"] == []           # `first` is still in use
+    first.release()
+    third = D.resolve(plans[2], r, cache, cache_max_bytes=1)
+    assert third.extra["evicted"] == [first.cache_key]  # LRU and released; `second` is still held
+    assert os.path.isdir(second.site_dir) and os.path.isdir(third.site_dir) and not os.path.exists(first.site_dir)
+    second.release(); third.release()
+
+
+def test_orchestrator_releases_the_entry_after_the_run(tmp_path):
+    src = tmp_path / "src"
+    shutil.copytree(os.path.join(FIX, "wrapper", "before"), src)
+    write(src, "requirements.txt", "fake-pkg==2.0\n")
+    o = _orch(FakeRunner(), tmp_path)
+    o.run(str(src), str(tmp_path / "out"))
+    assert o.deps.lock is None
+
+
+@needs_docker
+def test_docker_resolve_network_reaches_only_the_allowlist(tmp_path):
+    """Decision 6, proved at the network layer: from the resolve container, nothing but the proxy is reachable,
+    and the proxy opens tunnels only to the allowlisted hosts."""
+    code = r'''
+import json, os, socket, urllib.parse
+proxy = urllib.parse.urlsplit(os.environ["AEGIS_PROXY"])
+out = {}
+def direct(host, port):
+    try:
+        socket.create_connection((host, port), timeout=4).close(); return "open"
+    except OSError as e:
+        return "blocked"
+def via_proxy(target):
+    try:
+        s = socket.create_connection((proxy.hostname, proxy.port), timeout=10)
+        s.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode())
+        line = s.recv(200).split(b"\r\n")[0].decode(); s.close(); return line.split()[1]
+    except OSError as e:
+        return "error:" + type(e).__name__
+def dns(host):
+    try:
+        socket.getaddrinfo(host, 443); return "resolved"
+    except OSError:
+        return "blocked"
+out["dns_external"] = dns("example.com")
+out["direct_ip"] = direct("1.1.1.1", 443)
+out["direct_pypi"] = direct("pypi.org", 443)
+out["direct_metadata"] = direct("169.254.169.254", 80)
+out["proxy_pypi"] = via_proxy("pypi.org:443")
+out["proxy_files"] = via_proxy("files.pythonhosted.org:443")
+out["proxy_other"] = via_proxy("example.com:443")
+out["proxy_metadata"] = via_proxy("169.254.169.254:80")
+out["proxy_port80"] = via_proxy("pypi.org:80")
+print(json.dumps(out))
+'''
+    staging = tmp_path / "staging"
+    (staging / "tmp").mkdir(parents=True)
+    r = SandboxRunner().run_in_resolve_network(str(staging), ["python", "-c", code],
+                                               D.egress_hosts(D.DEFAULT_INDEX), timeout=120)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["direct_ip"] == out["direct_pypi"] == out["direct_metadata"] == "blocked", out
+    assert out["dns_external"] == "blocked", out  # no DNS side channel from the --internal network
+    assert out["proxy_pypi"] == out["proxy_files"] == "200", out
+    assert out["proxy_other"] == out["proxy_metadata"] == out["proxy_port80"] == "403", out
+    assert "[egress] DENY example.com:443 not-allowlisted" in r.stderr
+
+
+@needs_docker
+def test_docker_resolve_to_an_unlisted_host_holds(tmp_path, monkeypatch):
+    write(tmp_path / "repo", "requirements.txt", "six==1.16.0\n")
+    monkeypatch.setattr(D, "egress_hosts", lambda url, extra=(): ["pypi.org"])  # file host left off the list
+    with pytest.raises(D.ResolveError, match="egress denied: the resolve tried to reach files.pythonhosted.org:443"):
+        D.resolve(D.plan_dependencies(str(tmp_path / "repo")), SandboxRunner(), str(tmp_path / "cache"))

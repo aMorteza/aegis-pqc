@@ -20,11 +20,13 @@ Commands are argv lists only, never shell strings.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import secrets
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 
@@ -92,16 +94,34 @@ def docker_argv(tree: str, image: str, cmd: list[str], limits: SandboxLimits, na
     return argv + _user() + [image, *cmd]
 
 
-def docker_resolve_argv(staging: str, image: str, pip_args: list[str], limits: SandboxLimits, name: str) -> list[str]:
-    """Phase (a): network on, only the staging directory mounted (never the repository tree)."""
+PROXY_PORT = 3128
+PROXY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "egress_proxy.py")
+
+
+def docker_resolve_argv(staging: str, image: str, pip_args: list[str], limits: SandboxLimits, name: str,
+                        network: str = "bridge", proxy_url: str | None = None, cmd: list[str] | None = None) -> list[str]:
+    """Phase (a): only the staging directory mounted (never the repository tree). `network` is the per-resolve
+    --internal network whose only way out is the allowlisting proxy at `proxy_url`."""
     staging = os.path.abspath(staging)
+    cmd = cmd or ["python", "-m", "pip", *pip_args, *(["--proxy", proxy_url] if proxy_url else [])]
     return ["docker", "run", "--rm", "--name", name,
-            "--network", "bridge",
+            "--network", network,
             *_hardening(limits),
             "-e", "HOME=/deps/tmp", "-e", "TMPDIR=/deps/tmp", "-e", "PIP_CONFIG_FILE=/dev/null",
             "-e", "PYTHONNOUSERSITE=1",
+            *(["-e", f"AEGIS_PROXY={proxy_url}"] if proxy_url else []),
             "-v", f"{staging}:/deps:rw",
-            "-w", "/deps", *_user(), image, "python", "-m", "pip", *pip_args]
+            "-w", "/deps", *_user(), image, *cmd]
+
+
+def docker_proxy_argv(name: str, image: str, allow_hosts: list[str], limits: SandboxLimits) -> list[str]:
+    """The egress proxy container: on the default bridge (its own way out), hardened like the sandbox."""
+    return ["docker", "run", "-d", "--rm", "--name", name,
+            "--network", "bridge",
+            *_hardening(limits),
+            "-v", f"{PROXY_SCRIPT}:/aegis-proxy/egress_proxy.py:ro",
+            *_user(), image, "python", "-I", "/aegis-proxy/egress_proxy.py",
+            "--allow", ",".join(sorted(set(allow_hosts))), "--port", str(PROXY_PORT)]
 
 
 class SandboxRunner:
@@ -129,18 +149,76 @@ class SandboxRunner:
             raise ResolveError(f"sandbox image {self.image!r}: docker unavailable ({type(e).__name__})") from None
         raise ResolveError(f"sandbox image {self.image!r} is not available")
 
-    def resolve(self, staging: str, pip_args: list[str]) -> SandboxResult:
-        """Phase (a): `python -m pip <pip_args>` with network, staging mounted at /deps. Never mounts a repo tree."""
+    @contextlib.contextmanager
+    def egress(self, allow_hosts: list[str]):
+        """Per-resolve egress: an --internal network plus an allowlisting CONNECT proxy attached to it and to the
+        bridge. Yields (network, proxy_url, logs) where logs() returns the proxy's ALLOW/DENY lines."""
+        from .deps import ResolveError
+        tag = secrets.token_hex(6)
+        net, proxy = f"aegis-egress-{tag}", f"aegis-proxy-{tag}"
+
+        def docker(*args, timeout=60):
+            return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
+
+        def logs() -> str:
+            r = docker("logs", proxy)
+            return (r.stdout or "") + (r.stderr or "")
+        try:
+            if docker("network", "create", "--internal", net).returncode != 0:
+                raise ResolveError("could not create the resolve network")
+            r = docker(*docker_proxy_argv(proxy, self.image, allow_hosts, self.limits)[1:])
+            if r.returncode != 0:
+                raise ResolveError(f"egress proxy did not start: {(r.stderr or '').strip()[-200:]}")
+            if docker("network", "connect", net, proxy).returncode != 0:
+                raise ResolveError("could not attach the egress proxy to the resolve network")
+            deadline = time.monotonic() + 30
+            while "READY" not in logs():
+                if time.monotonic() > deadline:
+                    raise ResolveError("egress proxy did not become ready")
+                time.sleep(0.2)
+            yield net, f"http://{proxy}:{PROXY_PORT}", logs
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ResolveError(f"egress setup failed ({type(e).__name__})") from None
+        finally:
+            for args in (("rm", "-f", proxy), ("network", "rm", net)):
+                try:
+                    docker(*args)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+
+    def run_in_resolve_network(self, staging: str, cmd: list[str], allow_hosts: list[str], watchdog=None,
+                               timeout: int | None = None) -> SandboxResult:
+        """Run `cmd` in a phase-(a) container (staging at /deps, proxy URL in $AEGIS_PROXY). Docker only.
+        The proxy's DENY lines are appended to stderr as `[egress] DENY host:port why`."""
+        name = f"aegis-res-{secrets.token_hex(6)}"
+        with self.egress(allow_hosts) as (net, url, logs):
+            argv = docker_resolve_argv(staging, self.image, [], self.limits, name, network=net, proxy_url=url,
+                                       cmd=[a.replace("{proxy}", url) for a in cmd])
+            r = self._exec(argv, None, None, timeout or self.limits.resolve_timeout_s, name, watchdog)
+            denied = [ln for ln in logs().splitlines() if ln.startswith("DENY ")]
+        if denied:
+            r = SandboxResult(r.returncode, r.stdout, r.stderr + "".join(f"\n[egress] {d}" for d in denied),
+                              r.timed_out, r.isolated, r.backend)
+        return r
+
+    def resolve(self, staging: str, pip_args: list[str], allow_hosts: list[str] | None = None,
+                watchdog=None) -> SandboxResult:
+        """Phase (a): `python -m pip <pip_args>`, staging mounted at /deps. Never mounts a repo tree. On Docker the
+        only way out is the proxy, which reaches `allow_hosts` only (decision 6). watchdog() is polled while pip
+        runs; a non-None return kills the run (used for the size cap)."""
         name = f"aegis-res-{secrets.token_hex(6)}"
         staging = os.path.abspath(staging)
         if self.backend == "docker":
-            argv, env = docker_resolve_argv(staging, self.image, pip_args, self.limits, name), None
+            if not allow_hosts:
+                raise ValueError("a Docker resolve needs a non-empty egress allowlist")
+            return self.run_in_resolve_network(staging, ["python", "-m", "pip", *pip_args, "--proxy", "{proxy}"],
+                                               allow_hosts, watchdog)
         else:
             argv = [sys.executable, "-m", "pip"] + [staging + a[len("/deps"):] if a.startswith("/deps/") else a
                                                     for a in pip_args]
             tmp = os.path.join(staging, "tmp")
             env = {**os.environ, "TMPDIR": tmp, "HOME": tmp, "PIP_CONFIG_FILE": os.devnull}
-        return self._exec(argv, staging, env, self.limits.resolve_timeout_s, name)
+        return self._exec(argv, staging, env, self.limits.resolve_timeout_s, name, watchdog)
 
     def run(self, tree: str, cmd: list[str], deps=None) -> SandboxResult:
         """Phase (b). deps: a deps.ResolvedDeps (or None), mounted read-only; the network stays off."""
@@ -158,7 +236,18 @@ class SandboxRunner:
                        "PYTHONDONTWRITEBYTECODE": "1"}
         return self._exec(argv, cwd, env, self.limits.timeout_s, name)
 
-    def _exec(self, argv, cwd, env, timeout, name) -> SandboxResult:
+    def _kill(self, proc, name):
+        if self.backend == "docker":
+            # Killing the docker CLI does not stop the container. `docker rm -f` kills it by name and returns
+            # only once it is removed (`docker kill` returns before --rm's asynchronous removal, so the
+            # container could still be listed, and still hold the work dir, right after a timeout).
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60, check=False)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+
+    def _exec(self, argv, cwd, env, timeout, name, watchdog=None) -> SandboxResult:
+        if watchdog is not None:
+            return self._exec_watched(argv, cwd, env, timeout, name, watchdog)
         try:
             r = subprocess.run(argv, cwd=cwd if self.backend != "docker" else None, env=env, capture_output=True,
                                text=True, timeout=timeout, check=False)
@@ -173,3 +262,29 @@ class SandboxRunner:
             out = (e.stdout or b"")[-20000:] if isinstance(e.stdout, bytes) else (e.stdout or "")[-20000:]
             return SandboxResult(124, out if isinstance(out, str) else out.decode(errors="replace"), "timeout",
                                  True, self.backend == "docker", self.backend)
+
+    def _exec_watched(self, argv, cwd, env, timeout, name, watchdog, interval: float = 1.0) -> SandboxResult:
+        """Like _exec, but polls watchdog() every `interval` s; a non-None return kills the run (exit 125)."""
+        proc = subprocess.Popen(argv, cwd=cwd if self.backend != "docker" else None, env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + timeout
+        out_parts, err_parts = [], []
+        while True:
+            try:
+                out, err = proc.communicate(timeout=interval)
+                out_parts.append(out or ""); err_parts.append(err or "")
+                break
+            except subprocess.TimeoutExpired:
+                why = watchdog()
+                if why is not None or time.monotonic() > deadline:
+                    self._kill(proc, name)
+                    out, err = proc.communicate()
+                    out_parts.append(out or ""); err_parts.append(err or "")
+                    timed_out = why is None
+                    return SandboxResult(124 if timed_out else 125, "".join(out_parts)[-20000:],
+                                         ("timeout" if timed_out else f"killed: {why}") + "\n" + "".join(err_parts)[-20000:],
+                                         timed_out, self.backend == "docker", self.backend)
+        why = watchdog()  # a final check: the cap holds even if the run finished between polls
+        rc = 125 if why is not None else proc.returncode
+        err = (f"killed: {why}\n" if why is not None else "") + "".join(err_parts)
+        return SandboxResult(rc, "".join(out_parts)[-20000:], err[-20000:], False, self.backend == "docker", self.backend)
