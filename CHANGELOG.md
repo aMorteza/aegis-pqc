@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Scanner: multi-rule lines.** When the binding pass resolves a different rule on a line that already has a
+  finding, it adds a finding (`multi_rule: true`), e.g. `Signature.getInstance("SHA1withRSA")` is RSA and SHA-1.
+  Existing findings and their IDs never change: new findings take their ID ordinals after every older one.
+- **Scanner: C, C++ and C# binding pass.** OpenSSL and libsodium (bound through `#include`, also via the
+  repository's own headers) and .NET crypto, X509, `SslStream` and IdentityModel JWT (bound through `using`,
+  `global using` and aliases). New core dependencies: `tree-sitter-c`, `tree-sitter-cpp`, `tree-sitter-c-sharp`.
+- Scanner dev corpus: `c`, `cpp` and `csharp` buckets (104 positives, 44 hard negatives).
+
 ## [0.10.0] - 2026-12-03
 
 First release published to PyPI (`pip install aegis-pqc`), with Sigstore-signed artifacts and a CycloneDX SBOM.

@@ -205,98 +205,98 @@
  "scanner": {
   "confirmed": {
    "overall": {
-    "findings": 224,
-    "fn": 43,
-    "fp": 16,
-    "positives": 251,
-    "precision": 0.9286,
-    "recall": 0.8287,
-    "tp": 208
+    "findings": 343,
+    "fn": 45,
+    "fp": 33,
+    "positives": 355,
+    "precision": 0.9038,
+    "recall": 0.8732,
+    "tp": 310
    },
    "per_rule": {
     "AES_WEAK_ECB": {
-     "findings": 12,
+     "findings": 16,
      "fn": 1,
      "fp": 1,
-     "precision": 0.9167,
-     "recall": 0.9167,
-     "tp": 11
+     "precision": 0.9375,
+     "recall": 0.9375,
+     "tp": 15
     },
     "DSA_DH": {
-     "findings": 12,
+     "findings": 20,
      "fn": 1,
-     "fp": 0,
-     "precision": 1.0,
-     "recall": 0.9231,
-     "tp": 12
+     "fp": 3,
+     "precision": 0.85,
+     "recall": 0.9444,
+     "tp": 17
     },
     "ECDH_X25519": {
-     "findings": 16,
+     "findings": 23,
      "fn": 4,
      "fp": 0,
      "precision": 1.0,
-     "recall": 0.8,
-     "tp": 16
-    },
-    "ECDSA": {
-     "findings": 18,
-     "fn": 2,
-     "fp": 0,
-     "precision": 1.0,
-     "recall": 0.9,
-     "tp": 18
-    },
-    "ED25519": {
-     "findings": 26,
-     "fn": 3,
-     "fp": 4,
-     "precision": 0.8462,
-     "recall": 0.88,
-     "tp": 22
-    },
-    "JWT_CLASSICAL": {
-     "findings": 33,
-     "fn": 3,
-     "fp": 3,
-     "precision": 0.9091,
-     "recall": 0.9091,
-     "tp": 30
-    },
-    "RSA_KEYGEN": {
-     "findings": 30,
-     "fn": 16,
-     "fp": 1,
-     "precision": 0.9667,
-     "recall": 0.6444,
-     "tp": 29
-    },
-    "SHA1_MD5": {
-     "findings": 23,
-     "fn": 2,
-     "fp": 0,
-     "precision": 1.0,
-     "recall": 0.92,
+     "recall": 0.8519,
      "tp": 23
     },
-    "TLS_CLASSICAL": {
-     "findings": 33,
-     "fn": 9,
-     "fp": 6,
-     "precision": 0.8182,
-     "recall": 0.75,
+    "ECDSA": {
+     "findings": 35,
+     "fn": 1,
+     "fp": 2,
+     "precision": 0.9429,
+     "recall": 0.9706,
+     "tp": 33
+    },
+    "ED25519": {
+     "findings": 31,
+     "fn": 3,
+     "fp": 4,
+     "precision": 0.871,
+     "recall": 0.9,
      "tp": 27
     },
+    "JWT_CLASSICAL": {
+     "findings": 37,
+     "fn": 4,
+     "fp": 3,
+     "precision": 0.9189,
+     "recall": 0.8947,
+     "tp": 34
+    },
+    "RSA_KEYGEN": {
+     "findings": 56,
+     "fn": 16,
+     "fp": 2,
+     "precision": 0.9643,
+     "recall": 0.7714,
+     "tp": 54
+    },
+    "SHA1_MD5": {
+     "findings": 38,
+     "fn": 1,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.9744,
+     "tp": 38
+    },
+    "TLS_CLASSICAL": {
+     "findings": 57,
+     "fn": 9,
+     "fp": 16,
+     "precision": 0.7193,
+     "recall": 0.82,
+     "tp": 41
+    },
     "X509": {
-     "findings": 21,
-     "fn": 2,
-     "fp": 1,
-     "precision": 0.9524,
-     "recall": 0.9091,
-     "tp": 20
+     "findings": 30,
+     "fn": 5,
+     "fp": 2,
+     "precision": 0.9333,
+     "recall": 0.8485,
+     "tp": 28
     }
    }
   },
-  "corpus_digest": "f13efbfb7c56a8c04ee8dc48206ba4b508057df99ded54a19280aa742f56e563",
+  "corpus_digest": "ca1a24c8e75f4cee160c43e7a1c638b9351c1c37b1b80b021d346153be74ff3e",
   "heldout": {
    "confirmed": {
     "findings": 295,
@@ -322,94 +322,94 @@
   },
   "inventory": {
    "overall": {
-    "findings": 304,
-    "fn": 42,
-    "fp": 95,
-    "positives": 251,
-    "precision": 0.6875,
-    "recall": 0.8327,
-    "tp": 209
+    "findings": 441,
+    "fn": 44,
+    "fp": 130,
+    "positives": 355,
+    "precision": 0.7052,
+    "recall": 0.8761,
+    "tp": 311
    },
    "per_rule": {
     "AES_WEAK_ECB": {
-     "findings": 13,
+     "findings": 17,
      "fn": 1,
      "fp": 2,
-     "precision": 0.8462,
-     "recall": 0.9167,
-     "tp": 11
+     "precision": 0.8824,
+     "recall": 0.9375,
+     "tp": 15
     },
     "DSA_DH": {
-     "findings": 18,
+     "findings": 26,
      "fn": 1,
-     "fp": 6,
-     "precision": 0.6667,
-     "recall": 0.9231,
-     "tp": 12
+     "fp": 9,
+     "precision": 0.6538,
+     "recall": 0.9444,
+     "tp": 17
     },
     "ECDH_X25519": {
-     "findings": 25,
+     "findings": 32,
      "fn": 4,
      "fp": 9,
-     "precision": 0.64,
-     "recall": 0.8,
-     "tp": 16
+     "precision": 0.7188,
+     "recall": 0.8519,
+     "tp": 23
     },
     "ECDSA": {
-     "findings": 25,
-     "fn": 2,
-     "fp": 7,
-     "precision": 0.72,
-     "recall": 0.9,
-     "tp": 18
+     "findings": 42,
+     "fn": 1,
+     "fp": 9,
+     "precision": 0.7857,
+     "recall": 0.9706,
+     "tp": 33
     },
     "ED25519": {
-     "findings": 31,
+     "findings": 37,
      "fn": 2,
-     "fp": 8,
-     "precision": 0.7419,
-     "recall": 0.92,
-     "tp": 23
+     "fp": 9,
+     "precision": 0.7568,
+     "recall": 0.9333,
+     "tp": 28
     },
     "JWT_CLASSICAL": {
-     "findings": 40,
-     "fn": 3,
-     "fp": 10,
-     "precision": 0.75,
-     "recall": 0.9091,
-     "tp": 30
+     "findings": 45,
+     "fn": 4,
+     "fp": 11,
+     "precision": 0.7556,
+     "recall": 0.8947,
+     "tp": 34
     },
     "RSA_KEYGEN": {
-     "findings": 51,
+     "findings": 89,
      "fn": 16,
-     "fp": 22,
-     "precision": 0.5686,
-     "recall": 0.6444,
-     "tp": 29
+     "fp": 35,
+     "precision": 0.6067,
+     "recall": 0.7714,
+     "tp": 54
     },
     "SHA1_MD5": {
-     "findings": 28,
-     "fn": 2,
-     "fp": 5,
-     "precision": 0.8214,
-     "recall": 0.92,
-     "tp": 23
+     "findings": 45,
+     "fn": 1,
+     "fp": 7,
+     "precision": 0.8444,
+     "recall": 0.9744,
+     "tp": 38
     },
     "TLS_CLASSICAL": {
-     "findings": 47,
+     "findings": 73,
      "fn": 9,
-     "fp": 20,
-     "precision": 0.5745,
-     "recall": 0.75,
-     "tp": 27
+     "fp": 32,
+     "precision": 0.5616,
+     "recall": 0.82,
+     "tp": 41
     },
     "X509": {
-     "findings": 26,
-     "fn": 2,
-     "fp": 6,
-     "precision": 0.7692,
-     "recall": 0.9091,
-     "tp": 20
+     "findings": 35,
+     "fn": 5,
+     "fp": 7,
+     "precision": 0.8,
+     "recall": 0.8485,
+     "tp": 28
     }
    }
   }

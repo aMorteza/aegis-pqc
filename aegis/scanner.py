@@ -12,7 +12,7 @@ def _masked(line, row, keep):
 
 
 def _winning_rule(line, row, args=frozenset()):
-    """One finding per line. The rule is chosen from code first, so a comment or string on the same line cannot
+    """One line-pass finding per line (the binding pass may add other rules on it). The rule is chosen from code first, so a comment or string on the same line cannot
     claim it: tier 1 code characters only, tier 2 code and string characters (Go import paths, JWT alg values),
     tier 3 the raw line (comments). Lines of files that cannot be lexed use the raw line."""
     if row is None:
@@ -77,7 +77,8 @@ def scan_path(root, suppressions=None, baseline=None):
         findings.extend(extra)
     except Exception as e:  # recorded in the inventory and printed by the CLI
         ast_status={"status":"error","languages":["Python"],"findings":0,"error":f"{type(e).__name__}: {e}"[:300]}
-    # Tree-sitter pass (Go, Rust, TS/JS, Java): import-bound API calls and types, only on lines without a finding.
+    # Binding pass (Go, Rust, TS/JS, Java, C/C++, C#; Python via ast): import-bound API calls and types on lines
+    # without a finding, plus other rules a call resolves on lines with one (multi_rule). Existing IDs never change.
     from .ts_detect import ts_pass
     extra_ts, ts_status=ts_pass(root, cache, findings, META, LANGUAGES)
     findings.extend(extra_ts)
