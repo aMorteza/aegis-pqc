@@ -323,3 +323,9 @@ verifier evaluates these over **signed** fields only, after the signature and pi
 | `--min-mutants N` | judged mutants (`total_mutants - len(equivalent_mutants)`) `>= N` | `mutation_gate` |
 | `--max-equivalent N` | human-marked equivalent mutants `<= N` | `mutation_gate.equivalent_mutants` |
 | `--base-commit SHA` | `subject.base.git_commit` starts with SHA (at least 7 hex characters) | `subject` (1.1+) |
+
+Flag values are validated before any record is read; a malformed value is a usage error (exit 2):
+`--min-mutation-score` outside 0..1, a negative `--min-mutants` or `--max-equivalent`, a `--base-commit` that is not
+7-64 hex characters, a `--require-scope` that is not 64 hex characters, or an `--anchored-not-after` without a
+timezone. A malformed record (not JSON, or a field of the wrong type, such as a non-object `eligibility` or
+`subject`) fails verification (exit 1) and never raises.
