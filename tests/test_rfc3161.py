@@ -629,3 +629,38 @@ def test_openssl_ts_verify_accepts_test_token(tsas, tmp_path, kind):
     (tmp_path / "payload.bin").write_bytes(PAYLOAD + b"x")
     r = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert r.returncode != 0
+
+
+@pytest.mark.parametrize("kind", ["rsa", "ec"])
+def test_openssl_issued_token_accepted(tsas, tmp_path, kind, pq):
+    """An independent issuer: `openssl ts -reply` answers the engine's own TimeStampReq. Its tokens carry fields our
+    test TSA does not emit (signingTime, ESS issuerSerial, accuracy, ordering, the tsa name)."""
+    exe = _openssl()
+    if not exe:
+        pytest.skip("OpenSSL with `ts` not available (LibreSSL is not used for this cross-check)")
+    t = tsas[kind]
+    (tmp_path / "tsa.pem").write_bytes(t.cert.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / "tsa.key").write_bytes(t.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                           serialization.NoEncryption()))
+    (tmp_path / "serial").write_text("01\n")
+    (tmp_path / "tsa.cnf").write_text(
+        "[ tsa ]\ndefault_tsa = tsa1\n[ tsa1 ]\nserial = ./serial\nsigner_cert = ./tsa.pem\nsigner_key = ./tsa.key\n"
+        "signer_digest = sha256\ndefault_policy = 1.2.3.4.1\ndigests = sha256\n"
+        "accuracy = secs:1, millisecs:500, microsecs:100\nordering = yes\ntsa_name = yes\n"
+        "ess_cert_id_chain = no\ness_cert_id_alg = sha256\n")
+
+    def openssl_tsa(url, req):
+        (tmp_path / "req.tsq").write_bytes(req)
+        r = subprocess.run([exe, "ts", "-reply", "-config", "tsa.cnf", "-queryfile", "req.tsq", "-out", "resp.tsr"],
+                           cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return (tmp_path / "resp.tsr").read_bytes()
+
+    rec = ra2.reanchor(b"openssl evidence", "o", tsa_url=TSA_URL, tsa_transport=openssl_tsa)
+    tok = base64.b64decode(rec["rfc3161"]["token_b64"])
+    for impl in IMPLS.values():
+        c = impl.rfc3161_verify_token(tok, rec["payload"].encode(), rec["rfc3161"]["nonce"], [t.fp])
+        assert impl.rfc3161_ok(c), c
+        assert c["rfc3161_gen_time_latest"] > c["rfc3161_gen_time"]   # accuracy honoured
+    assert ra2.verify_anchor(rec, b"openssl evidence", pq, [t.fp])["verdict"].startswith("ANCHORED")
+    assert V.verify_anchor(rec, b"openssl evidence", set(pq), {t.fp})[0]
