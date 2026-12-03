@@ -13,6 +13,15 @@ All notable changes to this project are documented here. The format follows
   installs the wheel, then runs keygen, scan, remediate under the pilot scope in the Docker sandbox, standalone
   verification with policy flags, and DSSE export and verification.
 - `docs/PILOT-RUNBOOK.md`: the implementation partner's week-one playbook.
+- **Signed multi-arch container images.** `.github/workflows/container.yml` builds the scanner
+  (`ghcr.io/exocognosis/aegis-pqc`) and sandbox (`ghcr.io/exocognosis/aegis-sandbox-python`) images for linux/amd64
+  and linux/arm64 on `vX.Y.Z` tags, with SBOM and provenance attestations, and signs each digest keylessly with cosign.
+- **Offline bundle.** `tools/make-offline-bundle.sh` produces `aegis-offline-<version>-<platform>.tar.gz`
+  (wheelhouse, optional images, `SHA256SUMS`, `install.sh`) for networks that block package downloads; see
+  [docs/OFFLINE-INSTALL.md](docs/OFFLINE-INSTALL.md).
+
+### Changed
+- Both Dockerfiles pin `python:3.12-slim-bookworm` by multi-arch index digest.
 
 ### Fixed
 - `aegis export-dsse` crashed on every `aegis remediate` bundle, because `subject.repo` there is a string, not
