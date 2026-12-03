@@ -33,7 +33,7 @@ Usage: tools/make-offline-bundle.sh [options]
                           or 'boto3' (repeatable)
   --images MODE           none (default) | build (docker buildx from this checkout) |
                           pull (ghcr.io/exocognosis/*:<version>, cosign-verified before saving)
-  --image-tag TAG         image tag for --images build|pull (default: the package version)
+  --image-tag TAG         image tag (default: <version> for pull, <version>-local for build)
   --no-verify             with --images pull: skip cosign verification (not recommended; recorded in MANIFEST)
   --out DIR               output directory (default: dist)
   --python PATH           build-host interpreter that runs pip (default: $PYTHON or python3)
@@ -95,7 +95,10 @@ else die "need sha256sum or shasum"; fi
 
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$ROOT/aegis/__init__.py")
 [ -n "$VERSION" ] || die "could not read __version__ from aegis/__init__.py"
-IMAGE_TAG=${IMAGE_TAG:-$VERSION}
+# Locally built images get a -local suffix so they are never mistaken for the signed GHCR release images.
+if [ -z "$IMAGE_TAG" ]; then
+  if [ "$IMAGES" = build ]; then IMAGE_TAG="$VERSION-local"; else IMAGE_TAG=$VERSION; fi
+fi
 PLATFORM="linux-$ARCH-py$PYVER"
 NAME="aegis-offline-$VERSION-$PLATFORM"
 

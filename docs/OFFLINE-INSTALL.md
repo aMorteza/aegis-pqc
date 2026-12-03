@@ -78,7 +78,7 @@ tools/make-offline-bundle.sh
 | `--glibc X.Y` | Oldest target glibc (default 2.34). Wheels newer than this are not accepted |
 | `--wheel PATH` | Use this `aegis-pqc` wheel instead of building one |
 | `--with SPEC` | Add an extra requirement, e.g. `'anthropic[bedrock]'`, `'anthropic[vertex]'` or `boto3` (KMS signing) |
-| `--images none\|build\|pull` | Leave images out, build them locally, or pull them from GHCR. `pull` runs `cosign verify` and fails if verification fails |
+| `--images none\|build\|pull` | Leave images out, build them locally, or pull them from GHCR. `pull` runs `cosign verify` and fails if verification fails. Locally built images are tagged `<version>-local`, so they are never mistaken for the signed release |
 | `--no-verify` | With `--images pull`, skip cosign. Not recommended; the bundle `MANIFEST` records `images_cosign_verified=NO` |
 
 The build host needs network access to PyPI, plus Docker and cosign when you bundle images. The script downloads
