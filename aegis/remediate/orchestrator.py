@@ -93,7 +93,9 @@ def test_command(tree: str, backend: str) -> list[str] | None:
     if os.path.exists(os.path.join(tree, "go.mod")):
         return ["go", "test", "./..."]
     if os.path.exists(os.path.join(tree, "Cargo.toml")):
-        return ["cargo", "test", "--quiet"]
+        # Per-tree target dir, whatever CARGO_TARGET_DIR says: mutant copies keep their source mtimes, so a
+        # target dir shared between trees lets cargo reuse another tree's build (a mutant's, say) as fresh.
+        return ["cargo", "test", "--quiet", "--target-dir", "target"]
     for dirpath, dirnames, files in os.walk(tree):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "target", "venv")]
         if any(f.startswith("test_") and f.endswith(".py") or f.endswith("_test.py") for f in files):
@@ -448,10 +450,12 @@ def _track(it: ItemRun, meta) -> None:
 
 
 def tree_sha3(root: str) -> str:
-    """Content hash of a tree: SHA3-256 over sorted (path, SHA3-256(content)), excluding .aegis/ and caches."""
+    """Content hash of a tree: SHA3-256 over sorted (path, SHA3-256(content)), excluding .aegis/, caches and
+    Cargo build output (`target/` next to a Cargo.toml), so a verifier can recompute it from a checkout."""
     h = hashlib.sha3_256()
     for d, dirs, files in os.walk(root):
-        dirs[:] = sorted(x for x in dirs if x not in (".aegis", ".git", "__pycache__", ".pytest_cache"))
+        build = {"target"} if "Cargo.toml" in files else set()
+        dirs[:] = sorted(x for x in dirs if x not in (".aegis", ".git", "__pycache__", ".pytest_cache") and x not in build)
         for f in sorted(files):
             p = os.path.join(d, f)
             rel = os.path.relpath(p, root).replace("\\", "/")

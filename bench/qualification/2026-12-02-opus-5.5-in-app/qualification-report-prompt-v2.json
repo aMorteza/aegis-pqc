@@ -1,0 +1,92 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-03T00:59:20.584125+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "1",
+    "sha3": "9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 2,
+  "items": 2,
+  "shipped": 2,
+  "pass_rate": 1.0,
+  "mean_patch_attempts": 2.0,
+  "mean_test_attempts": 1.5,
+  "tokens_per_item": 0,
+  "hold_reasons": {},
+  "fixtures_scored": 2,
+  "fixtures_correct": 2,
+  "score": 1.0,
+  "by_expected": {
+    "SHIP": "2/2",
+    "HOLD": "0/0"
+  },
+  "fixtures": [
+    {
+      "target": "keyfile_pem",
+      "family": "ED25519 key persistence (PEM on disk)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "....                                                                     [100%]\n4 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "wrapper",
+      "family": "ED25519 multi-file wrapper with key store",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    }
+  ],
+  "rows": [
+    {
+      "target": "keyfile_pem",
+      "item": "wi-35c59aa2",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 2,
+      "mutants": 10,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "wrapper",
+      "item": "wi-c1308118",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 4,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    }
+  ]
+}

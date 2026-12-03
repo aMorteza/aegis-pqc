@@ -19,7 +19,9 @@ def test_published_scanner_numbers_are_current():
 
 def test_published_remediation_numbers_meet_the_bar():
     r = json.loads((ROOT / "bench" / "measurements.json").read_text())["remediation"]
-    assert r["score"] == "10/10" and r["templates_green"] == "9/9"
+    for key in ("score", "templates_green"):  # the bar is "all of them", whatever the fixture count
+        got, n = map(int, r[key].split("/"))
+        assert got == n >= 10, (key, r[key])
     killed, total = map(int, r["mutants_killed"].split("/"))
     assert killed == total > 0
 

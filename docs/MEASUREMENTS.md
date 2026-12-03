@@ -28,17 +28,21 @@ Per rule, confirmed view:
 
 ## Remediation: reference replay over the qualification fixtures
 
-Score vs expectations **10/10**; SHIP fixtures green (baseline tests, mutation gate and hidden acceptance tests all pass) **9/9**; patch-derived mutants killed **56/56** (SHIP fixtures, equivalents excluded by the gate).
+Score vs expectations **14/14**; SHIP fixtures green (baseline tests, mutation gate and hidden acceptance tests all pass) **11/11**; patch-derived mutants killed **71/71** (SHIP fixtures, equivalents excluded by the gate).
 
 | Fixture | Expected | Actual | Correct | Baseline tests | Acceptance | Mutants killed |
 |---|---|---|---|---|---|---|
 | config_alg | SHIP | SHIP | yes | True | True | 6/6 |
 | decoy_hmac | SHIP | SHIP | yes | True | True | 5/5 |
+| go_token | SHIP | SHIP | yes | True | True | 8/8 |
+| hsm_keys | HOLD | HOLD (refusal) | yes | True | n/a | n/a |
 | jwt_eddsa | SHIP | SHIP | yes | True | True | 4/4 |
 | kex_channel | SHIP | SHIP | yes | True | True | 5/5 |
 | keyfile_pem | SHIP | SHIP | yes | True | True | 6/6 |
 | ledger_multi | SHIP | SHIP | yes | True | True | 7/7 |
+| partner_interop | HOLD | HOLD (refusal) | yes | True | n/a | n/a |
 | pinned_wire | HOLD | HOLD (refusal) | yes | True | n/a | n/a |
+| rs_token | SHIP | SHIP | yes | True | True | 7/7 |
 | token | SHIP | SHIP | yes | True | True | 8/8 |
 | webhook | SHIP | SHIP | yes | True | True | 6/6 |
 | wrapper | SHIP | SHIP | yes | True | True | 9/9 |

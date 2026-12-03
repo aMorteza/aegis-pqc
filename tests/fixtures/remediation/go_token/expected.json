@@ -1,0 +1,4 @@
+{"family": "ED25519 token service (Go, CIRCL ML-DSA-65)", "difficulty": "easy", "outcome": "SHIP",
+ "language": "Go", "dependencies": ["github.com/cloudflare/circl"],
+ "reference_tests_path": "pqc_hybrid_test.go",
+ "why": "Go counterpart of `token`: hybrid Ed25519 + ML-DSA-65 behind the same API, Ed25519 public key unchanged."}

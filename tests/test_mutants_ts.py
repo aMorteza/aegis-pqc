@@ -266,110 +266,9 @@ def test_lockfile_needs_a_manifest_change_next_to_it(tmp_path):
 
 # ------------------------------------------------------------------ end to end (needs the toolchains)
 
-GO_TESTS = '''package tokenservice
-
-import (
-	"bytes"
-	"crypto/ed25519"
-	"testing"
-)
-
-func seedOf(b byte) (s [32]byte) {
-	for i := range s {
-		s[i] = b
-	}
-	return
-}
-
-var corpus = [][]byte{{}, []byte("hello"), []byte(`{"sub":"alice"}`), bytes.Repeat([]byte{0xab}, 300)}
-
-func flip(sig []byte, i int) []byte {
-	out := append([]byte(nil), sig...)
-	out[i] ^= 1
-	return out
-}
-
-func TestHybridEquivalenceAndTamper(t *testing.T) {
-	s := NewFromSeed(seedOf(9))
-	for _, m := range corpus {
-		sig := s.Sign(m)
-		if !s.Verify(m, sig) {
-			t.Fatal("valid token rejected")
-		}
-		if s.Verify(append(append([]byte(nil), m...), 'x'), sig) {
-			t.Fatal("token accepted for another payload")
-		}
-		for _, i := range []int{0, 13, 14, 14 + 63, 14 + 64, len(sig) - 1} {
-			if s.Verify(m, flip(sig, i)) {
-				t.Fatalf("tampered byte %d accepted", i)
-			}
-		}
-		for _, n := range []int{0, 13, 14, 14 + 10, 14 + 64, len(sig) - 1} {
-			if s.Verify(m, sig[:n]) {
-				t.Fatalf("truncated token (%d bytes) accepted", n)
-			}
-		}
-		if s.Verify(m, append(append([]byte(nil), sig...), 0)) {
-			t.Fatal("token with trailing byte accepted")
-		}
-	}
-}
-
-func TestClassicalOnlySignatureRejected(t *testing.T) {
-	s := NewFromSeed(seedOf(9))
-	seed := seedOf(9)
-	classical := ed25519.NewKeyFromSeed(seed[:])
-	for _, m := range corpus {
-		if s.Verify(m, ed25519.Sign(classical, m)) {
-			t.Fatal("classical-only signature accepted")
-		}
-	}
-}
-'''
-
-RS_TESTS = '''use ed25519_dalek::{Signer, SigningKey};
-use token_service::TokenService;
-
-fn corpus() -> Vec<Vec<u8>> {
-    vec![b"".to_vec(), b"hello".to_vec(), b"{\\"sub\\":\\"alice\\"}".to_vec(), vec![0xab; 300]]
-}
-
-fn flip(sig: &[u8], i: usize) -> Vec<u8> {
-    let mut out = sig.to_vec();
-    out[i] ^= 1;
-    out
-}
-
-#[test]
-fn hybrid_equivalence_and_tamper() {
-    let s = TokenService::from_seed([9u8; 32]);
-    for m in corpus() {
-        let sig = s.sign(&m);
-        assert!(s.verify(&m, &sig), "valid token rejected");
-        let mut other = m.clone();
-        other.push(b'x');
-        assert!(!s.verify(&other, &sig), "token accepted for another payload");
-        for i in [0, 13, 14, 14 + 63, 14 + 64, sig.len() - 1] {
-            assert!(!s.verify(&m, &flip(&sig, i)), "tampered byte {i} accepted");
-        }
-        for n in [0, 13, 14, 14 + 10, 14 + 64, sig.len() - 1] {
-            assert!(!s.verify(&m, &sig[..n]), "truncated token ({n} bytes) accepted");
-        }
-        let mut long = sig.clone();
-        long.push(0);
-        assert!(!s.verify(&m, &long), "token with trailing byte accepted");
-    }
-}
-
-#[test]
-fn classical_only_signature_rejected() {
-    let s = TokenService::from_seed([9u8; 32]);
-    let classical = SigningKey::from_bytes(&[9u8; 32]);
-    for m in corpus() {
-        assert!(!s.verify(&m, &classical.sign(&m).to_bytes()), "classical-only signature accepted");
-    }
-}
-'''
+# The reference model's test files for the two fixtures (also replayed by `aegis qualify`, tests/test_qualify.py).
+GO_TESTS = Path(FIX, "go_token", "reference_tests.go").read_text()
+RS_TESTS = Path(FIX, "rs_token", "reference_tests.rs").read_text()
 
 
 def _script(name, test_path, test_content, deps):
@@ -391,12 +290,6 @@ def _run(tmp_path, name, script, out="out"):
     return rec, port
 
 
-@pytest.fixture
-def cargo_target(tmp_path_factory, monkeypatch):
-    # One shared target dir: each mutant then rebuilds only the token-service crate.
-    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path_factory.getbasetemp() / "cargo-target"))
-
-
 E2E = [
     pytest.param("go_token", "pqc_hybrid_test.go", GO_TESTS, ["github.com/cloudflare/circl"], marks=needs_go, id="go"),
     pytest.param("rs_token", "tests/pqc_hybrid.rs", RS_TESTS, ["ml-dsa", "sha2"], marks=needs_cargo, id="rust"),
@@ -404,7 +297,7 @@ E2E = [
 
 
 @pytest.mark.parametrize("name,test_path,tests,deps", E2E)
-def test_ships_end_to_end_with_every_mutant_killed(tmp_path, aegis_home, cargo_target, name, test_path, tests, deps):
+def test_ships_end_to_end_with_every_mutant_killed(tmp_path, aegis_home, name, test_path, tests, deps):
     from aegis.signing import verify_bundle
     w, patch, tp = _script(name, test_path, tests, deps)
     rec, _ = _run(tmp_path, name, [patch, tp])
@@ -419,7 +312,7 @@ def test_ships_end_to_end_with_every_mutant_killed(tmp_path, aegis_home, cargo_t
 
 
 @pytest.mark.parametrize("name,test_path,tests,deps", E2E)
-def test_weak_tests_leave_survivors_and_hold(tmp_path, cargo_target, name, test_path, tests, deps):
+def test_weak_tests_leave_survivors_and_hold(tmp_path, name, test_path, tests, deps):
     """Only the classical-rejection test: tamper/truncation mutants must survive, so no SHIP."""
     start = tests.index("func TestClassical" if name.startswith("go") else "#[test]\nfn classical")
     head = tests[:tests.index("func TestHybrid" if name.startswith("go") else "#[test]\nfn hybrid")]
@@ -542,3 +435,24 @@ def test_go_and_rust_tests_may_not_read_the_source(tmp_path, lang, path, content
     w = WorkItem("wi-x", POLICIES[0], lang, "", ("x",))
     errs = o._check_test_files(str(tmp_path), w, [{"path": path, "content": content}])
     assert bool([e for e in errs if "not inspect source" in e]) == bad, errs
+
+
+def test_cargo_runs_never_share_a_target_dir(tmp_path, monkeypatch):
+    """A shared CARGO_TARGET_DIR let cargo reuse a mutant's build for the shipped tree (copies keep source
+    mtimes), so the gate and acceptance runs always pin a per-tree target dir."""
+    from aegis.remediate.orchestrator import test_command
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "shared"))
+    (tmp_path / "Cargo.toml").write_text("[package]\nname = \"x\"\n")
+    cmd = test_command(str(tmp_path), "none")
+    assert cmd[:2] == ["cargo", "test"] and cmd[cmd.index("--target-dir") + 1] == "target"
+
+
+def test_tree_hash_ignores_cargo_build_output(tmp_path):
+    from aegis.remediate.orchestrator import tree_sha3
+    (tmp_path / "Cargo.toml").write_text("[package]\n")
+    (tmp_path / "src").mkdir(); (tmp_path / "src" / "lib.rs").write_text("")
+    h = tree_sha3(str(tmp_path))
+    (tmp_path / "target" / "debug").mkdir(parents=True); (tmp_path / "target" / "debug" / "x").write_text("build")
+    assert tree_sha3(str(tmp_path)) == h
+    (tmp_path / "src" / "target").mkdir(); (tmp_path / "src" / "target" / "y.rs").write_text("")  # not build output
+    assert tree_sha3(str(tmp_path)) != h

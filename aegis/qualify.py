@@ -135,13 +135,31 @@ def _read(path: str) -> bytes | None:
 
 
 def _acceptance(tree: str, acc_dir: str, sandbox, allow_unsandboxed: bool) -> dict:
-    """Run the hidden acceptance tests against a copy of the shipped tree, in the same sandbox."""
+    """Run the hidden acceptance tests against a copy of the shipped tree, in the same sandbox.
+
+    Python: `acceptance/` is copied in as `_aegis_acceptance/` and run with pytest.
+    Go: `acceptance/*_test.go` go next to go.mod (same package); only `TestAegisAcceptance*` runs.
+    Rust: `acceptance/*.rs` go into `tests/`; only those integration-test targets run."""
     with tempfile.TemporaryDirectory() as td:
         t = os.path.join(td, "tree")
-        shutil.copytree(tree, t, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
-        shutil.copytree(acc_dir, os.path.join(t, "_aegis_acceptance"), ignore=shutil.ignore_patterns("__pycache__"))
-        py = "python" if sandbox.backend == "docker" else sys.executable
-        r = sandbox.run(t, [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "_aegis_acceptance"])
+        shutil.copytree(tree, t, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", "target"))
+        if os.path.exists(os.path.join(t, "go.mod")):
+            for f in sorted(os.listdir(acc_dir)):
+                if f.endswith("_test.go"):
+                    shutil.copy(os.path.join(acc_dir, f), os.path.join(t, f))
+            cmd = ["go", "test", "-count=1", "-run", "^TestAegisAcceptance", "./..."]
+        elif os.path.exists(os.path.join(t, "Cargo.toml")):
+            cmd = ["cargo", "test", "--quiet", "--target-dir", "target"]  # never a shared target dir (see orchestrator)
+            os.makedirs(os.path.join(t, "tests"), exist_ok=True)
+            for f in sorted(os.listdir(acc_dir)):
+                if f.endswith(".rs"):
+                    shutil.copy(os.path.join(acc_dir, f), os.path.join(t, "tests", f))
+                    cmd += ["--test", f[:-3]]
+        else:
+            shutil.copytree(acc_dir, os.path.join(t, "_aegis_acceptance"), ignore=shutil.ignore_patterns("__pycache__"))
+            py = "python" if sandbox.backend == "docker" else sys.executable
+            cmd = [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "_aegis_acceptance"]
+        r = sandbox.run(t, cmd)
     if not r.isolated and not allow_unsandboxed:
         raise PermissionError("acceptance run was not isolated; pass allow_unsandboxed=True to accept")
     return {"passed": r.passed, "output": (r.stdout + "\n" + r.stderr).strip()[-2000:]}
