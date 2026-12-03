@@ -214,21 +214,22 @@ record's `payload` string for the imprint. All of these must hold:
 | check | meaning |
 |---|---|
 | `rfc3161_record_well_formed` | `hash_alg` is `sha256`, `token_b64` is a string, `nonce` (if any) is a decimal string |
-| `rfc3161_token_well_formed` | strict DER; ContentInfo is `signedData`; SignedData v3; eContentType is `id-ct-TSTInfo`; TSTInfo v1; **exactly one** SignerInfo; signedAttrs present, with exactly one `contentType` (= `id-ct-TSTInfo`), one `messageDigest` and a `signingCertificate`/`signingCertificateV2`, no duplicated attribute; no critical TSTInfo extension; exactly one certificate in the token matches the SignerIdentifier |
+| `rfc3161_token_well_formed` | strict DER; ContentInfo is `signedData`; SignedData v3; eContentType is `id-ct-TSTInfo`; TSTInfo v1; **exactly one** SignerInfo; signedAttrs present, with exactly one `contentType` (= `id-ct-TSTInfo`), one `messageDigest` and a `signingCertificate`/`signingCertificateV2`, no duplicated attribute; no critical TSTInfo extension; a well-formed `accuracy`; exactly one certificate in the token matches the SignerIdentifier |
 | `rfc3161_imprint_matches` | imprint algorithm is SHA-256 and the imprint equals `SHA-256(recomputed payload)` |
 | `rfc3161_nonce_matches` | (when a nonce is recorded) the token carries the same nonce |
 | `rfc3161_tsa_pinned` | SHA-256 of the signer certificate DER is in the TSA pin set |
 | `rfc3161_message_digest_matches` | `messageDigest` equals the hash of the encapsulated TSTInfo |
 | `rfc3161_signing_cert_bound` | the ESS `certHash` names the signer certificate |
 | `rfc3161_signature_valid` | the signature over the DER signed attributes verifies: RSA PKCS#1 v1.5, RSASSA-PSS (explicit SHA-2 parameters only) or ECDSA, with SHA-256/384/512; SHA-1 and MD5 are rejected |
-| `rfc3161_tsa_cert_usage` | the certificate has the `timeStamping` extended key usage and `genTime` is inside its validity period |
+| `rfc3161_tsa_cert_usage` | the certificate has a **critical** `timeStamping` extended key usage (RFC 3161 section 2.3) and `genTime` is inside its validity period |
 
-`rfc3161_gen_time` (ISO 8601) and `rfc3161_tsa_cert_sha256` are reported but are not checks. A token that is present
+`rfc3161_gen_time` (ISO 8601), `rfc3161_gen_time_latest` (`genTime` + the token's `accuracy`, or `genTime` when
+the token states none) and `rfc3161_tsa_cert_sha256` are reported but are not checks. A token that is present
 but unpinned or invalid fails the whole record. A malformed token fails; it never raises. A record without a token
 gets no `rfc3161_*` checks and verifies exactly as before.
 
-With `--anchored-not-after <ISO-8601>` (formats 2 and 3), the cutoff is checked against `genTime` when the token
-passes every check above, and against `anchored_at_utc` otherwise; `anchored_not_after_time_source` says which
+With `--anchored-not-after <ISO-8601>` (formats 2 and 3), the cutoff is checked against `genTime` + `accuracy`
+(`rfc3161_gen_time_latest`, the latest time the token allows) when the token passes every check above, and against `anchored_at_utc` otherwise; `anchored_not_after_time_source` says which
 (`rfc3161_gen_time` or `signer_clock`). Stripping the token from a record falls back to the signer's clock, so a
 relying party that needs third-party time should require `anchored_not_after_time_source == "rfc3161_gen_time"`.
 

@@ -66,7 +66,7 @@ def attr(o, *vals): return seq(oid(o), set_of(*vals))
 class TSA:
     """A real RFC 3161 TSA: CA-issued signing cert with a critical timeStamping EKU and signingCertificateV2."""
 
-    def __init__(self, kind):
+    def __init__(self, kind, eku_critical=True):
         self.kind = kind
         self.ca_key = ec.generate_private_key(ec.SECP256R1())
         self.key = rsa.generate_private_key(65537, 2048) if kind.startswith("rsa") else ec.generate_private_key(ec.SECP256R1())
@@ -82,7 +82,7 @@ class TSA:
                      .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"Aegis Test TSA {kind}")]))
                      .issuer_name(ca_name).public_key(self.key.public_key()).serial_number(x509.random_serial_number())
                      .not_valid_before(nb).not_valid_after(na)
-                     .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=True)
+                     .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), critical=eku_critical)
                      .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), critical=True)
                      .add_extension(x509.SubjectKeyIdentifier.from_public_key(self.key.public_key()), critical=False)
                      .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.ca_key.public_key()), critical=False)
@@ -103,12 +103,12 @@ class TSA:
 
     def issue(self, payload, nonce=None, *, imprint=None, gen_time=None, outer_oid=SIGNED_DATA, econtent_oid=TSTINFO,
               ct_value=TSTINFO, extensions=None, signers=1, drop=(), dup=None, signed_attrs=True, ess="v2",
-              ess_hash=None, tst_version=1, use_ski=False, extra_certs=()):
+              ess_hash=None, tst_version=1, use_ski=False, extra_certs=(), accuracy=None):
         self.serial += 1
         gt = gen_time or datetime.datetime.now(UTC).replace(microsecond=0)
         tst = (integer(tst_version) + oid("1.3.6.1.4.1.99999.1") +
                seq(seq(oid(SHA256), NULL), octets(imprint if imprint is not None else hashlib.sha256(payload).digest())) +
-               integer(self.serial) + gentime(gt) + (integer(nonce) if nonce is not None else b"") +
+               integer(self.serial) + gentime(gt) + (accuracy or b"") + (integer(nonce) if nonce is not None else b"") +
                (ctx(1, b"".join(extensions)) if extensions else b""))
         tst = seq(tst)
         ess_attr = (attr(ESS2, seq(seq(seq(octets(ess_hash or hashlib.sha256(self.cert_der).digest())))))
@@ -358,6 +358,35 @@ def test_unrelated_pinned_cert_in_token_does_not_help(impl, tsas):
     t, other = tsas["ec"], tsas["rsa"]
     ok, c = _verify(impl, t.issue(PAYLOAD, extra_certs=[other.cert_der]), t, pins=[other.fp])
     assert not ok and c["rfc3161_tsa_pinned"] is False
+
+
+def test_cutoff_uses_gen_time_plus_accuracy(impl, tsas):
+    """A token only says the time is within genTime +/- accuracy: the cutoff must hold for genTime + accuracy."""
+    t = tsas["ec"]
+    gt = datetime.datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    cutoff = "2026-06-01T12:00:30+00:00"
+    for acc, want in ((seq(integer(60)), False), (seq(integer(10), tlv(0x80, b"\x01\xf4")), True), (None, True)):
+        ok, c = _verify(impl, t.issue(PAYLOAD, gen_time=gt, accuracy=acc), t)
+        assert ok, c
+        impl.rfc3161_apply_cutoff(c, "2000-01-01T00:00:00+00:00", cutoff)
+        assert c["anchored_not_after_time_source"] == "rfc3161_gen_time"
+        assert c["anchored_not_after_cutoff"] is want, (acc, c)
+    _, c = _verify(impl, t.issue(PAYLOAD, gen_time=gt, accuracy=seq(integer(10), tlv(0x80, b"\x01\xf4"))), t)
+    assert c["rfc3161_gen_time_latest"] == "2026-06-01T12:00:10.500000+00:00"
+
+
+@pytest.mark.parametrize("acc", [seq(tlv(0x80, b"\x00")), seq(tlv(0x81, b"\x03\xe8")), seq(integer(-1)),
+                                 seq(tlv(0x80, b"\x01"), integer(1)), seq(oid("1.2.3"))])
+def test_bad_accuracy_fails(impl, tsas, acc):
+    t = tsas["ec"]
+    ok, c = _verify(impl, t.issue(PAYLOAD, accuracy=acc), t)
+    assert not ok and c["rfc3161_token_well_formed"] is False
+
+
+def test_non_critical_timestamping_eku_fails(impl):
+    t = TSA("ec", eku_critical=False)
+    ok, c = _verify(impl, t.issue(PAYLOAD), t)
+    assert not ok and c["rfc3161_tsa_cert_usage"] is False and c["rfc3161_signature_valid"] is True
 
 
 # ---- parity between engine and standalone verifier -----------------------------------------------

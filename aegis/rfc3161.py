@@ -43,7 +43,7 @@ RFC3161_RSA_SIGS = {"1.2.840.113549.1.1.11": "sha256", "1.2.840.113549.1.1.12": 
                     "1.2.840.113549.1.1.13": "sha512"}
 RFC3161_ECDSA_SIGS = {"1.2.840.10045.4.3.2": "sha256", "1.2.840.10045.4.3.3": "sha384",
                       "1.2.840.10045.4.3.4": "sha512"}
-RFC3161_INFO_KEYS = ("rfc3161_gen_time", "rfc3161_tsa_cert_sha256", "rfc3161_error", "anchored_not_after_time_source")
+RFC3161_INFO_KEYS = ("rfc3161_gen_time", "rfc3161_gen_time_latest", "rfc3161_tsa_cert_sha256", "rfc3161_error", "anchored_not_after_time_source")
 RFC3161_MAX_TOKEN = 1 << 20
 
 
@@ -175,6 +175,28 @@ def der_tbs_issuer_serial(cert_der):
     return tbs[i + 2][2], der_int(tbs[i])
 
 
+def rfc3161_parse_accuracy(node):
+    """Accuracy ::= SEQUENCE {seconds INTEGER OPTIONAL, millis [0] 1..999 OPTIONAL, micros [1] 1..999 OPTIONAL}."""
+    secs, millis, micros, last = 0, 0, 0, -1
+    for tag, val, raw in der_seq(node):
+        rank = {0x02: 0, 0x80: 1, 0x81: 2}.get(tag)
+        if rank is None or rank <= last:
+            raise DERError("bad Accuracy")
+        last = rank
+        n = der_int((0x02, val, raw))
+        if rank == 0:
+            if n < 0:
+                raise DERError("negative accuracy")
+            secs = n
+        elif not 1 <= n <= 999:
+            raise DERError("accuracy millis/micros out of range")
+        elif rank == 1:
+            millis = n
+        else:
+            micros = n
+    return datetime.timedelta(seconds=secs, milliseconds=millis, microseconds=micros)
+
+
 def rfc3161_parse_tstinfo(econtent):
     t = der_seq(der_parse(econtent))
     if len(t) < 5:
@@ -186,7 +208,8 @@ def rfc3161_parse_tstinfo(econtent):
     if len(mi) != 2:
         raise DERError("bad MessageImprint")
     info = {"imprint_alg": der_hash(mi[0]), "imprint": der_prim(mi[1], 0x04, "OCTET STRING"),
-            "serial": der_int(t[3]), "gen_time": der_gentime(t[4]), "nonce": None}
+            "serial": der_int(t[3]), "gen_time": der_gentime(t[4]), "nonce": None,
+            "accuracy": datetime.timedelta(0)}
     rest, order = t[5:], [0x30, 0x01, 0x02, 0xA0, 0xA1]   # accuracy, ordering, nonce, tsa, extensions
     pos = 0
     for node in rest:
@@ -194,7 +217,9 @@ def rfc3161_parse_tstinfo(econtent):
             pos += 1
         if pos == len(order):
             raise DERError("unexpected or out-of-order TSTInfo field")
-        if node[0] == 0x01:
+        if node[0] == 0x30:
+            info["accuracy"] = rfc3161_parse_accuracy(node)
+        elif node[0] == 0x01:
             der_bool(node)
         elif node[0] == 0x02:
             info["nonce"] = der_int(node)
@@ -390,13 +415,14 @@ def rfc3161_verify_token(der, payload, nonce=None, pins=()):
     except Exception:
         checks["rfc3161_signature_valid"] = False
     try:
-        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-        checks["rfc3161_tsa_cert_usage"] = (
-            any(u.dotted_string == RFC3161_OID_EKU_TIMESTAMPING for u in eku)
+        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
+        checks["rfc3161_tsa_cert_usage"] = (   # RFC 3161 2.3: timeStamping EKU, critical
+            eku.critical and any(u.dotted_string == RFC3161_OID_EKU_TIMESTAMPING for u in eku.value)
             and cert.not_valid_before_utc <= tst["gen_time"] <= cert.not_valid_after_utc)
     except Exception:
         checks["rfc3161_tsa_cert_usage"] = False
     checks["rfc3161_gen_time"] = tst["gen_time"].isoformat()
+    checks["rfc3161_gen_time_latest"] = (tst["gen_time"] + tst["accuracy"]).isoformat()   # genTime + accuracy
     checks["rfc3161_tsa_cert_sha256"] = fpr
     return checks
 
@@ -429,13 +455,14 @@ def rfc3161_verdict(checks):
 
 
 def rfc3161_apply_cutoff(checks, signer_time, not_after):
-    """--anchored-not-after: the TSA genTime when a valid pinned token is present, else the signer's clock."""
+    """--anchored-not-after: the TSA genTime plus its stated accuracy (the latest time the token allows) when a
+    valid pinned token is present, else the signer's clock."""
     if not_after is None:
         return
     use_tsa = rfc3161_ok(checks)
     checks["anchored_not_after_time_source"] = "rfc3161_gen_time" if use_tsa else "signer_clock"
     try:
-        t = datetime.datetime.fromisoformat(str(checks["rfc3161_gen_time"] if use_tsa else signer_time).replace("Z", "+00:00"))
+        t = datetime.datetime.fromisoformat(str(checks["rfc3161_gen_time_latest"] if use_tsa else signer_time).replace("Z", "+00:00"))
         c = datetime.datetime.fromisoformat(str(not_after).replace("Z", "+00:00"))
         checks["anchored_not_after_cutoff"] = t.tzinfo is not None and c.tzinfo is not None and t <= c
     except Exception:
