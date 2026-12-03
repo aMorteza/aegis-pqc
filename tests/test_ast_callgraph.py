@@ -19,11 +19,11 @@ def test_ast_detects_real_call(tmp_path):
     assert sum(1 for f in inv["findings"] if f["algorithm"]=="SHA-1/MD5")==1
 def test_sample_counts_unchanged():
     inv=scan_path(os.path.join(BASE,"examples","vuln-sample"))
-    assert inv["finding_count"]==16  # the inventory is unchanged
-    # Exposures count ranked findings only (confidence >= threshold, not tests). The 5 others match only in a
-    # trailing comment (the rule regex does not recognise e.g. `RsaPrivateKey::new`), so they need review.
-    assert inv["confirmed_count"]==11 and inv["hndl_exposures"]==6 and inv["tnfl_exposures"]==9
-    assert all("comment" in f["context_flags"] for f in inv["findings"] if f["confidence"] < inv["confidence_threshold"])
+    assert inv["finding_count"]==17  # +1: Go `_ = rsa.GenerateKey` found by the tree-sitter pass
+    # The 5 Rust lines whose regex match is only a trailing comment (`RsaPrivateKey::new(..) // RSA`) are proven in
+    # code by the binding pass (aegis/ts_detect.py), so every finding is confirmed.
+    assert inv["confirmed_count"]==17 and inv["hndl_exposures"]==10 and inv["tnfl_exposures"]==13
+    assert all(f["confidence"] >= inv["confidence_threshold"] for f in inv["findings"])
 def test_callgraph_hotspots():
     svc=os.path.join(BASE,"examples","py-token-service")
     inv=scan_path(svc); cg=build_callgraph(svc, inv["findings"])

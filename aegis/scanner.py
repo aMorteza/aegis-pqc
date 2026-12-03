@@ -77,6 +77,10 @@ def scan_path(root, suppressions=None, baseline=None):
         findings.extend(extra)
     except Exception as e:  # recorded in the inventory and printed by the CLI
         ast_status={"status":"error","languages":["Python"],"findings":0,"error":f"{type(e).__name__}: {e}"[:300]}
+    # Tree-sitter pass (Go, Rust, TS/JS, Java): import-bound API calls and types, only on lines without a finding.
+    from .ts_detect import ts_pass
+    extra_ts, ts_status=ts_pass(root, cache, findings, META, LANGUAGES)
+    findings.extend(extra_ts)
     # Stable IDs + evidence (aegis/findings.py): annotation only, detection above is unchanged.
     annotate(root, findings, {rid: rx for rid, rx, *_ in COMPILED}, cache=cache)
     # Non-code findings (manifests, TLS config, PEM), annotated after code so manifests can be corroborated.
@@ -97,7 +101,7 @@ def scan_path(root, suppressions=None, baseline=None):
     return {"tool":"aegis-pqc","version":__version__,"root":os.path.abspath(root),
       "files_scanned":files_scanned,"lines_scanned":loc,"finding_count":len(findings),
       "confirmed_count":confirmed,"needs_review_count":len(findings)-confirmed,"ranked_count":len(rk),
-      "confidence_threshold":CONFIDENCE_THRESHOLD,"ast_pass":ast_status,
+      "confidence_threshold":CONFIDENCE_THRESHOLD,"ast_pass":ast_status,"tree_sitter_pass":ts_status,
       "suppressions":sup_rec,"baseline":base_rec,
       "hndl_exposures":sum(1 for f in rk if f["harvest_now_decrypt_later"]),
       "tnfl_exposures":sum(1 for f in rk if f["trust_now_forge_later"]),
