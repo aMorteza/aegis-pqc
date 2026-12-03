@@ -146,6 +146,8 @@ For production signing, keep the key in AWS KMS: `AEGIS_SIGNER=kms`, `AEGIS_KMS_
 
 Releases on PyPI are built and Sigstore-signed by the release workflow, with a CycloneDX SBOM attached; see [docs/RELEASING.md](docs/RELEASING.md#verifying-a-release-users) to verify one.
 
+Container images (`ghcr.io/exocognosis/aegis-pqc`, `ghcr.io/exocognosis/aegis-sandbox-python`; linux/amd64 + arm64) are cosign-signed with SBOM and provenance attestations. For networks that block package downloads, `tools/make-offline-bundle.sh` builds a checksummed bundle (wheelhouse + optional images) that installs with no network: see [docs/OFFLINE-INSTALL.md](docs/OFFLINE-INSTALL.md).
+
 ## Benchmarks
 
 Measured with `aegis bench` on an arm64 macOS laptop ([raw](docs/demo/benchmarks.json)):
