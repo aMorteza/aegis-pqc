@@ -37,6 +37,7 @@ from ..scanner import scan_path
 from . import eligibility as elig
 from . import mutants as mutgen
 from . import patch as patcher
+from . import wire_contract
 from .context import ContextTooLarge, build_context
 from .workitems import ALLOWED_DEPS, WorkItem, is_test_path, policy_definition
 from .workitems import plan as plan_items
@@ -83,6 +84,7 @@ class ItemRun:
     findings: list = field(default_factory=list)
     eligibility: dict | None = None
     dependency_change: dict | None = None
+    wire_contract: dict | None = None  # side-channel hybrid check (Python); see wire_contract.py
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
 
     def to(self, state: str, note: str = ""):
@@ -241,6 +243,8 @@ class Orchestrator:
             diff = self._patch_phase(tree, w, it, cmd, guard)
             if diff is None:
                 return
+            if self._side_channel_hold(pre, tree, w, it):
+                return
             muts = mutgen.generate(tree, diff)
             it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
                            "line": m.line, "description": m.description} for m in muts]
@@ -278,6 +282,20 @@ class Orchestrator:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as fh:
             json.dump(record, fh, indent=2)
+
+    def _side_channel_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> bool:
+        """HOLD when the patch leaves the original signature field classical-only and adds the PQC signature in a
+        new sibling field or header (qualification finding B). Python only; other languages are recorded unchecked."""
+        if w.language != "Python":
+            it.wire_contract = {"checked": False, "reason": f"not implemented for {w.language}"}
+            return False
+        found = wire_contract.check(pre, tree)
+        it.wire_contract = {"checked": True, "side_channel": [asdict(f) for f in found]}
+        if not found:
+            return False
+        it.to("HOLD", f"wire contract: {len(found)} side-channel hybrid site(s)")
+        it.verdict = "HOLD - " + wire_contract.hold_reason(found)
+        return True
 
     def _describe(self, tree, w, it, diff, gate):
         """PR author: informative only. Failure never changes the verdict."""
