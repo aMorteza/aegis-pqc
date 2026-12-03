@@ -743,7 +743,8 @@ _GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?([^\s()]+)\s+v\S+")
 # The networked step may not be steered by the operator's or the repository's tool config.
 _GO_ENV = {"GOPROXY": "https://proxy.golang.org", "GOSUMDB": "sum.golang.org", "GOTOOLCHAIN": "local",
            "GOFLAGS": "-mod=mod", "GONOSUMDB": "", "GONOSUMCHECK": "", "GOPRIVATE": "", "GOINSECURE": "",
-           "GONOPROXY": "", "GOWORK": "off", "CGO_ENABLED": "0"}
+           "GONOPROXY": "", "GOWORK": "off", "CGO_ENABLED": "0",
+           "GOENV": "off"}  # no `go env -w` file: GOPRIVATE/GOINSECURE there would skip the checksum DB
 _CARGO_ENV = {"CARGO_REGISTRIES_CRATES_IO_PROTOCOL": "sparse", "CARGO_NET_OFFLINE": "false",
               "CARGO_TERM_COLOR": "never"}
 

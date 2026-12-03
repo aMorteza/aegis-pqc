@@ -511,7 +511,7 @@ def test_dependency_step_failure_holds_with_reason(tmp_path, monkeypatch):
     # only the repository's own manifest (no model-written code) reaches the networked step
     assert seen["argv"] == ["go", "get", "github.com/cloudflare/circl/sign/mldsa/mldsa65@v1.6.5"]
     assert seen["files"] == ["go.mod", "tmp"] and seen["hosts"] == ["proxy.golang.org", "sum.golang.org"]
-    assert seen["env"]["GOTOOLCHAIN"] == "local" and seen["env"]["GOPROXY"] == "https://proxy.golang.org"
+    assert seen["env"]["GOENV"] == "off" and seen["env"]["GOTOOLCHAIN"] == "local" and seen["env"]["GOPROXY"] == "https://proxy.golang.org"
 
 
 def test_dependency_argv_validates_names_and_versions():

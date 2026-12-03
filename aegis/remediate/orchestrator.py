@@ -1,6 +1,6 @@
 """Remediation orchestrator: one deterministic state machine per work item.
 
-    PLANNED -> CONTEXT_BUILT -> PATCH_PROPOSED -> PATCH_APPLIED -> TESTS_PASS -> PATCHED
+    PLANNED -> CONTEXT_BUILT -> PATCH_PROPOSED -> PATCH_APPLIED [-> DEPENDENCIES_ADDED] -> TESTS_PASS -> PATCHED
     any failure -> RETRY (deterministic feedback only, within budget) -> HOLD
 
 After PATCHED: MUTANTS_GENERATED -> TESTS_PROPOSED -> DIFF_TESTS_PASS ->
