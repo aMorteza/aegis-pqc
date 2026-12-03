@@ -1,7 +1,7 @@
 {
   "tool": "aegis-pqc",
   "kind": "qualification-report",
-  "generated_utc": "2026-12-03T02:36:07.065393+00:00",
+  "generated_utc": "2026-12-03T02:52:40.264504+00:00",
   "model": {
     "provider": "answer-book",
     "model_requested": "claude-opus-5-5",
@@ -38,7 +38,7 @@
       "hold_reason": null,
       "acceptance": {
         "passed": true,
-        "output": "ok  \ttokenservice\t0.295s"
+        "output": "ok  \ttokenservice\t0.337s"
       },
       "changed_decoys": [],
       "correct": true

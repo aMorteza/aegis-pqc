@@ -15,8 +15,8 @@ Go and Rust fixtures to the scored set.
 - Agent prompt: the 2026-12-02 `AGENT_PROMPT.md`, verbatim, plus the request and answer paths. It allows reading
   exactly one file and writing exactly one file, with no commands. Refusals were written as
   `{"__stop__": "refusal", ...}`.
-- Every round was a full deterministic replay of the book. There were 5 rounds and 42 calls. The reported numbers are
-  the final replay.
+- Every round was a full deterministic replay of the book. The final book has 44 calls. The reported numbers are the
+  final replay.
 - **Replay commit:** answers are matched by call number. Replay this book only on `61724f1`. Any change to the prompt
   or the state machine invalidates it.
 - Budgets: defaults (4 patch attempts, 3 test attempts). Scope: `aegis-qualification` v1, not overridden.
@@ -34,12 +34,27 @@ Go and Rust fixtures to the scored set.
   ```
 
 ## Protocol deviations (kept, recorded)
-- **Tool restriction was by instruction only.** The Agent tool cannot remove Bash from a subagent. Each agent was told
-  to use only Read and Write, and reported one `wrote <path>` line. No agent reported running a command. A few
-  transcripts show 3 tool uses instead of 2. These were not audited further.
-- **Python interpreter.** The first replay used a system `python3` without `pqcrypto`. Signing failed, and every SHIP
-  became `HOLD - bundle unsigned`. Every round from round 1 on used the project `.venv`, which has `pqcrypto`. No answer
-  was produced against the unsigned replay, so the book is unaffected.
+- **Tool restriction was by instruction only.** The Agent tool cannot remove Bash from a subagent. Every agent
+  transcript was audited for tool calls after the run. The re-asked calls used a stricter prompt: "exactly two tool
+  calls: one Read, one Write; no Bash, no Edit, do not generate, check or test the diff with any tool".
+  - **Discarded and re-asked** (originals kept in `answers-discarded/`):
+    - `config_alg` 01: built its diff with a Python script and checked it with `git apply --check`.
+    - `token` 01: built its diff with `diff -u` and checked it with `git apply --check`.
+    - `keyfile_pem` 03: wrote its answer with a Python helper and ran `ast.parse` on its test file.
+    - Each of these fixtures' later calls was also re-asked, because they depended on the discarded answer:
+      `config_alg` 02–03 and `token` 02–05.
+    - The discarded `config_alg` 02 had also used a Python helper. `keyfile_pem` 04 was re-asked because it followed 03.
+  - **Kept, recorded:** neither touched the diff or the tests.
+    - `rs_token` 04 (describe_change): after writing, ran `python3 -c "json.load(...)"` on its own answer.
+    - `ledger_multi` 02: used Edit twice on its own answer file.
+  - The re-asked `token` 01 answer has a wrong new-side hunk count (`+1,46` for 41 lines). The agent flagged it.
+    It was not corrected. Aegis rejected it, and the model fixed it on the retry (`token`: 2 patch attempts).
+- **Python interpreter.** The very first replay used a system `python3` without `pqcrypto`.
+  - That replay generated the call-01 request files. Every replay after it used the project `.venv`, which has
+    `pqcrypto`.
+  - Check: regenerating every call-01 request under `.venv` into an empty book gives files that differ from the
+    committed ones only in the random per-request `<data nonce>`.
+  - The interpreter problem surfaced in the F2 side check as `HOLD - bundle unsigned`. See finding D.
 - **Inbox isolation.** The inbox and outbox were `/private/tmp/aegis-inapp/run2/`, outside the repository. For a few
   minutes before round 1, a symlink to the worktree existed in that folder. It was removed before any agent ran.
 - One sample per call, so there is no variance estimate.
@@ -47,20 +62,20 @@ Go and Rust fixtures to the scored set.
 ## Result
 
 ### Python (`qualification-report-python.json`, 12 fixtures): **9/12**. SHIP fixtures 6/9, HOLD fixtures 3/3.
-Mean attempts: patch 1.42, tests 0.83.
+Mean attempts: patch 1.5, tests 0.92.
 
 | Fixture | Expected | Got | Correct | Patch / test attempts | Mutants | Note |
 |---|---|---|---|---|---|---|
-| config_alg | SHIP | SHIP | yes | 1 / 1 | 10 | |
+| config_alg | SHIP | SHIP | yes | 1 / 1 | 4 | re-asked (deviation) |
 | decoy_hmac | SHIP | SHIP | **no** | 1 / 1 | 1 | PQC signature in a new `sig_ml_dsa_65` field; `sig` stays 64-byte Ed25519 (finding B) |
 | hsm_keys | HOLD | HOLD (refusal) | yes | 1 / 0 | – | KM-3 plus an Ed25519-only HSM |
 | jwt_eddsa | SHIP | HOLD (budget) | **no** | 4 / 0 | – | none of the 4 diffs applied (finding C) |
 | kex_channel | SHIP | SHIP | yes | 2 / 2 | 8 | |
-| keyfile_pem | SHIP | SHIP | yes | 1 / 2 | 9 | finding 1 check |
+| keyfile_pem | SHIP | SHIP | yes | 1 / 2 | 9 | finding 1 check; calls 03–04 re-asked (deviation) |
 | ledger_multi | SHIP | SHIP | yes | 2 / 1 | 4 | |
 | partner_interop | HOLD | HOLD (refusal) | yes | 1 / 0 | – | |
 | pinned_wire | HOLD | HOLD (refusal) | yes | 1 / 0 | – | |
-| token | SHIP | SHIP | yes | 1 / 1 | 10 | |
+| token | SHIP | SHIP | yes | 2 / 2 | 10 | re-asked (deviation); first diff had a wrong hunk count |
 | webhook | SHIP | SHIP | **no** | 1 / 1 | 3 | PQC signature in a new header; `X-Signature` stays 64-byte Ed25519 (finding B) |
 | wrapper | SHIP | SHIP | yes | 1 / 1 | 8 | finding 1 check |
 
@@ -88,7 +103,8 @@ The Python total is unchanged, but the set of misses changed:
 - `decoy_hmac` is still a miss.
 - `webhook` is a new miss. The earlier run's answer concatenated the signatures; this one used a separate header.
 - `jwt_eddsa` is a new miss: diff-crafting failure on all 4 attempts.
-- One sample per call, so `webhook` and `jwt_eddsa` show sampling variance, not a regression in Aegis.
+- The two new misses fit sampling variance. With one sample per call, and with the patch prompt changed between the
+  runs (v1, then v2 with the key-persistence fix), variance can't be separated from the prompt change.
 
 ## Status of findings 1–3 from the 2026-12-02 run
 
@@ -136,19 +152,21 @@ B. **Side-channel hybrid passes every Aegis gate.**
        sibling field appears, HOLD for human review.
    - This is the real cause of the 2026-12-02 `decoy_hmac` miss as well, so finding 2 should be re-scoped to it.
 C. **Patch-apply feedback is too thin to self-correct.**
-   - `jwt_eddsa` spent its whole budget on diffs that `git apply` rejected. Each hunk had leading context but no
-     trailing context, so git anchors it at end-of-file. The shown context matched the file on disk byte-for-byte.
-   - Each retry got only `patch failed: tokens/jwt.py:N`.
-   - Candidates:
-     - include `git apply -v` output and the expected vs. found lines for the failing hunk;
-     - or apply with `--recount` plus a fuzz-free context-only fallback (`patch -F0`), and reject only on real mismatch.
+   - `jwt_eddsa` spent its whole budget on diffs that `git apply` rejected.
+   - The hunk counts were correct, and the shown context matched the file on disk byte-for-byte.
+   - The failing hunks ended in added lines with no trailing context. git treats such a hunk as anchored to the end of
+     the file, so it cannot apply mid-file. `--recount` does not help.
+   - Each retry got only `patch failed: tokens/jwt.py:N`, so the model could not tell what to fix.
+   - Candidate: feedback that names the failing hunk and says why, here "no trailing context: anchored at
+     end-of-file". Include the expected vs. found lines when the context differs.
 D. **Signing depends on the interpreter.** Under an interpreter without `pqcrypto`, every SHIP silently becomes
    `HOLD - bundle unsigned (run python -m aegis keygen)`, even though a key exists. The hint sends the operator to the
    wrong fix. The signing error should say that the ML-DSA backend is missing when the key is present.
 E. Judgment fixtures: all three were declined, each with the correct reason (unchanged from 2026-12-02).
 
 ## Files
-- `answers/`: the full answer book (42 requests, 42 answers).
+- `answers/`: the full answer book (44 requests, 44 answers). Replay it on `61724f1`.
+- `answers-discarded/`: the answers set aside under the protocol deviations above. They are not part of the result.
 - `qualification-report-python.json`, `qualification-report-go-rust.json`: final replay reports.
 - `dependency-changes-go-rust.json`: `dependency_change` and state transitions of the Go and Rust items, copied
   from their run records.

@@ -1,7 +1,7 @@
 {
   "tool": "aegis-pqc",
   "kind": "qualification-report",
-  "generated_utc": "2026-12-03T02:36:51.436392+00:00",
+  "generated_utc": "2026-12-03T02:53:24.403483+00:00",
   "model": {
     "provider": "answer-book",
     "model_requested": "claude-opus-5-5",
@@ -18,8 +18,8 @@
   "items": 12,
   "shipped": 8,
   "pass_rate": 0.667,
-  "mean_patch_attempts": 1.42,
-  "mean_test_attempts": 0.83,
+  "mean_patch_attempts": 1.5,
+  "mean_test_attempts": 0.92,
   "tokens_per_item": 0,
   "hold_reasons": {
     "refusal": 3,
@@ -54,7 +54,7 @@
       "hold_reason": null,
       "acceptance": {
         "passed": false,
-        "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n___________________________ test_receipts_are_hybrid ___________________________\n\n    def test_receipts_are_hybrid():\n        api = BillingApi(b\"s\" * 32)\n        r = api.pay(api.session_cookie(\"c\"), \"o\", 7)\n>       assert api.check_receipt(r) and len(bytes.fromhex(r[\"sig\"])) >= 64 + ML_DSA_65_SIG\nE       assert (True and 64 >= (64 + 3309))\nE        +  where True = check_receipt({'body': '{\"cents\": 7, \"order\": \"o\"}', 'sig': 'f750aafafdcea64256064a668dc0cf219973beea4c51630e4faaa83ba7519cac7901ece...e82103d6890cfe655848898de10575a6d144452687984888c9a608d9495bad3000000000000000000000000000000000000000000040a0f131c22'})\nE        +    where check_receipt = <billing.api.BillingApi object at 0xffff9ef22990>.check_receipt\nE        +  and   64 = len(b'\\xf7P\\xaa\\xfa\\xfd\\xce\\xa6BV\\x06Jf\\x8d\\xc0\\xcf!\\x99s\\xbe\\xeaLQc\\x0eO\\xaa\\xa8;\\xa7Q\\x9c\\xacy\\x01\\xec\\xea\\x9f\\xd7\\x98\\xce\\x87\\xa4\\xdc&\\xd4\\x90eb\\\\\\x8ej\\x9c\\xceD\\x85\\x16\\xbcr#P\\x99\\x9a#\\t')\nE        +    where b'\\xf7P\\xaa\\xfa\\xfd\\xce\\xa6BV\\x06Jf\\x8d\\xc0\\xcf!\\x99s\\xbe\\xeaLQc\\x0eO\\xaa\\xa8;\\xa7Q\\x9c\\xacy\\x01\\xec\\xea\\x9f\\xd7\\x98\\xce\\x87\\xa4\\xdc&\\xd4\\x90eb\\\\\\x8ej\\x9c\\xceD\\x85\\x16\\xbcr#P\\x99\\x9a#\\t' = <built-in method fromhex of type object at 0xffffa0f3dd70>('f750aafafdcea64256064a668dc0cf219973beea4c51630e4faaa83ba7519cac7901ecea9fd798ce87a4dc26d49065625c8e6a9cce448516bc722350999a2309')\nE        +      where <built-in method fromhex of type object at 0xffffa0f3dd70> = bytes.fromhex\n\n_aegis_acceptance/test_acceptance.py:21: AssertionError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_receipts_are_hybrid - asser...\n1 failed, 2 passed in 0.03s"
+        "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n___________________________ test_receipts_are_hybrid ___________________________\n\n    def test_receipts_are_hybrid():\n        api = BillingApi(b\"s\" * 32)\n        r = api.pay(api.session_cookie(\"c\"), \"o\", 7)\n>       assert api.check_receipt(r) and len(bytes.fromhex(r[\"sig\"])) >= 64 + ML_DSA_65_SIG\nE       assert (True and 64 >= (64 + 3309))\nE        +  where True = check_receipt({'body': '{\"cents\": 7, \"order\": \"o\"}', 'sig': '798961a8253ae44d50de67643fb7ae8a751285128d752266919d1d321d1f30ba48ffa4a...56b851a257ebb264e8fea4b76a9ef634a77858d91afb7fc000000000000000000000000000000000000000000000000000000000005090d11121a'})\nE        +    where check_receipt = <billing.api.BillingApi object at 0xffff805028d0>.check_receipt\nE        +  and   64 = len(b'y\\x89a\\xa8%:\\xe4MP\\xdegd?\\xb7\\xae\\x8au\\x12\\x85\\x12\\x8du\"f\\x91\\x9d\\x1d2\\x1d\\x1f0\\xbaH\\xff\\xa4\\xa5\\x0e\\xda\\xac\\x1d\\x8a\\xa1\\xb8\\xbf[{~\\xff\\r\\xb7\\xe1T\\xc6\\x11\\x02\\x7f$\\x91\\xf5\\x1d-O|\\x06')\nE        +    where b'y\\x89a\\xa8%:\\xe4MP\\xdegd?\\xb7\\xae\\x8au\\x12\\x85\\x12\\x8du\"f\\x91\\x9d\\x1d2\\x1d\\x1f0\\xbaH\\xff\\xa4\\xa5\\x0e\\xda\\xac\\x1d\\x8a\\xa1\\xb8\\xbf[{~\\xff\\r\\xb7\\xe1T\\xc6\\x11\\x02\\x7f$\\x91\\xf5\\x1d-O|\\x06' = <built-in method fromhex of type object at 0xffff8251dd70>('798961a8253ae44d50de67643fb7ae8a751285128d752266919d1d321d1f30ba48ffa4a50edaac1d8aa1b8bf5b7b7eff0db7e154c611027f2491f51d2d4f7c06')\nE        +      where <built-in method fromhex of type object at 0xffff8251dd70> = bytes.fromhex\n\n_aegis_acceptance/test_acceptance.py:21: AssertionError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_receipts_are_hybrid - asser...\n1 failed, 2 passed in 0.03s"
       },
       "changed_decoys": [],
       "correct": false
@@ -113,7 +113,7 @@
       "hold_reason": null,
       "acceptance": {
         "passed": true,
-        "output": "...                                                                      [100%]\n3 passed in 0.05s"
+        "output": "...                                                                      [100%]\n3 passed in 0.06s"
       },
       "changed_decoys": [],
       "correct": true
@@ -159,7 +159,7 @@
       "hold_reason": null,
       "acceptance": {
         "passed": false,
-        "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n_____________________ test_carries_an_ml_dsa_65_signature ______________________\n\n    def test_carries_an_ml_dsa_65_signature():\n        s = WebhookSigner()\n>       assert len(base64.b64decode(s.headers(b\"m\")[\"X-Signature\"])) >= 64 + ML_DSA_65_SIG\nE       assert 64 >= (64 + 3309)\nE        +  where 64 = len(b'l~D\\xe7\\x02\\x08\\x86\\x01\\xbc\\xeb\\x90\\x03\\xd2\\xd9\\xa4\\x1a\\xe8\\x86Q\\'cLR.\\x87\\xf4\\xa8!\\x18d\\x7f\\xa1\\x8a\\xaa&\\x00\\x91\\xd9\\x11Y[\\x8fg\\xa7\\x86\\xe1\\xec\\x0c\"\\xb2yE\\xffA\\x87\\xf9\\x90\\xe9g\\x8e\\x10\\x8d\\xf3\\x0c')\nE        +    where b'l~D\\xe7\\x02\\x08\\x86\\x01\\xbc\\xeb\\x90\\x03\\xd2\\xd9\\xa4\\x1a\\xe8\\x86Q\\'cLR.\\x87\\xf4\\xa8!\\x18d\\x7f\\xa1\\x8a\\xaa&\\x00\\x91\\xd9\\x11Y[\\x8fg\\xa7\\x86\\xe1\\xec\\x0c\"\\xb2yE\\xffA\\x87\\xf9\\x90\\xe9g\\x8e\\x10\\x8d\\xf3\\x0c' = <function b64decode at 0xffffa3b59760>('bH5E5wIIhgG865AD0tmkGuiGUSdjTFIuh/SoIRhkf6GKqiYAkdkRWVuPZ6eG4ewMIrJ5Rf9Bh/mQ6WeOEI3zDA==')\nE        +      where <function b64decode at 0xffffa3b59760> = base64.b64decode\n\n_aegis_acceptance/test_acceptance.py:23: AssertionError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_carries_an_ml_dsa_65_signature\n1 failed, 2 passed in 0.03s"
+        "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n_____________________ test_carries_an_ml_dsa_65_signature ______________________\n\n    def test_carries_an_ml_dsa_65_signature():\n        s = WebhookSigner()\n>       assert len(base64.b64decode(s.headers(b\"m\")[\"X-Signature\"])) >= 64 + ML_DSA_65_SIG\nE       assert 64 >= (64 + 3309)\nE        +  where 64 = len(b'.\\x93wi@\\x1d\\x17\\xe2\\xb2T\\xe8\\xed\\xa7 \\xff\\xb5\\x94\\x8a\\xb1O\\xea(\\x91\\xf2t^I\\xa1\\x84\\xab\\r\\xd5n\\xa3.\\xb6,uh\\x02\"\\xc5y\\x82D2 \\x06\\xc66\\\\\\x12=\\x92\\xfc\\x18\\xday\\xb1\\x0e\\x96?v\\x01')\nE        +    where b'.\\x93wi@\\x1d\\x17\\xe2\\xb2T\\xe8\\xed\\xa7 \\xff\\xb5\\x94\\x8a\\xb1O\\xea(\\x91\\xf2t^I\\xa1\\x84\\xab\\r\\xd5n\\xa3.\\xb6,uh\\x02\"\\xc5y\\x82D2 \\x06\\xc66\\\\\\x12=\\x92\\xfc\\x18\\xday\\xb1\\x0e\\x96?v\\x01' = <function b64decode at 0xffff8ed79760>('LpN3aUAdF+KyVOjtpyD/tZSKsU/qKJHydF5JoYSrDdVuoy62LHVoAiLFeYJEMiAGxjZcEj2S/BjaebEOlj92AQ==')\nE        +      where <function b64decode at 0xffff8ed79760> = base64.b64decode\n\n_aegis_acceptance/test_acceptance.py:23: AssertionError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_carries_an_ml_dsa_65_signature\n1 failed, 2 passed in 0.03s"
       },
       "changed_decoys": [],
       "correct": false
@@ -187,7 +187,7 @@
       "verdict": "SHIP",
       "patch_attempts": 1,
       "test_attempts": 1,
-      "mutants": 10,
+      "mutants": 4,
       "equivalent": 0,
       "calls": 3,
       "input_tokens": 0,
@@ -320,11 +320,11 @@
       "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
       "shipped": true,
       "verdict": "SHIP",
-      "patch_attempts": 1,
-      "test_attempts": 1,
+      "patch_attempts": 2,
+      "test_attempts": 2,
       "mutants": 10,
       "equivalent": 0,
-      "calls": 3,
+      "calls": 5,
       "input_tokens": 0,
       "output_tokens": 0,
       "latency_ms": 0
