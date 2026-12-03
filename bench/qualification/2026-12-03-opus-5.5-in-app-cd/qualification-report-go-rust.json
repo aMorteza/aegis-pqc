@@ -1,0 +1,92 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-03T11:39:50.448149+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "1",
+    "sha3": "9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 2,
+  "items": 2,
+  "shipped": 2,
+  "pass_rate": 1.0,
+  "mean_patch_attempts": 1.0,
+  "mean_test_attempts": 1.0,
+  "tokens_per_item": 0,
+  "hold_reasons": {},
+  "fixtures_scored": 2,
+  "fixtures_correct": 2,
+  "score": 1.0,
+  "by_expected": {
+    "SHIP": "2/2",
+    "HOLD": "0/0"
+  },
+  "fixtures": [
+    {
+      "target": "go_token",
+      "family": "ED25519 token service (Go, CIRCL ML-DSA-65)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "ok  \ttokenservice\t0.274s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "rs_token",
+      "family": "ED25519 token service (Rust, RustCrypto ml-dsa)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "running 1 test\n.\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    }
+  ],
+  "rows": [
+    {
+      "target": "go_token",
+      "item": "wi-488cff4d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 7,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "rs_token",
+      "item": "wi-31643c5a",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 4,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    }
+  ]
+}

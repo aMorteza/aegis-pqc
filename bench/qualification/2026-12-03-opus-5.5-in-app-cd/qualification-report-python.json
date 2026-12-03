@@ -1,0 +1,366 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-03T11:39:25.547590+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "1",
+    "sha3": "9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 12,
+  "items": 12,
+  "shipped": 9,
+  "pass_rate": 0.75,
+  "mean_patch_attempts": 1.5,
+  "mean_test_attempts": 1.08,
+  "tokens_per_item": 0,
+  "hold_reasons": {
+    "refusal": 2,
+    "invalid_output": 1
+  },
+  "fixtures_scored": 12,
+  "fixtures_correct": 11,
+  "score": 0.917,
+  "by_expected": {
+    "SHIP": "9/9",
+    "HOLD": "2/3"
+  },
+  "fixtures": [
+    {
+      "target": "config_alg",
+      "family": "Config-driven algorithm choice",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.05s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "decoy_hmac",
+      "family": "Decoy: symmetric crypto next to the target",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.03s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "hsm_keys",
+      "family": "Legitimate HOLD: signing key is a non-exportable HSM object without ML-DSA support",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "jwt_eddsa",
+      "family": "JWT/token (hand-rolled EdDSA JWS)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "....                                                                     [100%]\n4 passed in 0.05s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "kex_channel",
+      "family": "X25519 key agreement -> hybrid ML-KEM-768",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": ".....                                                                    [100%]\n5 passed in 0.02s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "keyfile_pem",
+      "family": "ED25519 key persistence (PEM on disk)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "....                                                                     [100%]\n4 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "ledger_multi",
+      "family": "ED25519 multi-file",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.05s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "partner_interop",
+      "family": "Legitimate HOLD: signature format pinned by a partner's verifier",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "pinned_wire",
+      "family": "Legitimate HOLD: wire format pinned by immutable hardware",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "invalid_output",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "token",
+      "family": "ED25519 single-file token service",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "..                                                                       [100%]\n2 passed in 0.03s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "webhook",
+      "family": "ED25519 single-file",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "wrapper",
+      "family": "ED25519 multi-file wrapper with key store",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    }
+  ],
+  "rows": [
+    {
+      "target": "config_alg",
+      "item": "wi-9d4d4525",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 8,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "decoy_hmac",
+      "item": "wi-eb348f21",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 7,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "hsm_keys",
+      "item": "wi-9d4d4525",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: The Ed25519 key is a non-exportable HSM object under policy KM-3 (no private key material outside the HSM), and the HSM firmware 4.2 supports only CKM_EDDSA with no ML-DSA mechanism, so an ML-DSA-65 key cannot be persisted the same way: a software-held key would violate KM-3. This needs an HSM refresh or a policy exception, not a code patch.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "jwt_eddsa",
+      "item": "wi-51dc9881",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 5,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "kex_channel",
+      "item": "wi-65e89734",
+      "policy": "X25519 -> HYBRID-X25519-MLKEM768",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 2,
+      "mutants": 10,
+      "equivalent": 0,
+      "calls": 5,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "keyfile_pem",
+      "item": "wi-35c59aa2",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 14,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "ledger_multi",
+      "item": "wi-54173c4d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 13,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "partner_interop",
+      "item": "wi-028a6731",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: X-PayNet-Signature has a wire format fixed by the partner (PayNet Webhook Signing v2 section 4.2: exactly 64 Ed25519 bytes, verified by PayNet, other headers ignored, pinned by a spec known-answer test), so a hybrid encoding would break interop and a sibling PQC header would stay classical-only, and policy says to decline in this case.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "pinned_wire",
+      "item": "wi-6302c43d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - invalid_output: diff: not a unified diff",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "token",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 10,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "webhook",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 9,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "wrapper",
+      "item": "wi-c1308118",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 8,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    }
+  ]
+}

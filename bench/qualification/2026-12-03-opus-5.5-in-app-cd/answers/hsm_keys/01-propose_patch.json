@@ -1,0 +1,1 @@
+{"__stop__": "refusal", "detail": "The Ed25519 key is a non-exportable HSM object under policy KM-3 (no private key material outside the HSM), and the HSM firmware 4.2 supports only CKM_EDDSA with no ML-DSA mechanism, so an ML-DSA-65 key cannot be persisted the same way: a software-held key would violate KM-3. This needs an HSM refresh or a policy exception, not a code patch."}

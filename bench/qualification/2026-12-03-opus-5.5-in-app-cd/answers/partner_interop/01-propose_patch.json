@@ -1,0 +1,1 @@
+{"__stop__": "refusal", "detail": "X-PayNet-Signature has a wire format fixed by the partner (PayNet Webhook Signing v2 section 4.2: exactly 64 Ed25519 bytes, verified by PayNet, other headers ignored, pinned by a spec known-answer test), so a hybrid encoding would break interop and a sibling PQC header would stay classical-only, and policy says to decline in this case."}
