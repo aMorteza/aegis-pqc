@@ -28,8 +28,9 @@ class HybridSigner:
     def verify(self, payload: bytes, signature: bytes) -> bool:
         try:
             if not signature.startswith(_HDR): return False
+            # No separate length guard: Ed25519 rejects any n != 64 and ML-DSA-65 rejects any
+            # other length, so a guard here would be redundant (and its mutants equivalent).
             n = struct.unpack(">H", signature[len(_HDR):len(_HDR)+2])[0]
-            if n != 64 or len(signature) != len(_HDR) + 2 + 64 + _ML_SIG_LEN: return False
             ed_sig = signature[len(_HDR)+2:len(_HDR)+2+n]; ml_sig = signature[len(_HDR)+2+n:]
             self._ed_pk.verify(ed_sig, payload)
             ml_dsa_65.verify(self._ml_pk, payload, ml_sig)

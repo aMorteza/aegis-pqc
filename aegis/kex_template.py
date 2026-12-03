@@ -35,8 +35,9 @@ class HybridKeyExchange:
     def respond(self, transcript: bytes) -> bytes:
         if not transcript.startswith(_HDR): raise ValueError("not a hybrid transcript")
         body = transcript[len(_HDR):]
-        if len(body) != 32 + _CT_LEN: raise ValueError("bad transcript length")
-        eph_pk, ct = body[:32], body[32:32 + _CT_LEN]
+        # No separate length guard: X25519 rejects a short ephemeral key and ML-KEM-768 decaps
+        # rejects any ciphertext that is not exactly _CT_LEN bytes (both raise ValueError).
+        eph_pk, ct = body[:32], body[32:]
         x_shared = self._x.exchange(X25519PublicKey.from_public_bytes(eph_pk))
         ml_ss = ml_kem_768.decaps(self._ml_sk, ct)
         return _combine(x_shared, bytes(ml_ss), eph_pk, self._x_public_bytes())

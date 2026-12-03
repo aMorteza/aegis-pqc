@@ -11,7 +11,7 @@ Aegis migrates only the exact code patterns listed here, only when every finding
 
 | Policy (hash) | Language | Pattern | Matches (regex on the finding's code text) | Allowed new dependencies |
 |---|---|---|---|---|
-| ED25519 -> HYBRID-ED25519-MLDSA65 (`6b63eca2465bb50a`) | Python | `PY-ED25519-001`: pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey | `\bcryptography\.hazmat\.primitives\.asymmetric(?:\.ed25519\b\|\s+import\s+.*\bed25519\b)\|\b(?:ed25519\.)?Ed25519(?:PrivateKey\|PublicKey)\b` | `pqcrypto`, `cryptography` |
+| ED25519 -> HYBRID-ED25519-MLDSA65 (`4fc13ffd6553f61a`) | Python | `PY-ED25519-001`: pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey | `\bcryptography\.hazmat\.primitives\.asymmetric(?:\.ed25519\b\|\s+import\s+.*\bed25519\b)\|\b(?:ed25519\.)?Ed25519(?:PrivateKey\|PublicKey)\b` | `pqcrypto`, `cryptography` |
 
 ## Eligibility evidence
 
