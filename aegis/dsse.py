@@ -35,7 +35,10 @@ def statement(run: dict) -> dict:
     if head:
         digest = {"sha3_256": head}
         base = (subj.get("base") or {}).get("git_commit")
-        name = f"{(subj.get('repo') or {}).get('url') or 'repository'}#{subj.get('work_item', '')}".rstrip("#")
+        repo = subj.get("repo")
+        # `aegis remediate` records the repository as a string (remote URL or directory name); accept {"url": ...} too.
+        repo = (repo.get("url") if isinstance(repo, dict) else repo) or "repository"
+        name = f"{repo}#{subj.get('work_item', '')}".rstrip("#")
         subjects = [{"name": name, "digest": digest}]
         if base:
             subjects.append({"name": name + "@base", "digest": {"gitCommit": base}})
