@@ -1,0 +1,47 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: storefront
+  annotations:
+    cert-manager.io/cluster-issuer: internal-ca
+    nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.2 TLSv1.3"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [shop.storefront.test]
+      secretName: storefront-tls
+  rules:
+    - host: shop.storefront.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: storefront-api
+                port:
+                  number: 8080
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: storefront-tls
+spec:
+  secretName: storefront-tls
+  dnsNames: [shop.storefront.test]
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ecbuild-settings
+data:
+  ECBUILD_PARALLEL: "8"
+  RSA_FEED_URL: "https://feeds.example/rsa-feed.xml"
+  DIGEST_ALGORITHM: "sha256"
