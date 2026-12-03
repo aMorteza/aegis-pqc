@@ -82,11 +82,12 @@ export AEGIS_SANDBOX_IMAGE=aegis-sandbox-python:local
 If the image is missing, the item HOLDs with a reason that names these options. A bare `python:*` image cannot be
 used: tests run with no network, so pytest and the PQC libraries must already be in the image.
 
-**Offline or air-gapped hosts:** see docs/OFFLINE-INSTALL.md (to be published). Until then, the dry-run script below
-shows the mechanics. Fill a wheelhouse once with `--wheelhouse DIR` on a connected machine, copy it across, then run
-`pip install --no-index --find-links DIR 'aegis-pqc[agents]'` (the `[agents]` extra adds the Anthropic SDK, needed for the anthropic/bedrock/vertex/foundry providers). On such hosts `aegis remediate` still needs an
-internal index for the dependency-resolve phase (`--index-url`), unless the repository has no third-party
-dependencies.
+**Offline or air-gapped hosts:** follow [OFFLINE-INSTALL.md](OFFLINE-INSTALL.md). On a connected machine,
+`tools/make-offline-bundle.sh` builds a checksummed bundle (wheelhouse, plus optionally the signed scanner and
+sandbox images); copy it across and run its `install.sh`. The bundle includes the `[agents]` extra (the Anthropic SDK,
+needed for the anthropic, bedrock, vertex and foundry providers). On such hosts
+`aegis remediate` still needs an internal index for the dependency-resolve phase (`--index-url`), unless the
+repository has no third-party dependencies.
 
 ### Dry run (30 minutes, no model key, no internet after install)
 
