@@ -6,30 +6,62 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
+First release published to PyPI (`pip install aegis-pqc`), with Sigstore-signed artifacts and a CycloneDX SBOM.
+
 ### Added
-- Go and Rust patches no longer need to edit manifests. When a patch declares an allowlisted dependency in
-  `new_dependencies` that `go.mod` / `Cargo.toml` does not require, Aegis runs `go get <pkg>@<version>` /
-  `cargo add <crate>@<version>` in the dependency phase. That step sees only the repository's manifest and
-  lockfile plus a stub, never model code.
-  - The resulting manifest diff is re-checked with the patch applier's manifest rules.
-  - The change is recorded as `dependency_change` on the item and in its attestation record.
-  - Any failure HOLDs with the reason.
-  - `go.mod` / `Cargo.toml` are now part of the patch context.
-- Stable finding IDs (`aegis/findings.py`): hash of rule, path, enclosing symbol, normalized code text and an
-  ordinal. Every finding also carries `symbol`, `matched_text`, `evidence` and `context_flags`. Detection is unchanged.
-- Remediation policies declare their preconditions: accepted rules, languages, required evidence, forbidden context
-  and exact patterns. The orchestrator HOLDs ineligible items before any model call.
-- A versioned pilot scope allow-list (`aegis/scope/pilot-v1.json`) is loaded by default.
-  - `aegis remediate --scope FILE` selects another scope file.
-  - `aegis remediate --scope-override REASON` lets an out-of-scope item proceed; the reason is logged and signed.
-- Generated `docs/PILOT-SCOPE.md` and `docs/PILOT-REPORT-TEMPLATE.md`.
-- Bundle format 1.2 (proposed): signed `eligibility` (finding IDs, policy definition hash, scope hash and override).
-  - The Python verifier accepts it and adds `--allow-scope-override` and `--require-scope`.
-  - Unknown bundle versions now fail.
+- **Remediation engine (bring your own model).** `aegis remediate` migrates Ed25519 and X25519 code to hybrid
+  PQC with the customer's own model. The model is reached through a typed inference port: Anthropic API, Bedrock,
+  Vertex, Foundry, OpenAI-compatible, or a recorded answer book. Each work item runs through the same steps:
+  - a guarded patch applier;
+  - the target's existing tests, run in a Docker sandbox with no network;
+  - differential tests written by the model;
+  - a mutation gate whose mutants are derived from the patch (Python AST; Go and Rust via tree-sitter);
+  - a signed bundle.
+- **Dependency phase.** It runs with network access and is limited to an egress allow-list, a dependency cache
+  quota and allowlisted packages. Go and Rust declared dependencies are added with `go get` / `cargo add`;
+  source-only packages HOLD with a named reason.
+- **Eligibility.**
+  - Every finding has a stable ID.
+  - Each remediation policy declares its preconditions, its anchor evidence and a minimum confidence.
+  - Anchor and companion findings.
+  - A versioned pilot scope (default `aegis/scope/pilot-v2.json`; v1 still loadable) with a signed override.
+  - Wire-identifier and already-hybrid flags keep protocol literals and existing hybrids out of patches.
+  - A post-patch re-scan HOLDs classical sign/verify paths left without a PQC companion, and side-channel hybrid
+    signatures.
+- **Model qualification.** `aegis qualify` runs 14 scored fixtures under its own qualification scope. In-app
+  Opus 5.5 runs are recorded in `bench/qualification/`; the latest scored 13/14.
+- **Scanner:**
+  - dependency manifests, TLS configuration and PEM certificates and keys, all inventoried and never patched;
+  - a binding-aware detection pass (tree-sitter for Go, Rust, TS/JS and Java; the stdlib `ast` for Python);
+  - call context feeding the blast radius;
+  - versioned, expiring suppressions and baselines;
+  - SARIF 2.1.0 output with an opt-in Action upload (`upload-sarif: true`).
+- **Measurements.** A labelled development corpus plus an independent held-out corpus, checked in CI
+  (`docs/MEASUREMENTS.md`). Held-out, confirmed view: precision 0.94 and recall 0.82, against 0.89 and 0.38 in 0.9.
+- **Attestation:**
+  - bundle formats 1.1 (subject binding, inference leaves) and 1.2 (signed eligibility);
+  - anchor format 3, which re-anchors customer artifacts under FIPS 204 and FIPS 205;
+  - relying-party verifier policy flags (`--min-mutation-score`, `--min-mutants`, `--max-equivalent`,
+    `--base-commit`);
+  - DSSE / in-toto envelope export (`aegis export-dsse`, `aegis verify-dsse`);
+  - known-good and known-bad example bundles in `examples/verify/`.
+- **Release engineering.** A tag-triggered release workflow builds the package, tests the built wheel in a clean
+  environment, writes a CycloneDX SBOM, signs the artifacts with Sigstore, publishes to PyPI by trusted publishing
+  (with PEP 740 attestations) and creates the GitHub release.
 
 ### Changed
+- tree-sitter and the Go, Rust, TypeScript, JavaScript and Java grammars are now base dependencies, so the Action
+  and the Docker image run the scanner that is measured.
+- Go `testdata/`, JS `__tests__/` and `*.spec.*` / `*.test.*` files count as test code.
+- When a patch is rejected, the model now gets the expected and actual lines, the real location of the hunk and
+  any missing context (finding C). A miscounted hunk header is retried with `git apply --recount`.
+- An unsigned bundle names the real cause: a missing key, a missing `pqcrypto` or `boto3`, or a KMS failure
+  (finding D).
+- A patch reply that declines with an empty diff and a reason is recorded as a refusal, not as invalid output
+  (finding E).
 - Patches that change or remove any code finding outside their work item are rejected and retried.
-- The planner reports unplanned findings with reasons and plans unsupported languages, which then HOLD visibly.
 
 ## [0.9.0] - 2026-12-01
 
