@@ -1,0 +1,88 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-03T00:47:03.558961+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "1",
+    "sha3": "9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 2,
+  "items": 2,
+  "shipped": 0,
+  "pass_rate": 0.0,
+  "mean_patch_attempts": 3.0,
+  "mean_test_attempts": 0.0,
+  "tokens_per_item": 0,
+  "hold_reasons": {
+    "awaiting_answer": 2
+  },
+  "fixtures_scored": 2,
+  "fixtures_correct": 0,
+  "score": 0.0,
+  "by_expected": {
+    "SHIP": "0/2",
+    "HOLD": "0/0"
+  },
+  "fixtures": [
+    {
+      "target": "go_token",
+      "family": "ED25519 token service (Go, CIRCL ML-DSA-65)",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "awaiting_answer",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "rs_token",
+      "family": "ED25519 token service (Rust, RustCrypto ml-dsa)",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "awaiting_answer",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    }
+  ],
+  "rows": [
+    {
+      "target": "go_token",
+      "item": "wi-488cff4d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - awaiting_answer: no answer yet for call 3 (propose_patch)",
+      "patch_attempts": 3,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 2,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "rs_token",
+      "item": "wi-31643c5a",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - awaiting_answer: no answer yet for call 3 (propose_patch)",
+      "patch_attempts": 3,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 2,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    }
+  ]
+}

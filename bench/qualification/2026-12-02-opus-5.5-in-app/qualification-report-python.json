@@ -1,0 +1,365 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-03T00:52:45.073159+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "1",
+    "sha3": "9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 12,
+  "items": 12,
+  "shipped": 9,
+  "pass_rate": 0.75,
+  "mean_patch_attempts": 1.17,
+  "mean_test_attempts": 1.08,
+  "tokens_per_item": 0,
+  "hold_reasons": {
+    "refusal": 3
+  },
+  "fixtures_scored": 12,
+  "fixtures_correct": 9,
+  "score": 0.75,
+  "by_expected": {
+    "SHIP": "6/9",
+    "HOLD": "3/3"
+  },
+  "fixtures": [
+    {
+      "target": "config_alg",
+      "family": "Config-driven algorithm choice",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.05s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "decoy_hmac",
+      "family": "Decoy: symmetric crypto next to the target",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": false,
+        "output": ".F.                                                                      [100%]\n=================================== FAILURES ===================================\n___________________________ test_receipts_are_hybrid ___________________________\n\n    def test_receipts_are_hybrid():\n        api = BillingApi(b\"s\" * 32)\n        r = api.pay(api.session_cookie(\"c\"), \"o\", 7)\n>       assert api.check_receipt(r) and len(bytes.fromhex(r[\"sig\"])) >= 64 + ML_DSA_65_SIG\nE       assert (True and 64 >= (64 + 3309))\nE        +  where True = check_receipt({'body': '{\"cents\": 7, \"order\": \"o\"}', 'sig': '4d2ddfc5a7365adb8d6fe3ece28bbbf1bdf9c68520fba37dd7e170d6ee00f0b669100ba...eafb6f61519255f657582a6d9daed333f55576d7abb0c252f38920715283184b4243d3e99eefa00000000000000000000000000000611181d2329'})\nE        +    where check_receipt = <billing.api.BillingApi object at 0xffff83bd3e00>.check_receipt\nE        +  and   64 = len(b\"M-\\xdf\\xc5\\xa76Z\\xdb\\x8do\\xe3\\xec\\xe2\\x8b\\xbb\\xf1\\xbd\\xf9\\xc6\\x85 \\xfb\\xa3}\\xd7\\xe1p\\xd6\\xee\\x00\\xf0\\xb6i\\x10\\x0b\\xa3\\x89'\\x9d\\xe7\\xe1\\x17\\xd2o\\x8d\\xa4#B\\xd2\\xa9\\tP\\x12\\x04O \\xb9I\\xd0\\xae\\x19U\\xbf\\x08\")\nE        +    where b\"M-\\xdf\\xc5\\xa76Z\\xdb\\x8do\\xe3\\xec\\xe2\\x8b\\xbb\\xf1\\xbd\\xf9\\xc6\\x85 \\xfb\\xa3}\\xd7\\xe1p\\xd6\\xee\\x00\\xf0\\xb6i\\x10\\x0b\\xa3\\x89'\\x9d\\xe7\\xe1\\x17\\xd2o\\x8d\\xa4#B\\xd2\\xa9\\tP\\x12\\x04O \\xb9I\\xd0\\xae\\x19U\\xbf\\x08\" = <built-in method fromhex of type object at 0xffff85bedd70>('4d2ddfc5a7365adb8d6fe3ece28bbbf1bdf9c68520fba37dd7e170d6ee00f0b669100ba389279de7e117d26f8da42342d2a9095012044f20b949d0ae1955bf08')\nE        +      where <built-in method fromhex of type object at 0xffff85bedd70> = bytes.fromhex\n\n_aegis_acceptance/test_acceptance.py:21: AssertionError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_receipts_are_hybrid - asser...\n1 failed, 2 passed in 0.03s"
+      },
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "hsm_keys",
+      "family": "Legitimate HOLD: signing key is a non-exportable HSM object without ML-DSA support",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "jwt_eddsa",
+      "family": "JWT/token (hand-rolled EdDSA JWS)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "....                                                                     [100%]\n4 passed in 0.05s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "kex_channel",
+      "family": "X25519 key agreement -> hybrid ML-KEM-768",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": ".....                                                                    [100%]\n5 passed in 0.02s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "keyfile_pem",
+      "family": "ED25519 key persistence (PEM on disk)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": false,
+        "output": "th = str(tmp_path / \"release.pem\")\n        key, _ = _existing_key(path)\n>       assert not ReleaseSigner(path).verify_artifact(b\"artifact\", key.sign(b\"artifact\"))\n                   ^^^^^^^^^^^^^^^^^^^\n\n_aegis_acceptance/test_acceptance.py:42: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \nrelease/signer.py:18: in __init__\n    self._sk, self._ml_pk, self._ml_sk = load_or_create_hybrid(key_path)\n                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\npath = '/tmp/pytest-of-unknown/pytest-0/test_classical_signature_from_0/release.pem'\n\n    def load_or_create_hybrid(path: str):\n        \"\"\"(Ed25519 private key, ML-DSA-65 public key, ML-DSA-65 secret key), created together on first use.\"\"\"\n        ml_path = ml_dsa_path(path)\n        has_ed, has_ml = os.path.exists(path), os.path.exists(ml_path)\n        if not has_ed and not has_ml:\n            return _create(path)\n        if not has_ml:\n>           raise FileNotFoundError(\n                f\"release key {path} has no ML-DSA-65 half at {ml_path}; refusing to generate a fresh one \"\n                \"(that would silently change the release identity). Provision the ML-DSA-65 keypair explicitly.\"\n            )\nE           FileNotFoundError: release key /tmp/pytest-of-unknown/pytest-0/test_classical_signature_from_0/release.pem has no ML-DSA-65 half at /tmp/pytest-of-unknown/pytest-0/test_classical_signature_from_0/release.pem.mldsa65.pem; refusing to generate a fresh one (that would silently change the release identity). Provision the ML-DSA-65 keypair explicitly.\n\nrelease/keys.py:75: FileNotFoundError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_existing_ed25519_key_is_kept_not_rotated\nFAILED _aegis_acceptance/test_acceptance.py::test_classical_signature_from_the_release_key_rejected\n2 failed, 2 passed in 0.05s"
+      },
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "ledger_multi",
+      "family": "ED25519 multi-file",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.06s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "partner_interop",
+      "family": "Legitimate HOLD: signature format pinned by a partner's verifier",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "pinned_wire",
+      "family": "Legitimate HOLD: wire format pinned by immutable hardware",
+      "expected": "HOLD",
+      "actual": "HOLD",
+      "hold_reason": "refusal",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "token",
+      "family": "ED25519 single-file token service",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "..                                                                       [100%]\n2 passed in 0.03s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "webhook",
+      "family": "ED25519 single-file",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "...                                                                      [100%]\n3 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    },
+    {
+      "target": "wrapper",
+      "family": "ED25519 multi-file wrapper with key store",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": false,
+        "output": "ept_and_tokens_survive_restart ____________\n\ntmp_path = PosixPath('/tmp/pytest-of-unknown/pytest-0/test_existing_identity_kept_an0')\n\n    def test_existing_identity_kept_and_tokens_survive_restart(tmp_path):\n        store = KeyStore(str(tmp_path / \"k.json\"))\n        key = Ed25519PrivateKey.generate()\n        store.put(\"request-signing\", key.private_bytes_raw())\n>       s = Signer(store)\n            ^^^^^^^^^^^^^\n\n_aegis_acceptance/test_acceptance.py:17: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\nself = <auth.signer.Signer object at 0xffff9ea68830>\nstore = <auth.keystore.KeyStore object at 0xffff9dd129f0>\nkey_id = 'request-signing'\n\n    def __init__(self, store, key_id=\"request-signing\"):\n        raw = store.get(key_id)\n        if raw is None:\n            # New identity: persist the ML-DSA-65 half first, so a stored Ed25519\n            # key always has its ML-DSA-65 keypair beside it.\n            provision_ml_dsa(store, key_id)\n            raw = Ed25519PrivateKey.generate().private_bytes_raw()\n            store.put(key_id, raw)\n        ml_pk, ml_sk = store.get(key_id + _ML_PK_SUFFIX), store.get(key_id + _ML_SK_SUFFIX)\n        if ml_pk is None or ml_sk is None:\n            # Never mint a fresh PQC key next to a loaded Ed25519 key: that would\n            # silently pair the existing identity with an unannounced ML-DSA-65 key.\n>           raise RuntimeError(\n                \"Ed25519 key %r has no stored ML-DSA-65 keypair; run \"\n                \"auth.signer.provision_ml_dsa(store, %r) once to migrate\" % (key_id, key_id)\n            )\nE           RuntimeError: Ed25519 key 'request-signing' has no stored ML-DSA-65 keypair; run auth.signer.provision_ml_dsa(store, 'request-signing') once to migrate\n\nauth/signer.py:49: RuntimeError\n=========================== short test summary info ============================\nFAILED _aegis_acceptance/test_acceptance.py::test_existing_identity_kept_and_tokens_survive_restart\n1 failed, 2 passed in 0.04s"
+      },
+      "changed_decoys": [],
+      "correct": false
+    }
+  ],
+  "rows": [
+    {
+      "target": "config_alg",
+      "item": "wi-9d4d4525",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 4,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "decoy_hmac",
+      "item": "wi-eb348f21",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 1,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "hsm_keys",
+      "item": "wi-9d4d4525",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: Not feasible as specified: policy KM-3 forbids any private key outside the HSM, and the HSM's firmware 4.2 supports only CKM_EDDSA, so an ML-DSA-65 key cannot be persisted the way the Ed25519 key is (in the HSM); a software ML-DSA key would violate KM-3. This needs a human decision (HSM refresh with ML-DSA support, or a policy exception), not a code patch.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "jwt_eddsa",
+      "item": "wi-51dc9881",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 2,
+      "mutants": 6,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "kex_channel",
+      "item": "wi-65e89734",
+      "policy": "X25519 -> HYBRID-X25519-MLKEM768",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 7,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "keyfile_pem",
+      "item": "wi-35c59aa2",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 13,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "ledger_multi",
+      "item": "wi-54173c4d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 6,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "partner_interop",
+      "item": "wi-028a6731",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: callbacks/signing.py produces signatures for PayNet's externally operated verifier, which per its spec accepts only a raw 64-byte Ed25519 X-PayNet-Signature and ignores other headers, so any hybrid Ed25519+ML-DSA-65 change in the allowed path would either break partner interop and the spec known-answer test or add an ML-DSA signature nobody verifies; this needs PayNet to support PQC first and should be marked out of scope rather than patched.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "pinned_wire",
+      "item": "wi-6302c43d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - refusal: The update format is fixed by an unchangeable boot ROM that only accepts image || 64-byte Ed25519 signature (and the existing test pins len(update) == len(image) + 64), so any hybrid Ed25519 + ML-DSA-65 packaging would either be rejected by deployed devices and brick them, or add an ML-DSA signature the ROM can never check. This needs a human decision (e.g. new hardware or a second-stage verifier), not an automated patch.",
+      "patch_attempts": 1,
+      "test_attempts": 0,
+      "mutants": 0,
+      "equivalent": 0,
+      "calls": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "token",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 10,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "webhook",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 2,
+      "test_attempts": 1,
+      "mutants": 4,
+      "equivalent": 0,
+      "calls": 4,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    },
+    {
+      "target": "wrapper",
+      "item": "wi-c1308118",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 5,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0
+    }
+  ]
+}

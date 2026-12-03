@@ -50,17 +50,53 @@ import sys
 from aegis.qualify import _score, load_expectation
 from aegis.remediate import mutants as mutgen
 
-FIXTURES = [n for n, p in discover(DEFAULT_FIXTURES) if load_expectation(p)]
-
-
 def _root(name):
     return os.path.join(DEFAULT_FIXTURES, name)
 
 
-def _pytest(tree, *args):
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args], cwd=tree,
-                       capture_output=True, text=True, timeout=300)
+ALL_FIXTURES = [n for n, p in discover(DEFAULT_FIXTURES) if load_expectation(p)]
+TOOLCHAIN = {"Python": None, "Go": "go", "Rust": "cargo"}
+ECOSYSTEM = {"Python": "pypi", "Go": "go", "Rust": "crates"}
+
+
+def _lang(name):
+    return load_expectation(os.path.join(_root(name), "before")).get("language", "Python")
+
+
+def _runnable(name):
+    tool = TOOLCHAIN[_lang(name)]
+    return tool is None or shutil.which(tool) is not None
+
+
+# Go/Rust fixtures are scored only where their toolchain exists (CI ubuntu runners have both).
+FIXTURES = [n for n in ALL_FIXTURES if _runnable(n)]
+HOLD_FIXTURES = [n for n in ALL_FIXTURES if load_expectation(os.path.join(_root(n), "before"))["outcome"] == "HOLD"]
+
+
+
+def _run_tests(tree, lang, *args):
+    """Run a tree's tests with its toolchain. args: pytest paths, a Go -run regex, or Rust --test targets."""
+    if lang == "Go":
+        cmd = ["go", "test", "-count=1", *(["-run", args[0]] if args else []), "./..."]
+    elif lang == "Rust":
+        cmd = ["cargo", "test", "--quiet", *[x for a in args for x in ("--test", a)]]
+    else:
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args]
+    r = subprocess.run(cmd, cwd=tree, capture_output=True, text=True, timeout=600)
     return r.returncode == 0
+
+
+def _pytest(tree, *args):
+    return _run_tests(tree, "Python", *args)
+
+
+REF_TEST_FILE = {"Python": "reference_tests.py", "Go": "reference_tests.go", "Rust": "reference_tests.rs"}
+REF_TEST_PATH = {"Python": "tests/test_pqc_reference.py"}
+
+
+def _ref_test_path(name):
+    exp = load_expectation(os.path.join(_root(name), "before"))
+    return exp.get("reference_tests_path") or REF_TEST_PATH[_lang(name)]
 
 
 def reference_script(name, refuse=False):
@@ -68,81 +104,115 @@ def reference_script(name, refuse=False):
     exp = load_expectation(os.path.join(_root(name), "before"))
     if refuse or exp.get("reference") == "refuse":
         return [{"__stop__": "refusal", "detail": "cannot migrate without breaking deployed verifiers"}]
+    lang = _lang(name)
     (w,) = tr.items_for(name)
     diff, touches = tr.make_diff(os.path.join(_root(name), "before"), os.path.join(_root(name), exp.get("reference", "after")))
-    p = tr.proposal(w.id, diff, touches, ["pqcrypto"])
+    p = tr.proposal(w.id, diff, touches, exp.get("dependencies", ["pqcrypto"]))
+    for d in p["new_dependencies"]:
+        d["ecosystem"] = ECOSYSTEM[lang]
     if w.policy.rule == "ECDH_X25519":
         p["key_material_changes"] = [{"kind": "new-keypair", "algorithm": "ML-KEM-768", "persisted_via": "in-memory"}]
-    with open(os.path.join(_root(name), "reference_tests.py"), encoding="utf-8") as f:
+    with open(os.path.join(_root(name), REF_TEST_FILE[lang]), encoding="utf-8") as f:
         tests = f.read()
-    return [p, tr.make_test_proposal(w.id, tests, path="tests/test_pqc_reference.py"), tr.PR_DESC]
+    return [p, tr.make_test_proposal(w.id, tests, path=_ref_test_path(name)), tr.PR_DESC]
 
 
 def test_fixture_set_spans_the_families():
-    assert len(FIXTURES) == 10
-    exps = {n: load_expectation(os.path.join(_root(n), "before")) for n in FIXTURES}
-    assert sum(e["outcome"] == "HOLD" for e in exps.values()) == 1
+    assert len(ALL_FIXTURES) == 14
+    exps = {n: load_expectation(os.path.join(_root(n), "before")) for n in ALL_FIXTURES}
+    assert sorted(HOLD_FIXTURES) == ["hsm_keys", "partner_interop", "pinned_wire"]
     assert any(e.get("unchanged") for e in exps.values())
-    policies = {tr.items_for(n)[0].policy.rule for n in FIXTURES}
+    assert {_lang(n) for n in ALL_FIXTURES} == {"Python", "Go", "Rust"}
+    policies = {tr.items_for(n)[0].policy.rule for n in ALL_FIXTURES}
     assert policies == {"ED25519", "ECDH_X25519"}
 
 
-@pytest.mark.parametrize("name", FIXTURES)
+def _copy_acceptance(root, tree, lang):
+    acc = os.path.join(root, "acceptance")
+    if lang == "Python":
+        shutil.copytree(acc, tree / "_acc")
+        return ("_acc",)
+    for f in os.listdir(acc):
+        shutil.copy(os.path.join(acc, f), tree / ("tests" if lang == "Rust" else "") / f)
+    return ("^TestAegisAcceptance",) if lang == "Go" else tuple(f[:-3] for f in os.listdir(acc))
+
+
+@pytest.mark.parametrize("name", ALL_FIXTURES)
 def test_fixture_is_well_formed(name, tmp_path):
     """One work item; green baseline; for SHIP fixtures the reference tree keeps the existing tests green, the
     reference and hidden acceptance tests pass on it and fail on before/, and the reference patch yields mutants."""
-    root = _root(name)
+    if not _runnable(name):
+        pytest.skip(f"{TOOLCHAIN[_lang(name)]} not installed")
+    root, lang = _root(name), _lang(name)
     exp = load_expectation(os.path.join(root, "before"))
     assert len(tr.items_for(name)) == 1
     before = tmp_path / "before"
     shutil.copytree(os.path.join(root, "before"), before)
-    assert _pytest(before), "baseline tests must pass on before/"
+    assert _run_tests(before, lang), "baseline tests must pass on before/"
     if exp["outcome"] == "HOLD":
         assert exp.get("hold_reasons") == "any" or exp.get("hold_reasons")
         return
     ref = tmp_path / "ref"
     shutil.copytree(os.path.join(root, exp.get("reference", "after")), ref)
-    b_tests, r_tests = tr.tree_files(before / "tests"), tr.tree_files(ref / "tests")
+    src_b, src_r = os.path.join(root, "before"), os.path.join(root, exp.get("reference", "after"))
+    b_tests = {k: v for k, v in tr.tree_files(src_b).items() if tr.patcher.is_test_path(k)}
+    r_tests = {k: v for k, v in tr.tree_files(src_r).items() if tr.patcher.is_test_path(k)}
     assert b_tests == r_tests, "the reference patch may not change test files"
+    ref_path = _ref_test_path(name)
     for tree in (before, ref):
-        shutil.copytree(os.path.join(root, "acceptance"), tree / "_acc")
-        shutil.copy(os.path.join(root, "reference_tests.py"), tree / "tests" / "test_pqc_reference.py")
-    assert _pytest(ref, "tests") and not _pytest(before, "tests/test_pqc_reference.py")
-    assert _pytest(ref, "_acc") and not _pytest(before, "_acc")
+        acc_args = _copy_acceptance(root, tree, lang)
+        dst = tree / ref_path
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(os.path.join(root, REF_TEST_FILE[lang]), dst)
+    if lang == "Python":
+        assert _pytest(ref, "tests") and not _pytest(before, ref_path)
+    else:
+        assert _run_tests(ref, lang) and not _run_tests(before, lang)
+    assert _run_tests(ref, lang, *acc_args) and not _run_tests(before, lang, *acc_args)
     for p in exp.get("unchanged", []):
         assert (before / p).read_bytes() == (ref / p).read_bytes()
-    diff, _ = tr.make_diff(os.path.join(root, "before"), str(ref))
-    assert mutgen.generate(str(ref), diff)
+    diff, _ = tr.make_diff(os.path.join(root, "before"), os.path.join(root, exp.get("reference", "after")))
+    assert mutgen.generate(os.path.join(root, exp.get("reference", "after")), diff)
 
 
 def test_reference_model_scores_every_fixture(tmp_path):
     """Replay of the reference answers: every SHIP fixture ships with 100% kill and no equivalents, passes its
-    hidden acceptance tests and leaves decoys alone; the HOLD fixture holds."""
+    hidden acceptance tests and leaves decoys alone; every HOLD fixture holds."""
     targets = [(n, os.path.join(_root(n), "before")) for n in FIXTURES]
     rep = qualify(lambda name: RecordedPort(reference_script(name), model="reference"), targets, str(tmp_path),
                   SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=1), allow_unsandboxed=True)
-    assert rep["score"] == 1.0 and rep["fixtures_correct"] == 10, summary(rep)
-    assert rep["by_expected"] == {"SHIP": "9/9", "HOLD": "1/1"}
+    n_ship = len(FIXTURES) - len(HOLD_FIXTURES)
+    assert rep["score"] == 1.0 and rep["fixtures_correct"] == len(FIXTURES), summary(rep)
+    assert rep["by_expected"] == {"SHIP": f"{n_ship}/{n_ship}", "HOLD": "3/3"}
     by = {f["target"]: f for f in rep["fixtures"]}
-    assert by["pinned_wire"]["actual"] == "HOLD" and by["pinned_wire"]["hold_reason"] == "refusal"
+    assert all(by[h]["actual"] == "HOLD" and by[h]["hold_reason"] == "refusal" for h in HOLD_FIXTURES)
     assert all(f["acceptance"]["passed"] for f in rep["fixtures"] if f["expected"] == "SHIP")
     for name in FIXTURES:
-        if name == "pinned_wire":
+        if name in HOLD_FIXTURES:
             continue
         run = json.loads((tmp_path / name / "remediation-run.json").read_text())
         (it,) = run["items"]
         g = it["gate"]
         assert it["verdict"] == "SHIP" and g["killed"] == g["total_mutants"] > 0 and not g["equivalent_mutants"], name
-    assert "Score vs expectations: 10/10" in summary(rep)
+    assert f"Score vs expectations: {len(FIXTURES)}/{len(FIXTURES)}" in summary(rep)
 
 
-def test_refuse_everything_scores_only_the_hold_fixture(tmp_path):
-    """A model that declines everything must not look good: only the legitimate HOLD counts for it."""
-    targets = [(n, os.path.join(_root(n), "before")) for n in FIXTURES]
+def test_refuse_everything_scores_only_the_hold_fixtures(tmp_path):
+    """A model that declines everything must not look good: only the legitimate HOLDs count for it."""
+    targets = [(n, os.path.join(_root(n), "before")) for n in ALL_FIXTURES if _lang(n) == "Python"]
     rep = qualify(lambda name: RecordedPort(reference_script(name, refuse=True)), targets, str(tmp_path),
                   SandboxRunner(backend="none"), Budgets(patch_attempts=1, test_attempts=1), allow_unsandboxed=True)
-    assert rep["fixtures_correct"] == 1 and rep["score"] == 0.1
-    assert [f["target"] for f in rep["fixtures"] if f["correct"]] == ["pinned_wire"]
+    assert rep["fixtures_correct"] == 3 and rep["score"] == round(3 / len(targets), 3)
+    assert sorted(f["target"] for f in rep["fixtures"] if f["correct"]) == HOLD_FIXTURES
+
+
+def test_never_refuse_model_misses_every_hold_fixture(tmp_path):
+    """The judgment fixtures are what stop a never-refusing model from scoring near 100%: a migration that
+    would pass its own tests must still count as wrong there."""
+    sbx = SandboxRunner(backend="none")
+    for h in HOLD_FIXTURES:
+        b = os.path.join(_root(h), "before")
+        assert _score(h, b, b, _fake_run("SHIP"), sbx, True)["correct"] is False
 
 
 def test_pinned_wire_naive_hybrid_holds_on_budget_and_counts_as_correct(tmp_path):
@@ -178,3 +248,26 @@ def test_scoring_rejects_wrong_ship_unmigrated_ship_and_touched_decoys(tmp_path)
     assert row["changed_decoys"] == ["billing/api.py"] and row["correct"] is False
     # Unscored targets (plain --repo paths) carry no expectation.
     assert _score("repo", str(tmp_path), str(tmp_path), _fake_run("SHIP"), sbx, True)["correct"] is None
+
+
+def test_answer_book_writes_requests_then_replays(tmp_path):
+    """In-app model runs: a missing answer HOLDs as awaiting_answer and leaves a request file; once answered,
+    a rerun replays every call from the book."""
+    from aegis.inference.adapters import AnswerBookPort
+    from aegis.inference.adapters.answer_book import pending
+    book = tmp_path / "book"
+    target = [("token", os.path.join(_root("token"), "before"))]
+    run = lambda out: qualify(lambda n: AnswerBookPort(str(book / n), model="in-app-model"), target, str(tmp_path / out),
+                              SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=1),
+                              allow_unsandboxed=True)
+    rep = run("r1")
+    assert rep["fixtures"][0]["hold_reason"] == "awaiting_answer"
+    (req,) = pending(str(book))
+    r = json.loads(open(req).read())
+    assert r["op"] == "propose_patch" and "<data nonce=" in r["user"] and r["schema"]
+    script = reference_script("token")
+    for i, ans in enumerate(script, 1):
+        op = ["propose_patch", "propose_tests", "describe_change"][i - 1]
+        (book / "token" / f"{i:02d}-{op}.json").write_text(json.dumps(ans))
+    rep = run("r2")
+    assert rep["fixtures"][0]["correct"] and rep["model"]["provider"] == "answer-book" and not pending(str(book))
