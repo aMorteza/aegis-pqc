@@ -20,7 +20,7 @@ enforces it).
 ## Layout
 
 - `files/<language>/...`: what the scanner sees. The first directory is the language
-  bucket: `python`, `go`, `rust`, `typescript`, `java`, plus `config` for language-neutral
+  bucket: `python`, `go`, `rust`, `typescript`, `java`, `c`, `cpp`, `csharp`, plus `config` for language-neutral
   files (nginx, Kubernetes, PEM). Manifests sit in their ecosystem (`requirements.txt`,
   `go.mod`, `Cargo.toml`, `package.json`, `pom.xml`).
 - `labels.jsonl`: one label per line; schema in `labels.schema.json`.
@@ -71,23 +71,37 @@ Safe variants (SHA-256, AES-GCM, hybrid `X25519MLKEM768`) are labelled as negati
 
 ## Coverage (positives / hard negatives per rule and language)
 
-| rule | python | go | rust | typescript | java | config |
-|---|---|---|---|---|---|---|
-| RSA_KEYGEN | 11/7 | 13/4 | 8/3 | 6/3 | 6/6 | 1/0 |
-| ECDSA | 4/2 | 5/2 | 3/2 | 3/0 | 5/0 | - |
-| ED25519 | 5/2 | 8/2 | 7/2 | 2/1 | 3/1 | - |
-| ECDH_X25519 | 5/3 | 4/2 | 5/3 | 3/2 | 2/3 | 1/1 |
-| DSA_DH | 3/2 | 3/1 | 3/1 | 2/0 | 2/2 | - |
-| SHA1_MD5 | 5/4 | 6/3 | 6/3 | 5/2 | 3/2 | - |
-| AES_WEAK_ECB | 3/3 | 1/2 | 4/3 | 2/1 | 2/1 | - |
-| JWT_CLASSICAL | 7/3 | 4/1 | 6/1 | 10/4 | 6/1 | - |
-| TLS_CLASSICAL | 6/8 | 7/5 | 7/4 | 4/2 | 6/3 | 6/1 |
-| X509 | 6/3 | 5/1 | 2/1 | 2/1 | 5/1 | 2/0 |
+| rule | python | go | rust | typescript | java | c | cpp | csharp | config |
+|---|---|---|---|---|---|---|---|---|---|
+| RSA_KEYGEN | 11/7 | 13/4 | 8/3 | 6/3 | 6/6 | 13/6 | 4/4 | 8/7 | 1/0 |
+| ECDSA | 4/2 | 5/2 | 3/2 | 3/0 | 5/0 | 6/1 | 6/1 | 2/0 | - |
+| ED25519 | 5/2 | 8/2 | 7/2 | 2/1 | 3/1 | 4/0 | 1/0 | - | - |
+| ECDH_X25519 | 5/3 | 4/2 | 5/3 | 3/2 | 2/3 | 4/1 | - | 3/0 | 1/1 |
+| DSA_DH | 3/2 | 3/1 | 3/1 | 2/0 | 2/2 | 4/1 | - | 1/0 | - |
+| SHA1_MD5 | 5/4 | 6/3 | 6/3 | 5/2 | 3/2 | 5/4 | 4/1 | 5/2 | - |
+| AES_WEAK_ECB | 3/3 | 1/2 | 4/3 | 2/1 | 2/1 | 2/1 | - | 2/2 | - |
+| JWT_CLASSICAL | 7/3 | 4/1 | 6/1 | 10/4 | 6/1 | - | - | 5/2 | - |
+| TLS_CLASSICAL | 6/8 | 7/5 | 7/4 | 4/2 | 6/3 | 12/5 | - | 2/0 | 6/1 |
+| X509 | 6/3 | 5/1 | 2/1 | 2/1 | 5/1 | 9/0 | - | 2/1 | 2/0 |
 
-431 labels: 251 positive, 123 hard negative, 57 ignore; 23 labels are in test code.
-Positive evidence mix: 124 call, 56 import, 25 type use, 17 manifest, 15 one-hop wrapper
-call, 10 config key, 4 PEM. Negative mix: 31 unrelated word, 28 comment, 16 string, 15 safe
-variant, 13 log message, 11 identifier, 5 docstring, 4 mock.
+Hard negatives labelled `*` (any rule) are not in the table: 4 in `c`, 1 each in `python`,
+`typescript` and `csharp`.
+
+599 labels: 355 positive, 167 hard negative, 77 ignore; 23 labels are in test code.
+Positive evidence mix: 205 call, 66 import, 38 type use, 17 manifest, 15 one-hop wrapper
+call, 10 config key, 4 PEM. Negative mix: 37 comment, 32 unrelated word, 26 safe variant,
+26 identifier, 20 string, 16 log message, 6 docstring, 4 mock.
+
+The `c`, `cpp` and `csharp` buckets (an update agent on OpenSSL and libsodium, a C++ release
+signer on OpenSSL, a .NET ledger service) were written from the libraries' public APIs. They
+cover OpenSSL 3 name/fetch APIs with constant selectors, `NID_*` and `EVP_PKEY_*` selectors,
+libsodium sign/box/scalarmult (and its size helpers and symmetric `crypto_secretbox` as
+negatives), includes resolved through a repository header (`vault.c` and `verify.cc` include
+OpenSSL only via `agent.h` / `signer.h`), the C++ "most vexing parse", .NET `using` aliases,
+locals created from crypto types, HMAC-signed JWTs as a safe variant, and a non-crypto class
+named `RSA` without a crypto `using`. Lines that carry two rules (`RSA_sign(NID_sha1, ..)`,
+`case NID_sha1WithRSAEncryption:`, `SignData(.., HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1)`)
+have one label per rule.
 
 ## Bias critique and known gaps
 
@@ -114,12 +128,19 @@ Read the numbers with these limits in mind.
    bugs in the corpus.
 5. **Missing patterns:** DER/PKCS#12/JKS keystores, PEM inside Go and Java sources,
    lock files (`Cargo.lock`, `go.sum`, `package-lock.json`), Gradle, `pyproject.toml`,
-   JavaScript (`.js`, which the scanner does scan), C/C++/C#/Ruby, generated and vendored
+   JavaScript (`.js`, which the scanner does scan), Ruby, C++ libraries other than OpenSSL
+   (Botan, Crypto++), BouncyCastle for .NET, generated and vendored
    code (stage 0), reflection and dynamic `getattr` dispatch, Kotlin/Scala, and the
    Rust `ring`/`openssl` crates.
 6. **One author, one review.** Labels such as "a type annotation is a positive" or
    "`ours.exchange(peer)` is X25519 use" are judgement calls. Lines where a reasonable
-   scanner could go either way are `expected: null` (57 of them) instead of being forced.
+   scanner could go either way are `expected: null` (77 of them) instead of being forced.
+7. **The C, C++ and C# buckets were written alongside their catalog** (same author, same
+   change), so their binding-pass recall is tuned, not measured. Their positives follow
+   the rule definitions above, including where the scanner misses by design (X509 and TLS
+   are call-site-only rules in C, C++ and C#, so `#include <openssl/x509.h>`, `X509 *`
+   return types and `using System.IdentityModel.Tokens.Jwt;` are labelled positives and
+   missed). The held-out corpus has no C, C++ or C# code yet.
 
 ## Adding to the corpus
 

@@ -14,7 +14,8 @@ re-anchors, explicit key management, CI and packaging.
 - [x] versioned, expiring suppressions and baselines
 - [x] published precision/recall on a labelled corpus, checked in CI ([measurements](MEASUREMENTS.md))
 - [x] binding-aware detection (tree-sitter) for Go, Rust, Java and JS/TS, plus Python via `ast`; held-out corpus for independent numbers
-- [ ] the same for C/C++ and C#
+- [x] the same for C/C++ (OpenSSL, libsodium) and C# (.NET), and additional findings on lines that carry two rules
+- [ ] held-out coverage for C, C++ and C#
 - [x] dependency manifests, TLS configuration and PEM objects
 
 ## Then: general remediation
