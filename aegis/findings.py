@@ -520,7 +520,10 @@ def annotate(root: str, findings: list, rule_regex: dict, cache: dict | None = N
         syms = enclosing_symbols(text, language, cls)
         pq = _pq_scopes(lines, cls, syms) if cls is not None else {}
         seen: dict[tuple, int] = {}
-        for f in sorted(fs, key=lambda x: (x["line"], x["rule"], x.get("source", ""))):
+        # Findings that are new in this scanner version (`_id_late`: additional rules on a line, newly covered
+        # languages) take their ordinals after every older finding, so they can only add IDs, never shift one.
+        for f in sorted(fs, key=lambda x: (bool(x.get("_id_late")), x["line"], x["rule"], x.get("source", ""))):
+            f.pop("_id_late", None)
             ln = f["line"]
             line = lines[ln - 1] if 0 < ln <= len(lines) else f.get("snippet", "")
             row = cls[ln - 1] if cls is not None and 0 < ln <= len(cls) else None

@@ -33,7 +33,7 @@ POSITIVE_EVIDENCE = {"import", "call", "type_use", "wrapper_call",
 NEGATIVE_EVIDENCE = {"comment", "docstring", "string_literal", "log_message",
                      "identifier", "unrelated_word", "mock", "safe_variant"}
 IGNORE_EVIDENCE = {"ambiguous"}
-LANGS = {"python", "go", "rust", "typescript", "java", "config"}
+LANGS = {"python", "go", "rust", "typescript", "java", "c", "cpp", "csharp", "config"}
 REQUIRED = ("id", "path", "line", "rule_id", "expected", "evidence")
 OPTIONAL = ("end_line", "accept_rules", "context", "anchor", "note")
 DEFAULT_CORPUS = os.path.join("bench", "scanner-corpus")
