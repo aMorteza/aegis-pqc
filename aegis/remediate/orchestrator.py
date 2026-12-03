@@ -39,6 +39,7 @@ from . import eligibility as elig
 from . import mutants as mutgen
 from . import patch as patcher
 from . import rescan
+from . import rule_first
 from . import wire_contract
 from .context import ContextTooLarge, build_context
 from .workitems import ALLOWED_DEPS, WorkItem, is_test_path, policy_definition
@@ -78,6 +79,7 @@ class ItemRun:
     inference: list = field(default_factory=list)
     applied_diff: str = ""
     test_attempts: int = 0
+    patch_source: str = "model"  # "model", or "rule:<pattern id>" when a deterministic template patch was accepted
     mutants: list = field(default_factory=list)
     survivors: list = field(default_factory=list)
     gate: dict | None = None
@@ -132,11 +134,15 @@ class Orchestrator:
                  require_locked: bool = False,
                  scope: scopes.Scope | None = None, scope_override: str | None = None,
                  deps_max_resolve_bytes: int = depres.DEFAULT_RESOLVE_MAX_BYTES,
-                 deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=()):
+                 deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=(),
+                 rule_first: bool = False):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
         scope: pilot allow-list (default: aegis/scope/pilot-v2.json). scope_override: a non-empty reason lets
-        out-of-scope items proceed (never failed policy preconditions); it is logged and signed."""
+        out-of-scope items proceed (never failed policy preconditions); it is logged and signed.
+        rule_first: try the matching deterministic template patch before the model (aegis/remediate/rule_first.py).
+        Off by default here so qualification and recorded answer books keep their call order; `aegis remediate`
+        turns it on unless --no-rule-first."""
         if scope_override is not None and not scope_override.strip():
             raise ValueError("a scope override needs a non-empty reason")
         self.scope = scope or scopes.load()
@@ -149,6 +155,7 @@ class Orchestrator:
         self.require_locked = require_locked
         self.deps_max_resolve_bytes, self.deps_cache_max_bytes = deps_max_resolve_bytes, deps_cache_max_bytes
         self.egress_hosts = tuple(egress_hosts)
+        self.rule_first = rule_first
         self.deps: depres.ResolvedDeps | None = None
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
@@ -320,6 +327,10 @@ class Orchestrator:
         it.pr = inferred.value
 
     def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard=(frozenset(), {})) -> str | None:
+        if self.rule_first:
+            diff = self._rule_attempt(tree, w, it, cmd, guard)
+            if diff is not None:
+                return diff
         feedback = ""
         ex_path, ex_src = w.policy.examples[w.language]
         while it.attempts < self.budgets.patch_attempts:
@@ -338,42 +349,70 @@ class Orchestrator:
             it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
             proposal = inferred.value
             it.to("PATCH_PROPOSED")
-
-            with tempfile.TemporaryDirectory() as td:
-                scratch = os.path.join(td, "tree")
-                shutil.copytree(tree, scratch)
-                res = patcher.apply(proposal["diff"], w, proposal, scratch)
-                if not res.ok:
-                    feedback = res.feedback(); it.to("RETRY", feedback); continue
-                lost = elig.lost_findings(scratch, guard[0], guard[1]) if guard[0] else []
-                if lost:
-                    feedback = ("Your patch changed or removed code outside this work item's findings. Leave these "
-                                "lines and their enclosing functions unchanged:\n" + "\n".join(
-                                    f"- {f['id']} {f['rule']} at {f['file']}:{f['line']} in {f['symbol']}" for f in lost))
-                    it.to("RETRY", f"patch touched {len(lost)} out-of-item finding(s)"); continue
-                excluded = [] if it.eligibility and it.eligibility["scope_overridden"] else \
-                    [(p, g) for p in res.paths if (g := self.scope.excluded(p))]
-                if excluded:
-                    feedback = ("Your patch writes paths the pilot scope excludes. Do not create or edit:\n"
-                                + "\n".join(f"- {p} (scope pattern {g})" for p, g in excluded))
-                    it.to("RETRY", f"patch touched {len(excluded)} scope-excluded path(s)"); continue
-                it.to("PATCH_APPLIED", ", ".join(res.paths))
-                added, hold = self._add_dependencies(scratch, w, it, proposal, res.paths)
-                if hold:
-                    it.to("HOLD", hold); it.verdict = f"HOLD - dependency add failed: {hold}"; return None
-                r = self._run_tests(scratch, cmd)
-                if not r.passed:
-                    feedback = "Existing tests failed after applying your patch:\n" + _tail(r)
-                    it.to("RETRY", "tests failed"); continue
-                it.to("TESTS_PASS")
-                # Promote the scratch result into the working tree.
-                shutil.rmtree(tree); shutil.copytree(scratch, tree)
-            it.applied_diff = proposal["diff"] + added
-            it.to("PATCHED")
-            return it.applied_diff
+            diff, feedback, hold = self._try_patch(tree, w, it, cmd, guard, proposal)
+            if hold:
+                it.to("HOLD", hold); it.verdict = f"HOLD - dependency add failed: {hold}"; return None
+            if diff is not None:
+                return diff
         it.to("HOLD", "patch attempt budget exhausted")
         it.verdict = f"HOLD - budget: {self.budgets.patch_attempts} patch attempts failed"
         return None
+
+    def _rule_attempt(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard) -> str | None:
+        """Deterministic first (aegis/remediate/rule_first.py): a template candidate through the same guards as a
+        model patch. Never HOLDs: any failure falls back to the model with its full budget."""
+        cand = rule_first.candidate(tree, w, it.eligibility)
+        if cand is None:
+            return None
+        diff = rule_first.unified_diff(tree, cand.files)
+        if not diff:
+            return None
+        it.to("RULE_PROPOSED", cand.pattern)
+        got, feedback, hold = self._try_patch(tree, w, it, cmd, guard, rule_first.proposal(w, cand, diff))
+        if got is None:
+            it.dependency_change = None
+            it.to("RULE_FELL_BACK", (hold or feedback or "rejected")[:300])
+            return None
+        it.inference.append(rule_first.leaf(w, cand))
+        it.patch_source = f"rule:{cand.pattern}"
+        return got
+
+    def _try_patch(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard, proposal: dict):
+        """Apply one candidate (model or rule) in a scratch copy through every guard, run the existing tests, and on
+        success promote it into the tree. Returns (applied diff, None, None), (None, retry feedback, None) or
+        (None, None, dependency-HOLD reason)."""
+        with tempfile.TemporaryDirectory() as td:
+            scratch = os.path.join(td, "tree")
+            shutil.copytree(tree, scratch)
+            res = patcher.apply(proposal["diff"], w, proposal, scratch)
+            if not res.ok:
+                feedback = res.feedback(); it.to("RETRY", feedback); return None, feedback, None
+            lost = elig.lost_findings(scratch, guard[0], guard[1]) if guard[0] else []
+            if lost:
+                feedback = ("Your patch changed or removed code outside this work item's findings. Leave these "
+                            "lines and their enclosing functions unchanged:\n" + "\n".join(
+                                f"- {f['id']} {f['rule']} at {f['file']}:{f['line']} in {f['symbol']}" for f in lost))
+                it.to("RETRY", f"patch touched {len(lost)} out-of-item finding(s)"); return None, feedback, None
+            excluded = [] if it.eligibility and it.eligibility["scope_overridden"] else \
+                [(p, g) for p in res.paths if (g := self.scope.excluded(p))]
+            if excluded:
+                feedback = ("Your patch writes paths the pilot scope excludes. Do not create or edit:\n"
+                            + "\n".join(f"- {p} (scope pattern {g})" for p, g in excluded))
+                it.to("RETRY", f"patch touched {len(excluded)} scope-excluded path(s)"); return None, feedback, None
+            it.to("PATCH_APPLIED", ", ".join(res.paths))
+            added, hold = self._add_dependencies(scratch, w, it, proposal, res.paths)
+            if hold:
+                return None, None, hold
+            r = self._run_tests(scratch, cmd)
+            if not r.passed:
+                feedback = "Existing tests failed after applying your patch:\n" + _tail(r)
+                it.to("RETRY", "tests failed"); return None, feedback, None
+            it.to("TESTS_PASS")
+            # Promote the scratch result into the working tree.
+            shutil.rmtree(tree); shutil.copytree(scratch, tree)
+        it.applied_diff = proposal["diff"] + added
+        it.to("PATCHED")
+        return it.applied_diff, None, None
 
     def _add_dependencies(self, scratch: str, w: WorkItem, it: ItemRun, proposal: dict, paths) -> tuple[str, str | None]:
         """Go/Rust: add the proposal's declared dependencies that the manifest does not require yet (the model

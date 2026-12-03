@@ -88,8 +88,17 @@ Format 1.1 is format 1.0 plus two body fields and one leaf type. It is produced 
 **Leaves**, in order: findings, plan steps, then one `canonical_json(record)` per model call. Each record is:
 
 ```
-{op, work_item, provider, model_requested, model_answered, schema_id, prompt_sha3, response_sha3, redactions}
+{op, work_item, provider, model_requested, model_answered, schema_id, prompt_sha3, response_sha3, redactions
+ [, endpoint_host]}
 ```
+
+- `endpoint_host`: present only when the adapter called a network endpoint. It is the hostname alone (lower-case;
+  no scheme, credentials, port, path or query), e.g. `api.anthropic.com`, a Bedrock/Vertex/Foundry regional host,
+  or a partner proxy. Recorded and answer-book runs omit it, so their records are unchanged.
+- A patch produced by a deterministic template (`aegis remediate` tries one first; see
+  `aegis/remediate/rule_first.py`) is recorded in the same list with `provider: "rule:<pattern id>"`,
+  `prompt_sha3: null` and `response_sha3` = SHA3-256 over the template candidate's sorted `path \0 content \0`
+  pairs. The model still writes the differential tests, so those calls follow as normal records.
 
 **Inference records are informative.** They are integrity-protected by the Merkle root and the signature, but a verifier must not derive a verdict from them.
 

@@ -54,11 +54,15 @@ class InferenceMeta:
     usage: dict = field(default_factory=dict)
     latency_ms: int = 0
     redactions: int = 0
+    endpoint_host: str | None = None  # hostname only (never scheme, path, query or credentials); None = no network
 
     def leaf(self, work_item: str) -> dict:
-        """The evidence-bundle `inference` leaf (spec §7). Informative only."""
+        """The evidence-bundle `inference` leaf (spec §7). Informative only. `endpoint_host` is included only when
+        the adapter called a network endpoint, so recorded and answer-book leaves are unchanged."""
         d = dataclasses.asdict(self)
         d.pop("usage"); d.pop("latency_ms")
+        if d.get("endpoint_host") is None:
+            d.pop("endpoint_host", None)
         return {"work_item": work_item, **d}
 
 
@@ -197,6 +201,16 @@ class InferencePort(Protocol):
     def describe_change(self, req: PRRequest) -> Inferred[dict]: ...
 
 
+def safe_host(value) -> str | None:
+    """Hostname only, lower-cased: drops scheme, userinfo (credentials), port, path, query and fragment."""
+    if not value:
+        return None
+    from urllib.parse import urlsplit
+    v = str(value)
+    host = urlsplit(v if "://" in v else "//" + v).hostname
+    return host.lower() if host else None
+
+
 class BasePort:
     """Shared request rendering, hashing, validation and error mapping.
     Adapters implement describe() and _complete()."""
@@ -204,6 +218,10 @@ class BasePort:
 
     def describe(self) -> ModelDescriptor:  # pragma: no cover - abstract
         raise NotImplementedError
+
+    def endpoint_host(self) -> str | None:
+        """Adapters that call a network endpoint return its host or URL; recorded/answer-book ports return None."""
+        return None
 
     def _complete(self, op: str, system: str, user: str, schema_id: str, schema: dict, effort: str) -> RawCompletion:
         raise NotImplementedError  # pragma: no cover
@@ -235,7 +253,7 @@ class BasePort:
                              model_answered=raw.model_answered or d.model_requested, schema_id=schema_id,
                              prompt_sha3=prompt_sha3, response_sha3=_sha3(raw.text.encode()),
                              usage=raw.usage, latency_ms=int((time.monotonic() - t0) * 1000),
-                             redactions=redactions)
+                             redactions=redactions, endpoint_host=safe_host(self.endpoint_host()))
         if raw.stop == "refusal":
             raise PortError("refusal", raw.detail or "model declined", meta)
         if raw.stop == "max_tokens":
