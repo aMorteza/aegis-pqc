@@ -34,6 +34,10 @@ EVIDENCE = {
     "call_argument": "the match is in a string literal passed to a call (an algorithm selector such as "
                      "KeyFactory.getInstance(\"Ed25519\") or algorithm=\"RS256\"), not to a log/print/error call, "
                      "or in the module path of an import statement",
+    "manifest_dependency": "a dependency manifest declares a package whose purpose is this primitive (aegis/noncode.py)",
+    "code_corroborated": "a confirmed code finding of the same rule exists in the manifest's language",
+    "pem_parsed": "a PEM certificate or key, parsed to name its key algorithm (header only when unparseable)",
+    "config_key": "a TLS configuration directive (nginx/Apache, HAProxy, Envoy, Kubernetes Ingress)",
 }
 # Context flags (classification, never a reason to drop a finding from the inventory).
 FLAGS = {
@@ -46,6 +50,8 @@ FLAGS = {
                       "ML-KEM/ML-DSA (or names a hybrid construction such as mlkem768x25519): already hybrid",
     "wire_identifier": "a matched string literal is a protocol or algorithm identifier (SSH key type or KEX name, "
                        "JOSE crv/alg value); rewriting it breaks interoperability",
+    "non_code": "dependency manifest, TLS configuration or PEM object: inventoried and ranked, never a remediation "
+                "target (migrated through code and deployment changes)",
 }
 
 # Confidence (scanner P0 item 4): a published, reproducible points table over the evidence, capped at 1.0. A
@@ -58,6 +64,10 @@ CONFIDENCE_POINTS = {
     "call_argument": 0.4,
     "import_resolved": 0.3,
     "ast_call_resolved": 0.2,
+    "manifest_dependency": 0.5,
+    "code_corroborated": 0.3,
+    "pem_parsed": 0.9,
+    "config_key": 0.8,
 }
 CONFIDENCE_THRESHOLD = 0.8
 
@@ -487,6 +497,8 @@ def annotate(root: str, findings: list, rule_regex: dict, cache: dict | None = N
     from .rules import LANGUAGES
     by_file: dict[str, list] = {}
     for f in findings:
+        if f.get("source") in ("manifest", "config", "pem"):
+            continue  # annotated by aegis/noncode.annotate_non_code
         by_file.setdefault(f["file"], []).append(f)
     for rel, fs in by_file.items():
         language = fs[0].get("language") or LANGUAGES.get(os.path.splitext(rel)[1].lower(), "")

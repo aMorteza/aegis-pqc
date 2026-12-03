@@ -5,6 +5,7 @@
       "java/src/main/java/com/example/settle/VaultCipher.java#AES_WEAK_ECB.call.1",
       "python/app/storage_cipher.py#AES_WEAK_ECB.call.1",
       "python/app/storage_cipher.py#AES_WEAK_ECB.call.3",
+      "rust/Cargo.toml#AES_WEAK_ECB.manifest_dependency.1",
       "typescript/src/cipher.ts#AES_WEAK_ECB.call.1"
     ],
     "DSA_DH": [
@@ -12,11 +13,13 @@
       "typescript/src/keys.ts#DSA_DH.call.1"
     ],
     "ECDH_X25519": [
+      "config/nginx.conf#ECDH_X25519.config_key.1",
       "go/internal/keys/keys.go#ECDH_X25519.call.1",
       "go/internal/keys/keys.go#ECDH_X25519.call.2",
       "java/src/main/java/com/example/settle/Keys.java#ECDH_X25519.call.1",
       "python/app/identity.py#ECDH_X25519.import.1",
       "python/app/keys.py#ECDH_X25519.import.1",
+      "rust/Cargo.toml#ECDH_X25519.manifest_dependency.1",
       "rust/src/keys.rs#ECDH_X25519.import.1",
       "typescript/src/keys.ts#ECDH_X25519.call.3"
     ],
@@ -30,6 +33,8 @@
       "java/src/main/java/com/example/settle/Keys.java#ECDSA.call.3",
       "python/app/keys.py#ECDSA.call.1",
       "python/app/keys.py#ECDSA.call.2",
+      "python/requirements.txt#ECDSA.manifest_dependency.1",
+      "rust/Cargo.toml#ECDSA.manifest_dependency.1",
       "rust/src/keys.rs#ECDSA.import.1",
       "rust/src/keys.rs#ECDSA.type_use.1"
     ],
@@ -49,22 +54,29 @@
       "python/app/identity.py#ED25519.import.1",
       "python/app/keys.py#ED25519.call.1",
       "python/app/keys.py#ED25519.import.1",
+      "rust/Cargo.toml#ED25519.manifest_dependency.1",
       "rust/src/keys.rs#ED25519.import.1",
       "rust/tests/keys_test.rs#ED25519.import.1",
       "typescript/src/identity.ts#ED25519.call.1",
       "typescript/src/keys.ts#ED25519.call.1"
     ],
     "JWT_CLASSICAL": [
+      "go/go.mod#JWT_CLASSICAL.manifest_dependency.1",
       "go/internal/token/token.go#JWT_CLASSICAL.call.1",
       "go/internal/token/token.go#JWT_CLASSICAL.call.2",
+      "java/pom.xml#JWT_CLASSICAL.manifest_dependency.1",
       "java/src/main/java/com/example/settle/Tokens.java#JWT_CLASSICAL.call.1",
       "java/src/main/java/com/example/settle/Tokens.java#JWT_CLASSICAL.import.1",
       "java/src/main/java/com/example/settle/Tokens.java#JWT_CLASSICAL.import.2",
       "python/app/tokens.py#JWT_CLASSICAL.call.1",
       "python/app/tokens.py#JWT_CLASSICAL.call.2",
+      "python/requirements.txt#JWT_CLASSICAL.manifest_dependency.1",
+      "rust/Cargo.toml#JWT_CLASSICAL.manifest_dependency.1",
       "rust/src/token.rs#JWT_CLASSICAL.call.2",
       "rust/src/token.rs#JWT_CLASSICAL.call.3",
       "rust/src/token.rs#JWT_CLASSICAL.import.1",
+      "typescript/package.json#JWT_CLASSICAL.manifest_dependency.1",
+      "typescript/package.json#JWT_CLASSICAL.manifest_dependency.2",
       "typescript/src/__tests__/token.test.ts#JWT_CLASSICAL.import.1",
       "typescript/src/token.ts#JWT_CLASSICAL.call.1",
       "typescript/src/token.ts#JWT_CLASSICAL.call.2",
@@ -73,10 +85,13 @@
       "typescript/src/token.ts#JWT_CLASSICAL.import.1"
     ],
     "RSA_KEYGEN": [
+      "config/keys/release-signing.pub.pem#RSA_KEYGEN.pem_parsed.1",
       "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.call.1",
       "java/src/main/java/com/example/settle/Keys.java#RSA_KEYGEN.call.4",
       "python/app/keys.py#RSA_KEYGEN.call.1",
+      "python/requirements.txt#RSA_KEYGEN.manifest_dependency.1",
       "python/tests/test_keys.py#RSA_KEYGEN.call.1",
+      "rust/Cargo.toml#RSA_KEYGEN.manifest_dependency.1",
       "rust/src/keys.rs#RSA_KEYGEN.import.1",
       "rust/src/signer.rs#RSA_KEYGEN.import.1",
       "typescript/src/keys.ts#RSA_KEYGEN.call.1",
@@ -86,9 +101,16 @@
       "java/src/main/java/com/example/settle/Hashing.java#SHA1_MD5.call.1",
       "python/app/hashing.py#SHA1_MD5.call.1",
       "python/app/hashing.py#SHA1_MD5.call.2",
-      "python/app/legacy.py#SHA1_MD5.call.1"
+      "python/app/legacy.py#SHA1_MD5.call.1",
+      "rust/Cargo.toml#SHA1_MD5.manifest_dependency.1",
+      "rust/Cargo.toml#SHA1_MD5.manifest_dependency.2"
     ],
     "TLS_CLASSICAL": [
+      "config/k8s-ingress.yaml#TLS_CLASSICAL.config_key.1",
+      "config/k8s-ingress.yaml#TLS_CLASSICAL.config_key.2",
+      "config/nginx.conf#TLS_CLASSICAL.config_key.2",
+      "config/nginx.conf#TLS_CLASSICAL.config_key.3",
+      "config/nginx.conf#TLS_CLASSICAL.config_key.4",
       "go/internal/tlsx/server.go#TLS_CLASSICAL.call.1",
       "go/internal/tlsx/server.go#TLS_CLASSICAL.call.2",
       "go/internal/tlsx/server.go#TLS_CLASSICAL.call.3",
@@ -99,6 +121,7 @@
       "java/src/main/java/com/example/settle/TlsConfig.java#TLS_CLASSICAL.call.1",
       "python/app/net.py#TLS_CLASSICAL.call.2",
       "python/app/net.py#TLS_CLASSICAL.type_use.1",
+      "rust/Cargo.toml#TLS_CLASSICAL.manifest_dependency.1",
       "rust/src/tls.rs#TLS_CLASSICAL.import.1",
       "rust/src/tls.rs#TLS_CLASSICAL.import.2",
       "typescript/src/tls.ts#TLS_CLASSICAL.call.1",
@@ -106,6 +129,8 @@
       "typescript/src/tls.ts#TLS_CLASSICAL.import.2"
     ],
     "X509": [
+      "config/certs/client-ec.crt#X509.pem_parsed.1",
+      "config/certs/server-rsa.crt#X509.pem_parsed.1",
       "go/internal/tlsx/server.go#X509.call.1",
       "go/internal/tlsx/server.go#X509.call.3",
       "go/internal/tlsx/server.go#X509.import.1",
@@ -117,6 +142,8 @@
       "python/app/net.py#X509.import.1",
       "python/app/pinning.py#X509.call.1",
       "python/app/pinning.py#X509.import.1",
+      "python/app/pinning.py#X509.pem_parsed.1",
+      "rust/Cargo.toml#X509.manifest_dependency.1",
       "rust/src/tls.rs#X509.call.1",
       "typescript/src/tls.ts#X509.call.1",
       "typescript/src/tls.ts#X509.import.1"
@@ -897,70 +924,10 @@
   "label_count": 431,
   "missed": [
     {
-      "evidence": "pem_parsed",
-      "label": "config/certs/client-ec.crt#X509.pem_parsed.1",
-      "rule_id": "X509",
-      "snippet": "-----BEGIN CERTIFICATE-----"
-    },
-    {
-      "evidence": "pem_parsed",
-      "label": "config/certs/server-rsa.crt#X509.pem_parsed.1",
-      "rule_id": "X509",
-      "snippet": "-----BEGIN CERTIFICATE-----"
-    },
-    {
-      "evidence": "config_key",
-      "label": "config/k8s-ingress.yaml#TLS_CLASSICAL.config_key.1",
-      "rule_id": "TLS_CLASSICAL",
-      "snippet": "nginx.ingress.kubernetes.io/ssl-redirect: \"true\""
-    },
-    {
-      "evidence": "config_key",
-      "label": "config/k8s-ingress.yaml#TLS_CLASSICAL.config_key.2",
-      "rule_id": "TLS_CLASSICAL",
-      "snippet": "tls:"
-    },
-    {
-      "evidence": "pem_parsed",
-      "label": "config/keys/release-signing.pub.pem#RSA_KEYGEN.pem_parsed.1",
-      "rule_id": "RSA_KEYGEN",
-      "snippet": "-----BEGIN PUBLIC KEY-----"
-    },
-    {
-      "evidence": "config_key",
-      "label": "config/nginx.conf#ECDH_X25519.config_key.1",
-      "rule_id": "ECDH_X25519",
-      "snippet": "ssl_ecdh_curve X25519:prime256v1;"
-    },
-    {
       "evidence": "config_key",
       "label": "config/nginx.conf#TLS_CLASSICAL.config_key.1",
       "rule_id": "TLS_CLASSICAL",
       "snippet": "listen 443 ssl;"
-    },
-    {
-      "evidence": "config_key",
-      "label": "config/nginx.conf#TLS_CLASSICAL.config_key.2",
-      "rule_id": "TLS_CLASSICAL",
-      "snippet": "ssl_certificate     /etc/nginx/certs/server-rsa.crt;"
-    },
-    {
-      "evidence": "config_key",
-      "label": "config/nginx.conf#TLS_CLASSICAL.config_key.3",
-      "rule_id": "TLS_CLASSICAL",
-      "snippet": "ssl_certificate_key /etc/nginx/certs/server-rsa.key;"
-    },
-    {
-      "evidence": "config_key",
-      "label": "config/nginx.conf#TLS_CLASSICAL.config_key.4",
-      "rule_id": "TLS_CLASSICAL",
-      "snippet": "ssl_protocols TLSv1.2 TLSv1.3;"
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "go/go.mod#JWT_CLASSICAL.manifest_dependency.1",
-      "rule_id": "JWT_CLASSICAL",
-      "snippet": "github.com/golang-jwt/jwt/v5 v5.2.1"
     },
     {
       "evidence": "call",
@@ -1123,12 +1090,6 @@
       "label": "go/internal/vault/vault.go#AES_WEAK_ECB.call.1",
       "rule_id": "AES_WEAK_ECB",
       "snippet": "block.Encrypt(dst[i:i+aes.BlockSize], src[i:i+aes.BlockSize])"
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "java/pom.xml#JWT_CLASSICAL.manifest_dependency.1",
-      "rule_id": "JWT_CLASSICAL",
-      "snippet": "<artifactId>jjwt-api</artifactId>"
     },
     {
       "evidence": "call",
@@ -1365,12 +1326,6 @@
       "snippet": "import ssl"
     },
     {
-      "evidence": "pem_parsed",
-      "label": "python/app/pinning.py#X509.pem_parsed.1",
-      "rule_id": "X509",
-      "snippet": "-----BEGIN CERTIFICATE-----"
-    },
-    {
       "evidence": "call",
       "label": "python/app/storage_cipher.py#AES_WEAK_ECB.call.2",
       "rule_id": "AES_WEAK_ECB",
@@ -1419,24 +1374,6 @@
       "snippet": "return sign_blob(key, artifact)"
     },
     {
-      "evidence": "manifest_dependency",
-      "label": "python/requirements.txt#ECDSA.manifest_dependency.1",
-      "rule_id": "ECDSA",
-      "snippet": "ecdsa==0.19.0"
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "python/requirements.txt#JWT_CLASSICAL.manifest_dependency.1",
-      "rule_id": "JWT_CLASSICAL",
-      "snippet": "PyJWT[crypto]==2.9.0"
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "python/requirements.txt#RSA_KEYGEN.manifest_dependency.1",
-      "rule_id": "RSA_KEYGEN",
-      "snippet": "rsa==4.9"
-    },
-    {
       "evidence": "import",
       "label": "python/tests/test_keys.py#RSA_KEYGEN.import.1",
       "rule_id": "RSA_KEYGEN",
@@ -1447,66 +1384,6 @@
       "label": "python/tests/test_keys.py#RSA_KEYGEN.wrapper_call.1",
       "rule_id": "RSA_KEYGEN",
       "snippet": "assert keys.sign_blob(key, b\"payload\")"
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#AES_WEAK_ECB.manifest_dependency.1",
-      "rule_id": "AES_WEAK_ECB",
-      "snippet": "ecb = \"0.1\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#ECDH_X25519.manifest_dependency.1",
-      "rule_id": "ECDH_X25519",
-      "snippet": "x25519-dalek = \"2\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#ECDSA.manifest_dependency.1",
-      "rule_id": "ECDSA",
-      "snippet": "p256 = { version = \"0.13\", features = [\"ecdsa\"] }"
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#ED25519.manifest_dependency.1",
-      "rule_id": "ED25519",
-      "snippet": "ed25519-dalek = \"2\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#JWT_CLASSICAL.manifest_dependency.1",
-      "rule_id": "JWT_CLASSICAL",
-      "snippet": "jsonwebtoken = \"9\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#RSA_KEYGEN.manifest_dependency.1",
-      "rule_id": "RSA_KEYGEN",
-      "snippet": "rsa = \"0.9\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#SHA1_MD5.manifest_dependency.1",
-      "rule_id": "SHA1_MD5",
-      "snippet": "md-5 = \"0.10\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#SHA1_MD5.manifest_dependency.2",
-      "rule_id": "SHA1_MD5",
-      "snippet": "sha1 = \"0.10\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#TLS_CLASSICAL.manifest_dependency.1",
-      "rule_id": "TLS_CLASSICAL",
-      "snippet": "rustls = \"0.23\""
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "rust/Cargo.toml#X509.manifest_dependency.1",
-      "rule_id": "X509",
-      "snippet": "x509-parser = \"0.16\""
     },
     {
       "evidence": "call",
@@ -1677,18 +1554,6 @@
       "snippet": "let sk = SigningKey::from_bytes(&[7u8; 32]);"
     },
     {
-      "evidence": "manifest_dependency",
-      "label": "typescript/package.json#JWT_CLASSICAL.manifest_dependency.1",
-      "rule_id": "JWT_CLASSICAL",
-      "snippet": "\"jsonwebtoken\": \"^9.0.2\","
-    },
-    {
-      "evidence": "manifest_dependency",
-      "label": "typescript/package.json#JWT_CLASSICAL.manifest_dependency.2",
-      "rule_id": "JWT_CLASSICAL",
-      "snippet": "\"jose\": \"^5.9.6\","
-    },
-    {
       "evidence": "call",
       "label": "typescript/src/aliases.ts#RSA_KEYGEN.call.1",
       "rule_id": "RSA_KEYGEN",
@@ -1806,15 +1671,15 @@
   "overall": {
     "dropped": 0,
     "duplicates": 2,
-    "findings": 195,
-    "fn": 151,
+    "findings": 222,
+    "fn": 124,
     "fp": 95,
     "ignored": 6,
     "negatives_labelled": 123,
     "positives": 251,
-    "precision": 0.5128,
-    "recall": 0.3984,
-    "tp": 100
+    "precision": 0.5721,
+    "recall": 0.506,
+    "tp": 127
   },
   "per_evidence": {
     "call": {
@@ -1829,14 +1694,14 @@
       "tp": 0
     },
     "config_key": {
-      "detected": 0,
+      "detected": 6,
       "duplicates": 0,
       "findings": 0,
-      "fn": 10,
+      "fn": 4,
       "fp": 0,
       "positives": 10,
       "precision": null,
-      "recall": 0.0,
+      "recall": 0.6,
       "tp": 0
     },
     "import": {
@@ -1851,25 +1716,25 @@
       "tp": 0
     },
     "manifest_dependency": {
-      "detected": 0,
+      "detected": 17,
       "duplicates": 0,
       "findings": 0,
-      "fn": 17,
+      "fn": 0,
       "fp": 0,
       "positives": 17,
       "precision": null,
-      "recall": 0.0,
+      "recall": 1.0,
       "tp": 0
     },
     "pem_parsed": {
-      "detected": 0,
+      "detected": 4,
       "duplicates": 0,
       "findings": 0,
-      "fn": 4,
+      "fn": 0,
       "fp": 0,
       "positives": 4,
       "precision": null,
-      "recall": 0.0,
+      "recall": 1.0,
       "tp": 0
     },
     "type_use": {
@@ -1897,83 +1762,83 @@
   },
   "per_language": {
     "config": {
-      "detected": 0,
+      "detected": 9,
       "duplicates": 0,
-      "findings": 0,
-      "fn": 10,
+      "findings": 9,
+      "fn": 1,
       "fp": 0,
       "positives": 10,
-      "precision": null,
-      "recall": 0.0,
-      "tp": 0
+      "precision": 1.0,
+      "recall": 0.9,
+      "tp": 9
     },
     "go": {
-      "detected": 28,
+      "detected": 29,
       "duplicates": 0,
-      "findings": 45,
-      "fn": 28,
+      "findings": 46,
+      "fn": 27,
       "fp": 17,
       "positives": 56,
-      "precision": 0.6222,
-      "recall": 0.5,
-      "tp": 28
+      "precision": 0.6304,
+      "recall": 0.5179,
+      "tp": 29
     },
     "java": {
-      "detected": 18,
+      "detected": 19,
       "duplicates": 0,
-      "findings": 36,
-      "fn": 22,
+      "findings": 37,
+      "fn": 21,
       "fp": 18,
       "positives": 40,
-      "precision": 0.5,
-      "recall": 0.45,
-      "tp": 18
+      "precision": 0.5135,
+      "recall": 0.475,
+      "tp": 19
     },
     "python": {
-      "detected": 23,
+      "detected": 27,
       "duplicates": 0,
-      "findings": 53,
-      "fn": 32,
+      "findings": 57,
+      "fn": 28,
       "fp": 30,
       "positives": 55,
-      "precision": 0.434,
-      "recall": 0.4182,
-      "tp": 23
+      "precision": 0.4737,
+      "recall": 0.4909,
+      "tp": 27
     },
     "rust": {
-      "detected": 13,
+      "detected": 23,
       "duplicates": 0,
-      "findings": 29,
-      "fn": 38,
+      "findings": 39,
+      "fn": 28,
       "fp": 16,
       "positives": 51,
-      "precision": 0.4483,
-      "recall": 0.2549,
-      "tp": 13
+      "precision": 0.5897,
+      "recall": 0.451,
+      "tp": 23
     },
     "typescript": {
-      "detected": 18,
+      "detected": 20,
       "duplicates": 0,
-      "findings": 32,
-      "fn": 21,
+      "findings": 34,
+      "fn": 19,
       "fp": 14,
       "positives": 39,
-      "precision": 0.5625,
-      "recall": 0.4615,
-      "tp": 18
+      "precision": 0.5882,
+      "recall": 0.5128,
+      "tp": 20
     }
   },
   "per_rule": {
     "AES_WEAK_ECB": {
-      "detected": 4,
+      "detected": 5,
       "duplicates": 0,
-      "findings": 6,
-      "fn": 8,
+      "findings": 7,
+      "fn": 7,
       "fp": 2,
       "positives": 12,
-      "precision": 0.6667,
-      "recall": 0.3333,
-      "tp": 4
+      "precision": 0.7143,
+      "recall": 0.4167,
+      "tp": 5
     },
     "DSA_DH": {
       "detected": 2,
@@ -1987,92 +1852,92 @@
       "tp": 2
     },
     "ECDH_X25519": {
-      "detected": 7,
-      "duplicates": 0,
-      "findings": 16,
-      "fn": 13,
-      "fp": 9,
-      "positives": 20,
-      "precision": 0.4375,
-      "recall": 0.35,
-      "tp": 7
-    },
-    "ECDSA": {
-      "detected": 11,
+      "detected": 9,
       "duplicates": 0,
       "findings": 18,
-      "fn": 9,
-      "fp": 7,
+      "fn": 11,
+      "fp": 9,
       "positives": 20,
-      "precision": 0.6111,
-      "recall": 0.55,
-      "tp": 11
+      "precision": 0.5,
+      "recall": 0.45,
+      "tp": 9
     },
-    "ED25519": {
-      "detected": 19,
-      "duplicates": 0,
-      "findings": 27,
-      "fn": 6,
-      "fp": 8,
-      "positives": 25,
-      "precision": 0.7037,
-      "recall": 0.76,
-      "tp": 19
-    },
-    "JWT_CLASSICAL": {
-      "detected": 16,
-      "duplicates": 0,
-      "findings": 26,
-      "fn": 17,
-      "fp": 10,
-      "positives": 33,
-      "precision": 0.6154,
-      "recall": 0.4848,
-      "tp": 16
-    },
-    "RSA_KEYGEN": {
-      "detected": 8,
-      "duplicates": 0,
-      "findings": 30,
-      "fn": 37,
-      "fp": 22,
-      "positives": 45,
-      "precision": 0.2667,
-      "recall": 0.1778,
-      "tp": 8
-    },
-    "SHA1_MD5": {
-      "detected": 4,
-      "duplicates": 0,
-      "findings": 9,
-      "fn": 21,
-      "fp": 5,
-      "positives": 25,
-      "precision": 0.4444,
-      "recall": 0.16,
-      "tp": 4
-    },
-    "TLS_CLASSICAL": {
-      "detected": 15,
-      "duplicates": 2,
-      "findings": 35,
-      "fn": 21,
-      "fp": 20,
-      "positives": 36,
-      "precision": 0.4286,
-      "recall": 0.4167,
-      "tp": 15
-    },
-    "X509": {
-      "detected": 14,
+    "ECDSA": {
+      "detected": 13,
       "duplicates": 0,
       "findings": 20,
-      "fn": 8,
+      "fn": 7,
+      "fp": 7,
+      "positives": 20,
+      "precision": 0.65,
+      "recall": 0.65,
+      "tp": 13
+    },
+    "ED25519": {
+      "detected": 20,
+      "duplicates": 0,
+      "findings": 28,
+      "fn": 5,
+      "fp": 8,
+      "positives": 25,
+      "precision": 0.7143,
+      "recall": 0.8,
+      "tp": 20
+    },
+    "JWT_CLASSICAL": {
+      "detected": 22,
+      "duplicates": 0,
+      "findings": 32,
+      "fn": 11,
+      "fp": 10,
+      "positives": 33,
+      "precision": 0.6875,
+      "recall": 0.6667,
+      "tp": 22
+    },
+    "RSA_KEYGEN": {
+      "detected": 11,
+      "duplicates": 0,
+      "findings": 33,
+      "fn": 34,
+      "fp": 22,
+      "positives": 45,
+      "precision": 0.3333,
+      "recall": 0.2444,
+      "tp": 11
+    },
+    "SHA1_MD5": {
+      "detected": 6,
+      "duplicates": 0,
+      "findings": 11,
+      "fn": 19,
+      "fp": 5,
+      "positives": 25,
+      "precision": 0.5455,
+      "recall": 0.24,
+      "tp": 6
+    },
+    "TLS_CLASSICAL": {
+      "detected": 21,
+      "duplicates": 2,
+      "findings": 41,
+      "fn": 15,
+      "fp": 20,
+      "positives": 36,
+      "precision": 0.5122,
+      "recall": 0.5833,
+      "tp": 21
+    },
+    "X509": {
+      "detected": 18,
+      "duplicates": 0,
+      "findings": 24,
+      "fn": 4,
       "fp": 6,
       "positives": 22,
-      "precision": 0.7,
-      "recall": 0.6364,
-      "tp": 14
+      "precision": 0.75,
+      "recall": 0.8182,
+      "tp": 18
     }
   },
   "scanner": "aegis.scanner:scan_path",

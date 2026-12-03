@@ -8,8 +8,8 @@
 
 | View | Findings | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|---|
-| inventory | 195 | 100 | 95 | 151 | 0.51 | 0.40 |
-| confirmed | 115 | 99 | 16 | 152 | 0.86 | 0.39 |
+| inventory | 222 | 127 | 95 | 124 | 0.57 | 0.51 |
+| confirmed | 138 | 122 | 16 | 129 | 0.88 | 0.49 |
 
 Per rule, confirmed view:
 
@@ -17,14 +17,14 @@ Per rule, confirmed view:
 |---|---|---|---|---|---|---|
 | AES_WEAK_ECB | 5 | 4 | 1 | 8 | 0.80 | 0.33 |
 | DSA_DH | 2 | 2 | 0 | 11 | 1.00 | 0.15 |
-| ECDH_X25519 | 7 | 7 | 0 | 13 | 1.00 | 0.35 |
-| ECDSA | 11 | 11 | 0 | 9 | 1.00 | 0.55 |
-| ED25519 | 22 | 18 | 4 | 7 | 0.82 | 0.72 |
-| JWT_CLASSICAL | 19 | 16 | 3 | 17 | 0.84 | 0.48 |
-| RSA_KEYGEN | 9 | 8 | 1 | 37 | 0.89 | 0.18 |
+| ECDH_X25519 | 9 | 9 | 0 | 11 | 1.00 | 0.45 |
+| ECDSA | 13 | 13 | 0 | 7 | 1.00 | 0.65 |
+| ED25519 | 23 | 19 | 4 | 6 | 0.83 | 0.76 |
+| JWT_CLASSICAL | 25 | 22 | 3 | 11 | 0.88 | 0.67 |
+| RSA_KEYGEN | 11 | 10 | 1 | 35 | 0.91 | 0.22 |
 | SHA1_MD5 | 4 | 4 | 0 | 21 | 1.00 | 0.16 |
-| TLS_CLASSICAL | 21 | 15 | 6 | 21 | 0.71 | 0.42 |
-| X509 | 15 | 14 | 1 | 8 | 0.93 | 0.64 |
+| TLS_CLASSICAL | 27 | 21 | 6 | 15 | 0.78 | 0.58 |
+| X509 | 19 | 18 | 1 | 4 | 0.95 | 0.82 |
 
 ## Remediation: reference replay over the qualification fixtures
 
