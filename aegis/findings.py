@@ -296,8 +296,11 @@ def finding_id(rule_id: str, path: str, symbol: str, text: str, ordinal: int = 0
 def is_test_path(path: str) -> bool:
     parts = path.replace("\\", "/").split("/")
     name = parts[-1]
-    return ("tests" in parts[:-1] or "test" in parts[:-1] or name.startswith("test_")
-            or name.endswith(("_test.py", "_test.go")))
+    # Directory conventions: tests/, test/ (incl. Java src/test/), Go testdata/ (ignored by the go tool),
+    # JS __tests__/; file conventions: test_*.py, *_test.py, *_test.go, *.test.* / *.spec.* (JS/TS).
+    return (bool({"tests", "test", "testdata", "__tests__"} & set(parts[:-1])) or name.startswith("test_")
+            or name.endswith(("_test.py", "_test.go"))
+            or re.search(r"\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$", name) is not None)
 
 
 # ------------------------------------------------------------------ lexing: per-char class c(ode) #(comment) s(tring)

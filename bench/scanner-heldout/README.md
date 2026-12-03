@@ -84,3 +84,9 @@ call, 4 PEM. Negative evidence: 50 safe variant, 30 comment, 26 identifier, 19 m
   positives, because they are still inventory items.
 - Multi-line struct or builder calls carry one label with an `end_line` span. Hand-rolled ECB
   loops are labelled on the loop header, with the span running through the per-block call.
+
+## Rule for developers
+
+Read only the aggregate numbers from this corpus (`tools/measure.py`, `bench-scanner --corpus bench/scanner-heldout`).
+Never inspect its individual misses or false positives while tuning a detector: once you do, it is no longer held out.
+Tune against `bench/scanner-corpus`; if this corpus is ever used for tuning, replace it with a new independent one.

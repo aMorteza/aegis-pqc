@@ -35,7 +35,7 @@ def scanner_numbers() -> dict:
         out["heldout"] = {}
         for view, spec in (("inventory", "aegis.scanner:scan_path"), ("confirmed", "aegis.scanner:scan_confirmed")):
             h = bench(held, spec)
-            out["heldout"][view] = {k: h["overall"][k] for k in KEYS + ("positives",)}
+            out["heldout"][view] = {k: h["overall"][k] for k in KEYS + ("positives", "ignored")}
         out["heldout"]["corpus_digest"] = h["corpus_digest"]
     return out
 
@@ -97,6 +97,12 @@ def render(m: dict) -> str:
         for view in ("inventory", "confirmed"):
             o = hd[view]
             out.append(f"| {view} (held-out) | {o['findings']} | {o['tp']} | {o['fp']} | {o['fn']} | {_f(o['precision'])} | {_f(o['recall'])} |")
+        c = hd["confirmed"]
+        worst = c["tp"] / (c["tp"] + c["fp"] + c["ignored"]) if c["tp"] + c["fp"] + c["ignored"] else None
+        out += ["", f"Findings on lines the labeller marked `null` (unsure: HS256 calls, multi-purpose manifests, "
+                f"algorithm names known only from a variable's type) are excluded from scoring: {hd['inventory']['ignored']} "
+                f"(inventory) and {c['ignored']} (confirmed). Counting every one of them as a false positive, the confirmed "
+                f"precision lower bound is {_f(round(worst, 2) if worst is not None else None)}."]
     out += ["", "Per rule, confirmed view (development corpus):", "", "| Rule | Findings | TP | FP | FN | Precision | Recall |",
             "|---|---|---|---|---|---|---|"]
     for rule, o in s["confirmed"]["per_rule"].items():

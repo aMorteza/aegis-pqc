@@ -18,6 +18,8 @@
 | inventory (held-out) | 325 | 282 | 43 | 55 | 0.87 | 0.84 |
 | confirmed (held-out) | 295 | 278 | 17 | 59 | 0.94 | 0.82 |
 
+Findings on lines the labeller marked `null` (unsure: HS256 calls, multi-purpose manifests, algorithm names known only from a variable's type) are excluded from scoring: 54 (inventory) and 44 (confirmed). Counting every one of them as a false positive, the confirmed precision lower bound is 0.82.
+
 Per rule, confirmed view (development corpus):
 
 | Rule | Findings | TP | FP | FN | Precision | Recall |

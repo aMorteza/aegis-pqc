@@ -95,3 +95,9 @@ def test_non_code_never_planned_and_ids_stable(tmp_path):
     assert all("Cargo.toml" not in w.files for w in items)
     again = _scan(tmp_path, files)
     assert sorted(f["id"] for f in inv["findings"]) == sorted(f["id"] for f in again["findings"])
+
+
+def test_go_testdata_and_js_spec_files_are_test_code():
+    from aegis.findings import is_test_path
+    assert is_test_path("pkg/testdata/key.pem") and is_test_path("src/__tests__/a.ts") and is_test_path("a.spec.ts")
+    assert not is_test_path("src/attest.ts") and not is_test_path("latest/x.go")
