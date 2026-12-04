@@ -127,6 +127,20 @@ def _tail(r: SandboxResult, n: int = 4000) -> str:
     return ("timed out\n" if r.timed_out else "") + text[-n:]
 
 
+def _copy_ignore(repo: str):
+    """Names never copied into the run tree. `<repo>/.aegis/mcp` holds earlier MCP runs (their trees, tests and
+    records); copying it would nest runs and let old migrated code be scanned and test-discovered."""
+    base = shutil.ignore_patterns(".git", "__pycache__", ".venv", "target", "node_modules")
+    top = os.path.realpath(os.path.join(repo, ".aegis"))
+
+    def ignore(d, names):
+        out = set(base(d, names))
+        if os.path.realpath(d) == top and "mcp" in names:
+            out.add("mcp")
+        return out
+    return ignore
+
+
 class Orchestrator:
     def __init__(self, port, sandbox: SandboxRunner, budgets: Budgets | None = None,
                  allow_unsandboxed: bool = False, equivalent_mutants: dict[str, str] | None = None,
@@ -189,12 +203,14 @@ class Orchestrator:
             reason = f"dependency resolution failed: {e}"
         return {"status": "failed", "reason": reason, "index_url": depres.redact_url(self.index_url)}, reason
 
-    def run(self, repo: str, out_dir: str) -> dict:
+    def run(self, repo: str, out_dir: str, only=None) -> dict:
+        """only: work item ids to run (None = all). Other items are listed as not requested and never reach the
+        port (used by `aegis mcp`, where an external agent submits one work item at a time)."""
         os.makedirs(out_dir, exist_ok=True)
         tree = os.path.join(out_dir, "tree")
         if os.path.exists(tree):
             shutil.rmtree(tree)
-        shutil.copytree(repo, tree, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "target", "node_modules"))
+        shutil.copytree(repo, tree, ignore=_copy_ignore(repo))
         self.repo_ref, self.base_commit = _repo_ref(repo)
         inv = scan_path(tree)
         planned, unplanned = plan_items(inv)
@@ -213,7 +229,12 @@ class Orchestrator:
             elif it.eligibility["scope_overridden"]:
                 it.transitions.append({"state": "PLANNED", "attempt": 0,
                                        "note": f"SCOPE OVERRIDE: {self.scope_override}"[:300]})
-        live = [it for it in items if it.state != "HOLD"]
+        if only is not None:
+            wanted = set(only)
+            for it in items:
+                if it.id not in wanted and it.state != "HOLD":
+                    it.verdict = "NOT REQUESTED"
+        live = [it for it in items if it.state != "HOLD" and it.verdict != "NOT REQUESTED"]
 
         cmd = test_command(tree, self.sandbox.backend)
         # Phase (a): resolve once, from the pristine copy, before any patch exists.

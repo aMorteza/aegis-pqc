@@ -53,6 +53,9 @@ def main(argv=None):
         return migrate_kex_cmd(argv[1:])
     if argv and argv[0]=="migrate-rs":
         return migrate_rs_cmd(argv[1:])
+    if argv and argv[0]=="mcp":
+        from .mcp_server import main as mcp_main
+        return mcp_main(argv[1:])
     if argv and argv[0]=="sandbox":
         from . import sandbox_image as si
         if argv[1:2]==["build"]:

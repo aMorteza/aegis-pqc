@@ -114,6 +114,12 @@ flowchart LR
 | `GO-ED25519-001` | Go | Ed25519 → Ed25519 + ML-DSA-65 (CIRCL) | `go test` + 3 mutants |
 | `RS-ED25519-001` | Rust | Ed25519 → Ed25519 + ML-DSA-65 (RustCrypto) | `cargo test` + 3 mutants |
 
+## Use it from your coding agent (MCP)
+
+`pip install "aegis-pqc[mcp]"` and `claude mcp add aegis-pqc -- aegis mcp --workspace <repos>`: Claude Code, Cursor or
+any MCP client can scan, plan, submit a patch and tests, and get a signed SHIP only when the sandboxed mutation gate
+passes. See [docs/MCP.md](docs/MCP.md).
+
 ## GitHub Action
 
 ```yaml

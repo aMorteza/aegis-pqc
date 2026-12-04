@@ -1,0 +1,250 @@
+"""`aegis mcp`: the MCP server exposes Aegis to an external coding agent without weakening verification."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+pytest.importorskip("mcp.server.mcpserver")
+pytest.importorskip("jsonschema")
+import anyio  # noqa: E402
+from mcp.client.client import Client  # noqa: E402
+
+from aegis.mcp_server import AegisTools, Budget, build_server  # noqa: E402
+from test_remediate import FIX, make_diff  # noqa: E402
+
+TOOLS = {"aegis_scan", "aegis_plan", "aegis_context", "aegis_qualify_patch", "aegis_verify", "aegis_explain_hold"}
+# Argument names that would let an agent weaken the pipeline. None may exist on any tool.
+FORBIDDEN = ("skip", "network", "scope", "override", "equivalent", "unsandboxed", "sandbox", "image", "budget",
+             "attempts", "trust_any", "no_verify", "gate", "mutant")
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch, aegis_home):
+    root = tmp_path / "ws"
+    shutil.copytree(os.path.join(FIX, "token", "before"), root / "svc")
+    monkeypatch.setenv("AEGIS_HOME", os.environ["AEGIS_HOME"])
+    Budget(4).reset()
+    return root
+
+
+def call(tools, name, args):
+    async def go():
+        async with Client(build_server(tools)) as c:
+            r = await c.call_tool(name, args)
+            text = r.content[0].text if r.content else "{}"
+            return json.loads(text)
+    return anyio.run(go)
+
+
+def list_tools(tools):
+    async def go():
+        async with Client(build_server(tools)) as c:
+            return (await c.list_tools()).tools
+    return anyio.run(go)
+
+
+def test_tools_and_no_weakening_arguments(ws):
+    tools = list_tools(AegisTools(str(ws), sandbox="none", allow_unsandboxed=True))
+    assert {t.name for t in tools} == TOOLS
+    for t in tools:
+        schema = getattr(t, "inputSchema", None) or getattr(t, "input_schema", {})
+        for arg in schema.get("properties", {}):
+            assert not any(f in arg.lower() for f in FORBIDDEN), (t.name, arg)
+
+
+@pytest.mark.parametrize("path", ["..", "../..", "/etc", "svc/../../x", "svc/\x00"])
+def test_paths_must_stay_inside_the_workspace(ws, path):
+    out = call(AegisTools(str(ws), sandbox="none", allow_unsandboxed=True), "aegis_scan", {"path": path})
+    assert "error" in out and ("outside the workspace" in out["error"] or "invalid path" in out["error"])
+
+
+def test_symlink_escape_is_rejected(ws, tmp_path):
+    (tmp_path / "outside").mkdir()
+    os.symlink(tmp_path / "outside", ws / "link")
+    out = call(AegisTools(str(ws), sandbox="none", allow_unsandboxed=True), "aegis_scan", {"path": "link"})
+    assert "outside the workspace" in out["error"]
+
+
+def _item(tools):
+    plan = call(tools, "aegis_plan", {"path": "svc"})
+    (wi,) = [w for w in plan["work_items"] if w["eligible"]]
+    return wi["work_item"]
+
+
+def test_end_to_end_ship_signed_and_verifiable(ws, aegis_home):
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)
+    scan = call(tools, "aegis_scan", {"path": "svc"})
+    assert scan["confirmed"] >= 1 and scan["sarif"].startswith(".aegis/mcp/")
+    wi = _item(tools)
+    ctx = call(tools, "aegis_context", {"path": "svc", "work_item": wi})
+    assert ctx["files"] and ctx["patch_schema"]["required"] and ctx["attempts_used"] == 0
+    # What a correct agent submits: the fixture's reference patch and reference tests (as in the qualification replay).
+    exp = json.loads(open(os.path.join(FIX, "token", "expected.json")).read())
+    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", exp.get("reference", "after")))
+    tests = open(os.path.join(FIX, "token", "reference_tests.py")).read()
+    res = call(tools, "aegis_qualify_patch", {
+        "path": "svc", "work_item": wi, "diff": diff, "rationale": "hybrid Ed25519 + ML-DSA-65",
+        "test_files": [{"path": exp.get("reference_tests_path", "tests/test_pqc_reference.py"), "content": tests}],
+        "new_dependencies": [{"ecosystem": "pypi", "name": "pqcrypto", "version": "1.0.0"}],
+        "key_material_changes": [{"kind": "new-keypair", "algorithm": "ML-DSA-65", "persisted_via": "constructor"}],
+        "agent": "test-agent/1.0"})
+    assert res["verdict"] == "SHIP", res
+    assert res["mutation_gate"]["passed"] is True and res["attempt"] == 1 and not res["survivors"]
+    v = call(tools, "aegis_verify", {"record": res["attestation"], "trusted": [aegis_home["bundle"]]})
+    assert v["ok"] is True and v["verdict"] == "SHIP"
+    rec = json.loads((ws / res["attestation"]).read_text())
+    leaves = rec["inference"]
+    assert leaves and all(x["provider"] == "mcp-agent" and x["model_requested"] == "test-agent/1.0" for x in leaves)
+    bad = call(tools, "aegis_verify", {"record": res["attestation"], "trusted": ["00" * 32]})
+    assert bad["ok"] is False
+    assert call(tools, "aegis_verify", {"record": res["attestation"], "trusted": []})["ok"] is False
+
+
+def test_bad_patch_returns_feedback_and_budget_runs_out(ws):
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, max_attempts=2)
+    wi = _item(tools)
+    args = {"path": "svc", "work_item": wi, "rationale": "x", "test_files": [],
+            "diff": "--- a/token_service.py\n+++ b/token_service.py\n@@ -1,1 +1,1 @@\n-not in the file\n+x\n"}
+    r1 = call(tools, "aegis_qualify_patch", args)
+    assert r1["verdict"].startswith("HOLD") and "awaiting_answer" in r1["verdict"] and r1["feedback"]
+    r2 = call(tools, "aegis_qualify_patch", args)
+    assert r2["attempt"] == 2
+    r3 = call(tools, "aegis_qualify_patch", args)
+    assert r3["verdict"] == "HOLD - budget"
+
+
+def test_unknown_work_item_is_an_error(ws):
+    out = call(AegisTools(str(ws), sandbox="none", allow_unsandboxed=True), "aegis_context",
+               {"path": "svc", "work_item": "wi-nope"})
+    assert "unknown work item" in out["error"]
+
+
+def test_stdio_server_keeps_stdout_clean(ws, aegis_home):
+    """The real stdio entrypoint: the first stdout bytes are a JSON-RPC response, nothing else."""
+    env = {**os.environ, "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..")}
+    p = subprocess.Popen([sys.executable, "-m", "aegis", "mcp", "--workspace", str(ws)], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "pytest", "version": "0"}}}
+    try:
+        p.stdin.write((json.dumps(init) + "\n").encode()); p.stdin.flush()
+        line = p.stdout.readline()
+        msg = json.loads(line)
+        assert msg["id"] == 1 and "result" in msg and msg["result"]["serverInfo"]["name"] == "aegis-pqc"
+    finally:
+        p.kill(); p.wait(timeout=10)
+
+
+def test_unsandboxed_needs_operator_opt_in(ws):
+    from aegis.mcp_server import main
+    assert main(["--workspace", str(ws), "--sandbox", "none"]) == 2
+
+
+def _git_repo(root):
+    shutil.copytree(os.path.join(FIX, "token", "before"), root)
+    for c in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(root), *c], check=True, capture_output=True)
+
+
+def _reference(wi):
+    exp = json.loads(open(os.path.join(FIX, "token", "expected.json")).read())
+    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", exp.get("reference", "after")))
+    tests = open(os.path.join(FIX, "token", "reference_tests.py")).read()
+    return {"path": ".", "work_item": wi, "diff": diff, "rationale": "hybrid",
+            "test_files": [{"path": exp.get("reference_tests_path", "tests/test_pqc_reference.py"), "content": tests}],
+            "new_dependencies": [{"ecosystem": "pypi", "name": "pqcrypto", "version": "1.0.0"}]}
+
+
+def test_workspace_is_the_repo_runs_do_not_leak_into_later_scans(tmp_path, aegis_home):
+    root = tmp_path / "repo"; _git_repo(root)
+    (root / ".gitignore").write_text(".aegis/\n")
+    subprocess.run(["git", "-C", str(root), "add", ".gitignore"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "ign"],
+                   check=True)
+    Budget(4).reset()
+    tools = AegisTools(str(root), sandbox="none", allow_unsandboxed=True)
+    before_plan = call(tools, "aegis_plan", {"path": "."})["work_items"]
+    before_scan = call(tools, "aegis_scan", {"path": "."})["finding_count"]
+    wi = [w for w in before_plan if w["eligible"]][0]["work_item"]
+    assert call(tools, "aegis_qualify_patch", _reference(wi))["verdict"] == "SHIP"
+    r2 = call(tools, "aegis_qualify_patch", _reference(wi))
+    assert r2["verdict"] == "SHIP"
+    tree = root / ".aegis" / "mcp" / "runs" / f"{wi}-02" / "tree"
+    assert not (tree / ".aegis" / "mcp").exists()  # earlier runs are never copied into a run
+    after = call(tools, "aegis_plan", {"path": "."})["work_items"]
+    assert [w["work_item"] for w in after] == [w["work_item"] for w in before_plan]
+    assert call(tools, "aegis_scan", {"path": "."})["finding_count"] == before_scan
+
+
+def test_dirty_tree_holds_without_using_an_attempt(tmp_path, aegis_home):
+    root = tmp_path / "repo"; _git_repo(root)
+    Budget(4).reset()
+    tools = AegisTools(str(root), sandbox="none", allow_unsandboxed=True)
+    wi = [w for w in call(tools, "aegis_plan", {"path": "."})["work_items"] if w["eligible"]][0]["work_item"]
+    tests_dir = root / "tests"
+    victim = next(tests_dir.glob("test_*.py"))
+    victim.write_text("def test_nothing():\n    assert True\n")  # an agent weakening the existing tests
+    r = call(tools, "aegis_qualify_patch", _reference(wi))
+    assert r["verdict"].startswith("HOLD - uncommitted changes") and r["attempt"] is None
+    assert Budget(4).used(str(root), wi) == 0
+
+
+def test_default_docker_runner_has_a_concrete_image(ws):
+    r = AegisTools(str(ws))._runner()
+    assert r.backend == "docker" and isinstance(r.image, str) and r.image
+
+
+def test_verify_recomputes_hashes_from_the_record(ws, aegis_home):
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)
+    wi = _item(tools)
+    args = _reference(wi); args["path"] = "svc"
+    res = call(tools, "aegis_qualify_patch", args)
+    assert res["verdict"] == "SHIP"
+    rec_path = ws / res["attestation"]
+    rec = json.loads(rec_path.read_text())
+    ok = call(tools, "aegis_verify", {"record": res["attestation"], "trusted": [aegis_home["bundle"]]})
+    assert ok["ok"] and ok["checks"]["merkle_root_matches"] is True
+    rec["inventory"]["findings"] = rec["inventory"]["findings"][:-1]  # drop a finding: the evidence no longer matches
+    (ws / "tampered.json").write_text(json.dumps(rec))
+    bad = call(tools, "aegis_verify", {"record": "tampered.json", "trusted": [aegis_home["bundle"]]})
+    assert bad["ok"] is False and bad["checks"]["inventory_hash_matches"] is False
+
+
+def test_stdio_tool_calls_keep_stdout_pure_json_rpc(tmp_path, aegis_home):
+    root = tmp_path / "repo"; _git_repo(root)
+    env = {**os.environ, "PYTHONPATH": os.path.join(os.path.dirname(__file__), "..")}
+    p = subprocess.Popen([sys.executable, "-m", "aegis", "mcp", "--workspace", str(root), "--sandbox", "none",
+                          "--allow-unsandboxed"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, env=env)
+
+    def send(m):
+        p.stdin.write((json.dumps(m) + "\n").encode()); p.stdin.flush()
+
+    def recv(want_id):
+        while True:
+            line = p.stdout.readline()
+            assert line, "server closed stdout"
+            msg = json.loads(line)  # every stdout line must be JSON-RPC
+            assert msg.get("jsonrpc") == "2.0"
+            if msg.get("id") == want_id:
+                return msg
+    try:
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}})
+        recv(1)
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "aegis_scan", "arguments": {"path": "."}}})
+        assert "result" in recv(2)
+        send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "aegis_plan", "arguments": {"path": "."}}})
+        plan = json.loads(recv(3)["result"]["content"][0]["text"])
+        wi = [w for w in plan["work_items"] if w["eligible"]][0]["work_item"]
+        send({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+              "params": {"name": "aegis_qualify_patch", "arguments": _reference(wi)}})
+        res = json.loads(recv(4)["result"]["content"][0]["text"])
+        assert res["verdict"] in ("SHIP",) or res["verdict"].startswith("HOLD"), res
+    finally:
+        p.kill(); p.wait(timeout=10)

@@ -25,7 +25,7 @@ RULES = [
  ("X509", r"x509|X509|Certificate::|asn1|ASN\.1", "X.509 / ASN.1", "certificate", 7, False, "Hybrid X.509: ML-DSA-65 end-entity (FIPS 204), SLH-DSA root/offline CA (FIPS 205)", "FIPS 204"),
 ]
 LANGUAGES = {".rs":"Rust",".go":"Go",".py":"Python",".ts":"TypeScript",".js":"JavaScript",".java":"Java",".cpp":"C++",".cc":"C++",".c":"C",".h":"C/C++ header",".rb":"Ruby",".cs":"C#"}
-SKIP_DIRS = {".git","node_modules","target","vendor","__pycache__",".venv","dist","build"}
+SKIP_DIRS = {".git","node_modules","target","vendor","__pycache__",".venv","dist","build",".aegis"}  # .aegis: run artifacts
 
 # Import / module binding required for a finding to be "import_resolved" (scanner P0 item 2). Applied,
 # case-insensitively, to the file's import text only (Python imports, Go/JS/TS import and require paths, Java
