@@ -17,12 +17,12 @@ def _ops(muts, op):
     return [m for m in muts if m.operator == op]
 
 
-def test_pin_mode_generates_three_per_site(tmp_path):
+def test_pin_mode_generates_four_per_site(tmp_path):
     src = HELPER + "def f(p):\n    return rollout.sign(rollout.mode(), p, c, q)\n"
     pins = _ops(_gen(tmp_path, src), "pin-mode")
-    assert len(pins) == 3
+    assert len(pins) == 4
     pinned = {m.description for m in pins}
-    assert pinned == {f'pin `mode()` to "{m}"' for m in MODES if m != "accept-both"}
+    assert pinned == {f'pin `mode()` to "{m}"' for m in MODES}
     for m in pins:
         lit = m.description.split('"')[1]
         assert f'rollout.sign("{lit}", p, c, q)' in m.source and "rollout.mode()" not in m.source
@@ -30,13 +30,13 @@ def test_pin_mode_generates_three_per_site(tmp_path):
 
 def test_pin_mode_alias(tmp_path):
     src = "import aegis_pqc_rollout as r\ndef f(p):\n    return r.sign(r.mode(), p, c, q)\n"
-    assert len(_ops(_gen(tmp_path, src), "pin-mode")) == 3
+    assert len(_ops(_gen(tmp_path, src), "pin-mode")) == 4
 
 
 def test_pin_mode_from_import(tmp_path):
     src = "from aegis_pqc_rollout import mode as m, sign\ndef f(p):\n    return sign(m(), p, c, q)\n"
     pins = _ops(_gen(tmp_path, src), "pin-mode")
-    assert len(pins) == 3 and all("sign(\"" in p.source for p in pins)
+    assert len(pins) == 4 and all("sign(\"" in p.source for p in pins)
 
 
 def test_no_pin_mode_without_helper(tmp_path):
@@ -63,8 +63,8 @@ def test_pin_mode_survives_cap(tmp_path):
         "def a(p):\n    return rollout.sign(rollout.mode(), p, c, q)\n"
         "def b(p):\n    return rollout.verify(rollout.mode(), p, s, c, q)\n")
     muts = _gen(tmp_path, src)
-    assert len(_ops(muts, "pin-mode")) == 6
-    assert len(muts) - 6 <= mutgen.MAX_MUTANTS and len(muts) > mutgen.MAX_MUTANTS
+    assert len(_ops(muts, "pin-mode")) == 8
+    assert len(muts) - 8 <= mutgen.MAX_MUTANTS and len(muts) > mutgen.MAX_MUTANTS
     assert muts == _gen(tmp_path, src)  # deterministic
     assert len({m.id for m in muts}) == len(muts)
 
@@ -72,3 +72,13 @@ def test_pin_mode_survives_cap(tmp_path):
 def test_drop_pqc_sign_ignores_signer_in_receiver_name(tmp_path):
     src = "def f(self):\n    return self._signer.export_ml_keypair()\n"
     assert not _ops(_gen(tmp_path, src), "drop-pqc-sign")
+
+
+def test_rollout_modes_match_helper():
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parent.parent / "aegis" / "data" / "aegis_pqc_rollout.py"
+    spec = importlib.util.spec_from_file_location("aegis_pqc_rollout_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mutgen.ROLLOUT_MODES == tuple(mod.MODES)

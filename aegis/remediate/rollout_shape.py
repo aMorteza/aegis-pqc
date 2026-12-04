@@ -80,7 +80,7 @@ def helper_aliases(tree: ast.Module) -> HelperRefs:
                 if a.asname and a.name.split(".")[-1] == STEM:
                     modules.add(a.asname)
                 elif not a.asname and a.name == STEM:
-                    modules.add(STEM)   # `import pkg.aegis_pqc_rollout` binds `pkg`: see _helper_target
+                    modules.add(STEM)   # `import pkg.aegis_pqc_rollout` binds `pkg`: see helper_target
         elif isinstance(n, ast.ImportFrom):
             if (n.module or "").split(".")[-1] == STEM:
                 for a in n.names:
@@ -142,7 +142,7 @@ def _missing_calls(pre, tree, rel, names) -> list[ShapeProblem]:
             continue
         had = {c.func.attr for c in _call_nodes(old.funcs[q]) if isinstance(c.func, ast.Attribute)
                and c.func.attr in PQC_SLOT and not _pqc_ref(c.func.value, old.pqc_imports, HelperRefs())}
-        has = {_helper_target(c, refs) for c in _call_nodes(new.funcs[q])}
+        has = {helper_target(c, refs) for c in _call_nodes(new.funcs[q])}
         for op in sorted(had - has):
             out.append(ShapeProblem(rel, q, new.funcs[q].lineno, f"missing helper {op} call"))
     return out
@@ -156,7 +156,7 @@ def _calls(after: ast.Module, before: ast.Module | None, rel: str) -> list[Shape
     out = [ShapeProblem(rel, q, ln, OUTSIDE) for q, ln, key in _unwrapped(after, mod, refs) if key not in seen]
     for q, fn in mod.funcs.items():
         for c in _call_nodes(fn):
-            if _helper_target(c, refs) in PQC_SLOT:
+            if helper_target(c, refs) in PQC_SLOT:
                 m = c.args[0] if c.args else next((k.value for k in c.keywords if k.arg == "mode"), None)
                 if m is None or isinstance(m, ast.Starred):
                     continue   # no visible mode argument: unchecked
@@ -177,7 +177,7 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
     scopes = _Scopes(tree)
     allowed = set()
     for c in _call_nodes(tree):
-        op = _helper_target(c, refs)
+        op = helper_target(c, refs)
         if op not in PQC_SLOT:
             continue
         idx, kw = PQC_SLOT[op]
@@ -262,7 +262,7 @@ class _Scopes:
 
 def _is_pqc_call(c: ast.Call, pqc_imports, refs: HelperRefs) -> bool:
     name = _last(c.func)
-    if name is None or _helper_target(c, refs) is not None:
+    if name is None or helper_target(c, refs) is not None:
         return False
     if not _OP.search(name):
         return False
@@ -281,7 +281,7 @@ def _pqc_ref(node, pqc_imports, refs: HelperRefs) -> bool:
 
 def _is_mode(node, fn, refs: HelperRefs) -> bool:
     if isinstance(node, ast.Call):
-        return _helper_target(node, refs) == "mode" and not node.args and not node.keywords
+        return helper_target(node, refs) == "mode" and not node.args and not node.keywords
     if not isinstance(node, ast.Name):
         return False
     a = fn.args
@@ -359,7 +359,7 @@ def _names_stem(node) -> bool:
 
 
 # ---- shared
-def _helper_target(c: ast.Call, refs: HelperRefs) -> str | None:
+def helper_target(c: ast.Call, refs: HelperRefs) -> str | None:
     """The helper function a call reaches (`sign`, `verify`, `mode`, ...), or None."""
     f = c.func
     if isinstance(f, ast.Name):

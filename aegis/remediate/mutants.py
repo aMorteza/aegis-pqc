@@ -13,8 +13,7 @@ Operators:
   drop-pqc-from-combiner  a KEM/PQC operand is dropped from a hash/concat combiner
   slice-off-by-one        a slice bound on signature/ciphertext buffers moves by one
   skip-length-check       a guard (`if <cond>: return/raise`) on length/header never fires
-  pin-mode                a helper `mode()` call becomes each other mode literal (staged rollout; the default
-                          "accept-both" is what an unset environment already yields, so it is not a mutant)
+  pin-mode                a helper `mode()` call becomes each mode literal, one mutant per mode (staged rollout)
   drop-pqc-sign           a PQC-named sign call becomes `b""` (staged rollout)
 """
 from __future__ import annotations
@@ -32,7 +31,6 @@ KEM_OPERAND = re.compile(r"ml_ss|kem|pq_|pqc|ml_secret|mlkem", re.IGNORECASE)
 BUFFER_NAME = re.compile(r"sig|signature|body|ct|cipher|transcript|blob|token|payload|parts", re.IGNORECASE)
 MAX_MUTANTS = 40
 ROLLOUT_MODES = ("classical", "accept-both", "sign-hybrid", "hybrid-only")
-ROLLOUT_DEFAULT = "accept-both"
 # Never dropped by the cap: pin-mode proves each mode is told apart at each site, so every one must be judged.
 UNCAPPED_OPS = frozenset({"pin-mode", "drop-pqc-sign"})
 
@@ -131,10 +129,9 @@ def _python_mutants(path: str, text: str, lines: set[int]) -> list[tuple[str, in
                 add("strip-pqc-verify", node, _replace(text, node, "pass"), f"remove `{name}(...)`")
         if isinstance(node, ast.Call) and _touches(node, lines):
             name = _call_name(node)
-            if rollout_shape._helper_target(node, refs) == "mode" and not node.args and not node.keywords:
-                for m in ROLLOUT_MODES:
-                    if m != ROLLOUT_DEFAULT:
-                        add("pin-mode", node, _replace(text, node, f'"{m}"'), f'pin `mode()` to "{m}"')
+            if rollout_shape.helper_target(node, refs) == "mode" and not node.args and not node.keywords:
+                for m in ROLLOUT_MODES:   # all four: a mode() call has no fixed value, so each literal differs
+                    add("pin-mode", node, _replace(text, node, f'"{m}"'), f'pin `mode()` to "{m}"')
             elif _signs(name) and wire_contract.PQC_NAME.search(name):
                 add("drop-pqc-sign", node, _replace(text, node, 'b""'), f'replace `{name}(...)` with b""')
             if name.endswith("verify") and PQC_NAME.search(name) and not _is_stmt_call(tree, node):
