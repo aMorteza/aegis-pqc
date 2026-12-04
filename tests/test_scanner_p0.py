@@ -157,11 +157,12 @@ def test_policy_and_scope_hashes_pinned():
     from aegis import scope
     from aegis.remediate.workitems import POLICIES, policy_sha3
     got = {(p.id, lang): policy_sha3(p, lang)[:16] for p in POLICIES for lang in p.languages}
-    assert got == {("ED25519 -> HYBRID-ED25519-MLDSA65", "Go"): "8d091a797c4b209e",
-                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Python"): "4fc13ffd6553f61a",
-                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Rust"): "fa306b538b0f1ce9",
-                   ("X25519 -> HYBRID-X25519-MLKEM768", "Python"): "1851510b3bb31e71"}
-    assert scope.load().sha3.startswith("704b6be44accb9ae")
+    assert got == {("ED25519 -> HYBRID-ED25519-MLDSA65", "Go"): "724db1f3dd0e8c23",
+                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Python"): "aa9fbdd59198da6c",
+                   ("ED25519 -> HYBRID-ED25519-MLDSA65", "Rust"): "3d16a27522970333",
+                   ("X25519 -> HYBRID-X25519-MLKEM768", "Python"): "27a7358d528d401c"}
+    assert scope.load(scope.DEFAULT_SCOPE.replace("pilot-v3", "pilot-v2")).sha3.startswith("704b6be44accb9ae")  # frozen
+    assert scope.load().sha3.startswith("a9b30df34e9c3885")  # v3 (default)
     assert scope.load(scope.QUALIFICATION_SCOPE).sha3.startswith("9bd27be5e842334a")
 
 

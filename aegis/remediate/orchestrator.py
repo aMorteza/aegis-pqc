@@ -149,10 +149,11 @@ class Orchestrator:
                  scope: scopes.Scope | None = None, scope_override: str | None = None,
                  deps_max_resolve_bytes: int = depres.DEFAULT_RESOLVE_MAX_BYTES,
                  deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=(),
-                 rule_first: bool = False):
+                 rule_first: bool = False, rollout: str | None = None):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
-        scope: pilot allow-list (default: aegis/scope/pilot-v2.json). scope_override: a non-empty reason lets
+        scope: pilot allow-list (default: aegis/scope/pilot-v3.json). rollout: "staged" or "cutover" for Python items
+        (None: from the scope; other languages are always cutover). scope_override: a non-empty reason lets
         out-of-scope items proceed (never failed policy preconditions); it is logged and signed.
         rule_first: try the matching deterministic template patch before the model (aegis/remediate/rule_first.py).
         Off by default here so qualification and recorded answer books keep their call order; `aegis remediate`
@@ -161,6 +162,9 @@ class Orchestrator:
             raise ValueError("a scope override needs a non-empty reason")
         self.scope = scope or scopes.load()
         self.scope_override = (scope_override or "").strip()
+        if rollout is not None and rollout not in scopes.ROLLOUTS:
+            raise ValueError(f"rollout must be one of {list(scopes.ROLLOUTS)}")
+        self.rollout = rollout
         self.port, self.sandbox = port, sandbox
         self.equivalent = dict(equivalent_mutants or {})
         self.budgets = budgets or Budgets()
@@ -171,6 +175,12 @@ class Orchestrator:
         self.egress_hosts = tuple(egress_hosts)
         self.rule_first = rule_first
         self.deps: depres.ResolvedDeps | None = None
+
+    def _strategy(self, w: WorkItem) -> str:
+        """"staged" or "cutover" for one work item: Go (and any non-Python language) is always cutover."""
+        if w.language != "Python":
+            return "cutover"
+        return self.rollout or self.scope.rollout(w.policy.id)
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
     def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
@@ -223,7 +233,8 @@ class Orchestrator:
                   "finding_ids": sorted(f["id"] for f in inv["findings"]), "unplanned": unplanned}
         # Eligibility before anything else: an ineligible item never reaches a model.
         for it in items:
-            it.eligibility = elig.check(works[it.id], inv, self.scope, bool(self.scope_override))
+            it.eligibility = elig.check(works[it.id], inv, self.scope, bool(self.scope_override),
+                                       self._strategy(works[it.id]))
             if not it.eligibility["eligible"]:
                 it.to("HOLD", it.eligibility["verdict"]); it.verdict = it.eligibility["verdict"]
             elif it.eligibility["scope_overridden"]:
@@ -311,7 +322,7 @@ class Orchestrator:
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
         # Verifiable run record (bundle + everything needed to recompute it), shipped inside the PR.
         record = {"inventory": item_inv, "plan": item_plan, "inference": it.inference,
-                  "policy_definition": policy_definition(w.policy, w.language), "scope_document": self.scope.document, "bundle": b}
+                  "policy_definition": policy_definition(w.policy, w.language, self._strategy(w)), "scope_document": self.scope.document, "bundle": b}
         if self.deps is not None:
             record["dependencies"] = self.deps.record()
         if it.dependency_change is not None:

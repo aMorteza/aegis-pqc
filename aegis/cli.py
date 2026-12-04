@@ -411,7 +411,9 @@ def remediate_cmd(argv):
     import argparse
     ap=argparse.ArgumentParser(prog="aegis remediate")
     ap.add_argument("repo"); ap.add_argument("--out", required=True); _provider_args(ap)
-    ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v2.json)")
+    ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v3.json)")
+    ap.add_argument("--rollout", choices=["staged", "cutover"],
+                    help="rollout strategy for Python items (default: from scope (staged in pilot-v3)); Go is always cutover")
     ap.add_argument("--scope-override", metavar="REASON",
                     help="let out-of-scope items proceed (never failed policy preconditions); the reason is "
                          "logged in the run record and signed into each bundle, and verifiers reject it by default")
@@ -441,7 +443,7 @@ def remediate_cmd(argv):
         port=_make_port(a)
     o=Orchestrator(port, SandboxRunner(backend=a.sandbox, image=a.image),
                    Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts),
-                   allow_unsandboxed=a.allow_unsandboxed, scope=sc, scope_override=a.scope_override,
+                   allow_unsandboxed=a.allow_unsandboxed, scope=sc, scope_override=a.scope_override, rollout=a.rollout,
                    rule_first=not a.no_rule_first and not getattr(a, "answers", None), **_deps_opts(a))
     print(f"Scope: {sc.id}@{sc.version} sha3={sc.sha3}" + (f"  OVERRIDE: {a.scope_override}" if a.scope_override else ""))
     rec=o.run(a.repo, a.out)

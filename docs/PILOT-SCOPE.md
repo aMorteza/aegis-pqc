@@ -1,9 +1,9 @@
 # Pilot scope: what Aegis will and will not migrate
 
-<!-- Generated from aegis/scope/pilot-v2.json by `python -m aegis.scope`. Do not edit by hand. -->
+<!-- Generated from aegis/scope/pilot-v3.json by `python -m aegis.scope`. Do not edit by hand. -->
 
 **Aegis-PQC design-partner pilot scope, version 2 (4-week pilot)**  
-Scope `aegis-pilot` version `2`, scope hash (SHA3-256) `704b6be44accb9ae569cf27769976017408539609cc6b7cf752d2e52c7f2c49a`.
+Scope `aegis-pilot` version `3`, scope hash (SHA3-256) `a9b30df34e9c388507856ae970919e7f3720c6f951318caa0790be136d4ff296`.
 
 Aegis migrates only the exact code patterns listed here, only when every finding in a work item carries the listed evidence, and only through the full gate (existing tests, differential tests, 100% kill of patch-derived mutants, signed bundle). Everything else is inventoried and reported, never patched.
 
@@ -11,7 +11,7 @@ Aegis migrates only the exact code patterns listed here, only when every finding
 
 | Policy (hash) | Language | Pattern | Matches (regex on the finding's code text) | Allowed new dependencies |
 |---|---|---|---|---|
-| ED25519 -> HYBRID-ED25519-MLDSA65 (`4fc13ffd6553f61a`) | Python | `PY-ED25519-001`: pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey | `\bcryptography\.hazmat\.primitives\.asymmetric(?:\.ed25519\b\|\s+import\s+.*\bed25519\b)\|\b(?:ed25519\.)?Ed25519(?:PrivateKey\|PublicKey)\b` | `pqcrypto`, `cryptography` |
+| ED25519 -> HYBRID-ED25519-MLDSA65 (`aa9fbdd59198da6c`) | Python | `PY-ED25519-001`: pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey | `\bcryptography\.hazmat\.primitives\.asymmetric(?:\.ed25519\b\|\s+import\s+.*\bed25519\b)\|\b(?:ed25519\.)?Ed25519(?:PrivateKey\|PublicKey)\b` | `pqcrypto`, `cryptography` |
 
 ## Eligibility evidence
 

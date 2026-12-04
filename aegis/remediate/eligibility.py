@@ -21,8 +21,11 @@ from ..scope import Scope
 from .workitems import WorkItem, policy_sha3
 
 
-def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False) -> dict:
+def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False, rollout: str | None = None) -> dict:
+    """rollout: the item's strategy (Orchestrator._strategy); None derives it from the scope (Go is always cutover)."""
     pol = item.policy
+    if rollout is None:
+        rollout = scope.rollout(pol.id) if item.language == "Python" else "cutover"
     by_id = {f.get("id"): f for f in inventory["findings"]}
     failures, scope_failures, matched = [], [], []
     if not item.findings:
@@ -99,7 +102,7 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False)
             "scope_overridden": bool(override and eligible and not in_scope),
             "failures": failures, "scope_failures": scope_failures + companion_blocked,
             "findings": sorted(matched, key=lambda x: x["id"]),
-            "policy": {"id": pol.id, "language": item.language, "sha3": policy_sha3(pol, item.language)}, "verdict": verdict}
+            "policy": {"id": pol.id, "language": item.language, "sha3": policy_sha3(pol, item.language, rollout)}, "verdict": verdict}
 
 
 def protected_ids(inventory: dict, item: WorkItem) -> frozenset:
