@@ -34,7 +34,49 @@ def test_existing_key_without_ml_keypair_refused():
     try: TokenService(private_key=Ed25519PrivateKey.generate()); assert False, "fresh ML-DSA key silently generated"
     except ValueError: pass
 '''
-def refactor_py_ed25519(src_dir, out_dir):
+STAGED_TOKEN_SERVICE = '''"""Token service: MIGRATED by Aegis-PQC to a staged hybrid Ed25519 + ML-DSA-65 rollout.
+Public API unchanged (sign / verify / public_key_bytes); the mode (AEGIS_PQC_SIGNATURE_MODE) is read at every call."""
+{import_line}
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from pqcrypto.sign import ml_dsa_65
+class TokenService:
+    def __init__(self, private_key=None, ml_keypair=None, pqc_public_key=None):
+        self._sk = private_key or Ed25519PrivateKey.generate()
+        self._pk = self._sk.public_key()
+        # The ML-DSA key is lazy: classical mode never creates it. Create on first need (signing in a hybrid
+        # mode, or pqc_public_key_bytes / export_ml_keypair).
+        self._ml = (bytes(ml_keypair[0]), bytes(ml_keypair[1])) if ml_keypair is not None else None
+        self._peer_pqc = bytes(pqc_public_key) if pqc_public_key is not None else None
+    def _ml_keypair(self):
+        if self._ml is None:
+            pk, sk = ml_dsa_65.keygen()
+            self._ml = (bytes(pk), bytes(sk))
+        return self._ml
+    def export_ml_keypair(self):
+        """(public, secret) ML-DSA-65 key bytes; creates the key if absent. Store the secret like the Ed25519 key."""
+        return self._ml_keypair()
+    def pqc_public_key_bytes(self): return self._ml_keypair()[0]
+    def public_key_bytes(self): return self._pk.public_bytes_raw()
+    def _verify_key(self, mode):
+        if mode == "classical": return None
+        if self._peer_pqc is not None: return self._peer_pqc
+        if mode in ("sign-hybrid", "hybrid-only"): return self._ml_keypair()[0]
+        if self._ml is not None: return self._ml[0]
+        return rollout.peer_pqc_key(self.public_key_bytes())
+    def sign(self, payload: bytes) -> bytes:
+        return rollout.sign(rollout.mode(), payload, lambda p: self._sk.sign(p), lambda p: bytes(ml_dsa_65.sign(self._ml_keypair()[1], p)))
+    def verify(self, payload: bytes, signature: bytes) -> bool:
+        mode = rollout.mode()
+        pqc_pk = self._verify_key(mode)
+        def verify_classical(sig, p):
+            try: self._pk.verify(sig, p); return True
+            except Exception: return False
+        def verify_pqc(sig, p):
+            # No key (pqc_pk is None): ml_dsa_65.verify raises, which the helper counts as invalid.
+            ml_dsa_65.verify(pqc_pk, p, sig); return True
+        return rollout.verify(mode, payload, signature, verify_classical, verify_pqc)
+'''
+def refactor_py_ed25519(src_dir, out_dir, staged: bool = False):
     target=os.path.join(src_dir,"token_service.py")
     src=open(target).read()
     if "Ed25519PrivateKey" not in src: raise ValueError("pattern PY-ED25519-001 not found in token_service.py")
@@ -42,6 +84,11 @@ def refactor_py_ed25519(src_dir, out_dir):
     shutil.copytree(src_dir, out_dir)
     os.makedirs(os.path.join(out_dir,"reference"), exist_ok=True)
     shutil.copy(target, os.path.join(out_dir,"reference","reference_original.py"))
+    if staged:
+        # The orchestrator installs the helper; the template only imports it (package style when __init__.py exists).
+        imp = "from . import aegis_pqc_rollout as rollout" if os.path.exists(os.path.join(src_dir,"__init__.py")) else "import aegis_pqc_rollout as rollout"
+        open(os.path.join(out_dir,"token_service.py"),"w").write(STAGED_TOKEN_SERVICE.format(import_line=imp))
+        return {"pattern":"PY-ED25519-001","out":out_dir,"files_written":["token_service.py","reference/reference_original.py"]}
     open(os.path.join(out_dir,"hybrid_signer.py"),"w").write(HYBRID_SIGNER)
     new = '''"""Token service: MIGRATED by Aegis-PQC to hybrid Ed25519 + ML-DSA-65.
 Public API unchanged (sign / verify / public_key_bytes)."""

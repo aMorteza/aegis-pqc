@@ -40,12 +40,13 @@ def _read(path):
         return f.read()
 
 
-def _py_ed25519(root, d):
+def _py_ed25519(root, d, staged=False):
     from ..refactor import refactor_py_ed25519
     with tempfile.TemporaryDirectory() as td:
         out = os.path.join(td, "out")
-        refactor_py_ed25519(os.path.join(root, d), out)
-        files = {f: _read(os.path.join(out, f)) for f in ("hybrid_signer.py", "token_service.py")}
+        refactor_py_ed25519(os.path.join(root, d), out, staged=staged)
+        # Staged: the signer lives in the orchestrator-installed helper, so only token_service.py is written.
+        files = {f: _read(os.path.join(out, f)) for f in (("token_service.py",) if staged else ("hybrid_signer.py", "token_service.py"))}
     return files, (PY_PQC,)
 
 
@@ -82,7 +83,7 @@ TEMPLATES = {"PY-ED25519-001": _py_ed25519, "PY-X25519-001": _py_x25519,
              "GO-ED25519-001": _go_ed25519, "RS-ED25519-001": _rs_ed25519}
 
 
-def candidate(root: str, item, eligibility: dict | None) -> RuleCandidate | None:
+def candidate(root: str, item, eligibility: dict | None, staged: bool = False) -> RuleCandidate | None:
     """The template candidate for this item, or None when no template applies (different pattern, mixed
     patterns, or a directory not shaped like the template's reference service)."""
     findings = (eligibility or {}).get("findings") or []
@@ -95,7 +96,7 @@ def candidate(root: str, item, eligibility: dict | None) -> RuleCandidate | None
         return None
     d = item.directory or ""
     try:
-        res = fn(root, d)
+        res = fn(root, d, staged=True) if staged and fn is _py_ed25519 else fn(root, d)
     except (OSError, ValueError, UnicodeDecodeError):
         return None
     files, deps = res[0], res[1]

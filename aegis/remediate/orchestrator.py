@@ -446,7 +446,7 @@ class Orchestrator:
     def _rule_attempt(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard) -> str | None:
         """Deterministic first (aegis/remediate/rule_first.py): a template candidate through the same guards as a
         model patch. Never HOLDs: any failure falls back to the model with its full budget."""
-        cand = rule_first.candidate(tree, w, it.eligibility)
+        cand = rule_first.candidate(tree, w, it.eligibility, staged=self._strategy(w) == "staged")
         if cand is None:
             return None
         diff = rule_first.unified_diff(tree, cand.files)
