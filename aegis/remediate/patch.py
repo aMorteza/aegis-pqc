@@ -23,6 +23,7 @@ import tempfile
 import tomllib
 from dataclasses import dataclass, field
 
+from .. import rollout_helper
 from .workitems import ALLOWED_DEPS, WorkItem, is_test_path
 
 FORBIDDEN_PREFIXES = (".github/", ".gitlab-ci", ".circleci/", ".git/")
@@ -73,6 +74,10 @@ def check(diff: str, item: WorkItem, proposal: dict, tree: str) -> ApplyResult:
     pairs, errors = diff_paths(diff)
     paths = []
     for old, new in pairs:
+        touched = [_strip(x) for x in (old, new) if x != "/dev/null"]
+        helper = next((x for x in touched if os.path.basename(x) == rollout_helper.FILENAME), None)
+        if helper is not None:
+            errors.append(f"the rollout helper is provided by Aegis and may not be changed: {helper}"); continue
         if new == "/dev/null":
             errors.append(f"deleting files is not allowed: {_strip(old)}"); continue
         p = _strip(new)

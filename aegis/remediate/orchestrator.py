@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, field
 
 from .. import attest
 from .. import deps as depres
+from .. import rollout_helper
 from .. import scope as scopes
 from ..inference import PatchRequest, PRRequest, TestRequest, call_or_hold
 from ..inference.port import CodeFile
@@ -89,6 +90,7 @@ class ItemRun:
     eligibility: dict | None = None
     dependency_change: dict | None = None
     findings_left: list = field(default_factory=list)
+    rollout_helper: str | None = None  # tree-relative path of the installed rollout helper (staged Python items)
     wire_contract: dict | None = None  # side-channel hybrid check (Python); see wire_contract.py
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
 
@@ -280,8 +282,12 @@ class Orchestrator:
             base_tree = tree_sha3(pre)
             now = scan_path(tree)
             guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
+            if self._strategy(w) == "staged":
+                it.rollout_helper = rollout_helper.install(tree, _helper_dir(now, w))
             diff = self._patch_phase(tree, w, it, cmd, guard)
             if diff is None:
+                return
+            if self._helper_modified(tree, it):
                 return
             # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
             left = rescan.uncovered(pre, now, tree, scan_path(tree), w.files)
@@ -301,7 +307,7 @@ class Orchestrator:
                 return
             it.to("MUTANTS_GENERATED", f"{len(muts)} mutants")
             gate = self._test_phase(tree, pre, w, it, cmd, diff, muts)
-        if gate is None:
+        if gate is None or self._helper_modified(tree, it):
             return
         it.gate = gate
         self._describe(tree, w, it, diff, gate)
@@ -329,6 +335,20 @@ class Orchestrator:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as fh:
             json.dump(record, fh, indent=2)
+
+    def _helper_modified(self, tree: str, it: ItemRun) -> bool:
+        """HOLD when the installed rollout helper no longer matches the shipped source (staged items only)."""
+        if it.rollout_helper is None or rollout_helper.intact(tree, it.rollout_helper):
+            return False
+        it.to("HOLD", "rollout shape: helper file modified")
+        it.verdict = "HOLD - rollout shape: helper file modified"
+        return True
+
+    def _rollout_info(self, tree: str, w: WorkItem, it: ItemRun) -> dict | None:
+        """What the model is told about the installed helper; None for cutover items."""
+        if it.rollout_helper is None:
+            return None
+        return {"strategy": "staged", "helper_path": it.rollout_helper, "import_line": _import_line(tree, it.rollout_helper)}
 
     def _side_channel_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> bool:
         """HOLD when the patch leaves the original signature field classical-only and adds the PQC signature in a
@@ -372,7 +392,8 @@ class Orchestrator:
             it.to("CONTEXT_BUILT", f"{len(files)} files")
             req = PatchRequest(work_item=w.id, task=w.policy.task, policy=w.policy.id, files=files,
                                allowed_paths=w.allowed_paths, allowed_dependencies=ALLOWED_DEPS.get(w.language, ()),
-                               feedback=feedback, examples=(CodeFile(ex_path, ex_src),))
+                               feedback=feedback, examples=(CodeFile(ex_path, ex_src),),
+                               rollout=self._rollout_info(tree, w, it))
             inferred, hold = call_or_hold(self.port.propose_patch, req)
             if hold:
                 it.to("HOLD", hold); it.verdict = hold; return None
@@ -513,7 +534,8 @@ class Orchestrator:
             except ContextTooLarge as e:
                 it.to("HOLD", str(e)); it.verdict = f"HOLD - context too large: {e}"; return None
             req = TestRequest(work_item=w.id, task=w.policy.task, diff=diff, files=files,
-                              test_command=" ".join(cmd), feedback=feedback)
+                              test_command=" ".join(cmd), feedback=feedback,
+                              rollout=self._rollout_info(tree, w, it))
             inferred, hold = call_or_hold(self.port.propose_tests, req)
             if hold:
                 it.to("HOLD", hold); it.verdict = hold; return None
@@ -596,6 +618,23 @@ def _track(it: ItemRun, meta) -> None:
     u["latency_ms"] += meta.latency_ms
     u["input_tokens"] += int(meta.usage.get("input_tokens", meta.usage.get("prompt_tokens", 0)) or 0)
     u["output_tokens"] += int(meta.usage.get("output_tokens", meta.usage.get("completion_tokens", 0)) or 0)
+
+
+def _helper_dir(inventory: dict, w: WorkItem) -> str:
+    """Tree-relative directory for the helper: the directory of the work item's first migrated finding's file
+    (sorted paths), else of its first file, else its directory."""
+    ids = set(w.findings)
+    paths = sorted(f["file"] for f in inventory["findings"] if f["id"] in ids) or sorted(w.files)
+    d = os.path.dirname(paths[0]) if paths else w.directory
+    return d.replace("\\", "/")
+
+
+def _import_line(tree: str, helper_rel: str) -> str:
+    """Package style when the helper's directory has __init__.py, flat otherwise."""
+    name = os.path.splitext(os.path.basename(helper_rel))[0]
+    if os.path.isfile(os.path.join(tree, os.path.dirname(helper_rel), "__init__.py")):
+        return f"from . import {name} as rollout"
+    return f"import {name} as rollout"
 
 
 def tree_sha3(root: str) -> str:
