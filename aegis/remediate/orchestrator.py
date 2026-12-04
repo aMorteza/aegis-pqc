@@ -266,6 +266,7 @@ class Orchestrator:
         else:
             for it in live:
                 self._run_item(tree, works[it.id], it, cmd, inv)
+                self._restore_helper(tree, it)
 
         if self.deps is not None:
             self.deps.release()  # the cache entry may be evicted again once this run is over
@@ -340,6 +341,13 @@ class Orchestrator:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as fh:
             json.dump(record, fh, indent=2)
+
+    def _restore_helper(self, tree: str, it: ItemRun) -> None:
+        """On a staged HOLD, a helper that is present but not intact is rewritten pristine, so a tampered copy
+        never stays in the shared or output tree. (A helper removed because no patch was accepted stays removed.)"""
+        if (it.rollout_helper and it.state == "HOLD" and os.path.exists(os.path.join(tree, it.rollout_helper))
+                and not rollout_helper.intact(tree, it.rollout_helper)):
+            rollout_helper.install(tree, os.path.dirname(it.rollout_helper))
 
     def _helper_modified(self, tree: str, it: ItemRun) -> bool:
         """HOLD when the installed rollout helper no longer matches the shipped source (staged items only)."""
@@ -519,7 +527,9 @@ class Orchestrator:
         errs = []
         for f in files:
             p, base = f["path"], os.path.basename(f["path"])
-            if base in FORBIDDEN_TEST_FILES:
+            if patcher._shadows_helper(p):
+                errs.append(f"{p}: the rollout helper is provided by Aegis and may not be changed")
+            elif base in FORBIDDEN_TEST_FILES:
                 errs.append(f"{p}: test configuration files may not be added")
             elif not is_test_path(p) or not p.endswith(TEST_EXT.get(w.language, ())):
                 errs.append(f"{p}: not a {w.language} test file path")

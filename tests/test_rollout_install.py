@@ -125,6 +125,8 @@ def test_run_item_holds_when_patch_phase_leaves_helper_modified(tmp_path, monkey
     rec = o.run(os.path.join(FIX, "token", "before"), str(tmp_path / "out"))
     (it,) = rec["items"]
     assert it["state"] == "HOLD" and it["verdict"] == "HOLD - rollout shape: helper file modified"
+    # the tampered copy is replaced by the pristine helper in the output tree
+    assert rollout_helper.intact(str(tmp_path / "out" / "tree"), it["rollout_helper"])
 
 
 def test_helper_removed_when_no_patch_accepted(tmp_path):
@@ -150,3 +152,12 @@ def test_incomplete_covers_feedback_is_mode_aware(tmp_path):
         o._test_phase(str(tree), str(tree), w, it, ["true"], "diff", [])
         retry = [t["note"] for t in it.transitions if t["state"] == "RETRY"]
         assert retry and expect in retry[0], retry
+
+
+def test_model_test_file_under_helper_name_rejected(tmp_path):
+    (w,) = items_for("token")
+    o = Orchestrator(None, SandboxRunner(backend="none"), allow_unsandboxed=True)
+    files = [{"path": "tests/aegis_pqc_rollout/test_x.py", "content": "def test_x(): pass\n"},
+             {"path": "tests/test_ok.py", "content": "def test_x(): pass\n"}]
+    errs = o._check_test_files(str(tmp_path), w, files)
+    assert len(errs) == 1 and "the rollout helper is provided by Aegis and may not be changed" in errs[0]
