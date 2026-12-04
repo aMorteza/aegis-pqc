@@ -315,7 +315,7 @@ def test_patch_touching_other_findings_is_rejected(tmp_path, aegis_home):
     bdiff, btouch = make_diff(str(base), str(bad))
     gdiff, gtouch = make_diff(str(base), str(good))
     o, port = _orch([proposal(w.id, bdiff, btouch, ["pqcrypto"]), proposal(w.id, gdiff, gtouch, ["pqcrypto"]),
-                     make_test_proposal(w.id, WRAPPER_STRONG)], attempts=2)
+                     make_test_proposal(w.id, WRAPPER_STRONG)], attempts=2, rollout="cutover")
     rec = o.run(str(base), str(tmp_path / "out"))
     (it,) = rec["items"]
     notes = [t["note"] for t in it["transitions"] if t["state"] == "RETRY"]
@@ -361,7 +361,8 @@ def test_lost_findings_unit(tmp_path):
 def _ship(tmp_path, scope=None, override=None):
     from test_remediate import WRAPPER_STRONG, good_script, make_test_proposal
     w, p = good_script("wrapper")
-    o, _ = _orch([p, make_test_proposal(w.id, WRAPPER_STRONG)], attempts=4, scope=scope, scope_override=override)
+    o, _ = _orch([p, make_test_proposal(w.id, WRAPPER_STRONG)], attempts=4, scope=scope, scope_override=override,
+                 rollout="cutover")  # cutover-shaped fixture: staged bundles are covered by Task 10 fixtures
     rec = o.run(str(FIX / "wrapper" / "before"), str(tmp_path / "out"))
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP", it["transitions"]
@@ -370,11 +371,11 @@ def _ship(tmp_path, scope=None, override=None):
 
 
 def test_run_record_policy_hash_equals_bundle_eligibility_hash(tmp_path, aegis_home):
-    """Staged Python item (pilot-v3 default): the hash of the run record's policy_definition, which the verifier
-    recomputes, is the hash the bundle's eligibility signs."""
+    """Python item (pinned to cutover: the wrapper fixture is cutover-shaped): the hash of the run record's
+    policy_definition, which the verifier recomputes, is the hash the bundle's eligibility signs."""
     import hashlib
     _, record = _ship(tmp_path)
-    assert record["policy_definition"]["rollout"] == "staged"
+    assert record["policy_definition"]["rollout"] == "cutover"
     assert hashlib.sha3_256(scopes.canonical_json(record["policy_definition"])).hexdigest() == \
         record["bundle"]["eligibility"]["policy"]["sha3"]
 
@@ -389,7 +390,7 @@ def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     el = b["eligibility"]
     assert [x["id"] for x in el["findings"]] == sorted(it["findings"])
     assert el["policy"] == {"id": b["subject"]["policy"], "language": "Python",
-                            "sha3": policy_sha3(workitems.POLICIES[0], "Python", "staged")}
+                            "sha3": policy_sha3(workitems.POLICIES[0], "Python", "cutover")}
     assert el["scope"] == scopes.load().ref()
     ok, checks = v.verify_bundle(record, trust)
     assert ok, checks

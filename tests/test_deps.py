@@ -419,7 +419,8 @@ def test_resolve_once_from_pristine_tree_and_bound_into_signed_subject(tmp_path,
     diff, touches = make_diff(str(src), str(after))
     assert "requirements.txt" in touches
     r = FakeRunner()
-    o = _orch(r, tmp_path, [proposal(w.id, diff, touches, ["pqcrypto"]), make_test_proposal(w.id, WRAPPER_STRONG)])
+    o = _orch(r, tmp_path, [proposal(w.id, diff, touches, ["pqcrypto"]), make_test_proposal(w.id, WRAPPER_STRONG)],
+              rollout="cutover")
     rec = o.run(str(src), str(tmp_path / "out"))
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP", it["transitions"]

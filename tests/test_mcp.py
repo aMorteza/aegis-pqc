@@ -18,7 +18,9 @@ from test_remediate import FIX, make_diff  # noqa: E402
 TOOLS = {"aegis_scan", "aegis_plan", "aegis_context", "aegis_qualify_patch", "aegis_verify", "aegis_explain_hold"}
 # Argument names that would let an agent weaken the pipeline. None may exist on any tool.
 FORBIDDEN = ("skip", "network", "scope", "override", "equivalent", "unsandboxed", "sandbox", "image", "budget",
-             "attempts", "trust_any", "no_verify", "gate", "mutant")
+             "attempts", "trust_any", "no_verify", "gate", "mutant", "rollout")
+# The token fixture's reference patch is cutover-shaped: runs that replay it pin the server to cutover.
+CUTOVER = {"sandbox": "none", "allow_unsandboxed": True, "rollout": "cutover"}
 
 
 @pytest.fixture
@@ -75,7 +77,7 @@ def _item(tools):
 
 
 def test_end_to_end_ship_signed_and_verifiable(ws, aegis_home):
-    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)
+    tools = AegisTools(str(ws), **CUTOVER)
     scan = call(tools, "aegis_scan", {"path": "svc"})
     assert scan["confirmed"] >= 1 and scan["sarif"].startswith(".aegis/mcp/")
     wi = _item(tools)
@@ -166,7 +168,7 @@ def test_workspace_is_the_repo_runs_do_not_leak_into_later_scans(tmp_path, aegis
     subprocess.run(["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "ign"],
                    check=True)
     Budget(4).reset()
-    tools = AegisTools(str(root), sandbox="none", allow_unsandboxed=True)
+    tools = AegisTools(str(root), **CUTOVER)
     before_plan = call(tools, "aegis_plan", {"path": "."})["work_items"]
     before_scan = call(tools, "aegis_scan", {"path": "."})["finding_count"]
     wi = [w for w in before_plan if w["eligible"]][0]["work_item"]
@@ -199,7 +201,7 @@ def test_default_docker_runner_has_a_concrete_image(ws):
 
 
 def test_verify_recomputes_hashes_from_the_record(ws, aegis_home):
-    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)
+    tools = AegisTools(str(ws), **CUTOVER)
     wi = _item(tools)
     args = _reference(wi); args["path"] = "svc"
     res = call(tools, "aegis_qualify_patch", args)
@@ -248,3 +250,27 @@ def test_stdio_tool_calls_keep_stdout_pure_json_rpc(tmp_path, aegis_home):
         assert res["verdict"] in ("SHIP",) or res["verdict"].startswith("HOLD"), res
     finally:
         p.kill(); p.wait(timeout=10)
+
+
+@pytest.mark.parametrize("rollout", ["cutover", "staged"])
+def test_server_rollout_setting_reaches_the_orchestrator(ws, monkeypatch, rollout):
+    """The rollout strategy is server configuration: it reaches every Orchestrator the server builds."""
+    from aegis.remediate.orchestrator import Orchestrator
+    seen, init = [], Orchestrator.__init__
+
+    def spy(self, *a, **k):
+        init(self, *a, **k)
+        seen.append(self.rollout)
+    monkeypatch.setattr(Orchestrator, "__init__", spy)
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout=rollout)
+    args = _reference(_item(tools)); args["path"] = "svc"
+    call(tools, "aegis_qualify_patch", args)
+    assert seen == [rollout]
+
+
+def test_server_rollout_setting_is_validated():
+    from aegis.mcp_server import main
+    with pytest.raises(ValueError, match="rollout must be one of"):
+        AegisTools(".", rollout="hybrid")
+    with pytest.raises(SystemExit):
+        main(["--rollout", "hybrid"])

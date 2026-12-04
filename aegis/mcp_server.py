@@ -158,7 +158,13 @@ def _touches(diff: str) -> list[str]:
 # ------------------------------------------------------------------ tool implementations (plain functions, testable)
 class AegisTools:
     def __init__(self, workspace: str, sandbox: str = "docker", image: str | None = None, max_attempts: int = 4,
-                 allow_unsandboxed: bool = False):
+                 allow_unsandboxed: bool = False, rollout: str | None = None):
+        """rollout: server configuration ("staged" or "cutover"); None takes the scope's value. Tools never accept
+        it as an argument."""
+        from .scope import ROLLOUTS
+        if rollout is not None and rollout not in ROLLOUTS:
+            raise ValueError(f"rollout must be one of {list(ROLLOUTS)}")
+        self.rollout = rollout
         self.ws = Workspace(workspace)
         self.sandbox_backend, self.image = sandbox, image
         self.allow_unsandboxed = allow_unsandboxed
@@ -200,7 +206,7 @@ class AegisTools:
         items, unplanned = plan_items(inv)
         rows = []
         for w in items:
-            e = elig.check(w, inv, scope, False)
+            e = elig.check(w, inv, scope, False, scope.strategy(w.policy.id, w.language, self.rollout))
             rows.append({"work_item": w.id, "policy": w.policy.id, "language": w.language,
                          "directory": w.directory or ".", "files": list(w.files), "findings": list(w.findings),
                          "eligible": e["eligible"], "verdict": e["verdict"] or "ELIGIBLE",
@@ -266,7 +272,8 @@ class AegisTools:
         port = AgentPort(str(agent)[:100] or "unknown-agent", patch, tests, pr)
         out = os.path.join(self.out_root, "runs", f"{w.id}-{attempt:02d}")
         o = Orchestrator(port, self._runner(),
-                         Budgets(patch_attempts=2, test_attempts=2), allow_unsandboxed=self.allow_unsandboxed)
+                         Budgets(patch_attempts=2, test_attempts=2), allow_unsandboxed=self.allow_unsandboxed,
+                         rollout=self.rollout)
         rec = o.run(repo, out, only={w.id})
         it = next(i for i in rec["items"] if i["id"] == w.id)
         verdict = it["verdict"] or it["state"]
@@ -359,7 +366,8 @@ class AegisTools:
         from .remediate import eligibility as elig
         from .scanner import scan_path
         from .scope import load as load_scope
-        e = elig.check(w, scan_path(repo), load_scope(), False)
+        scope = load_scope()
+        e = elig.check(w, scan_path(repo), scope, False, scope.strategy(w.policy.id, w.language, self.rollout))
         if not e["eligible"]:
             return e["verdict"]
         try:
@@ -479,6 +487,9 @@ def main(argv=None) -> int:
     ap.add_argument("--image", default=None, help="sandbox image (default: the engine default)")
     ap.add_argument("--max-attempts", type=int, default=4, help="patch attempts per work item across calls")
     ap.add_argument("--reset-budgets", action="store_true", help="reset attempt budgets and exit")
+    ap.add_argument("--rollout", default=None, choices=["staged", "cutover"],
+                    help="rollout strategy for Python items (default: from scope, staged in pilot-v3); server "
+                         "configuration only, never a tool argument")
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="aegis-mcp %(levelname)s %(message)s")
     if a.reset_budgets:
@@ -488,7 +499,7 @@ def main(argv=None) -> int:
     if a.sandbox == "none" and not a.allow_unsandboxed:
         print("--sandbox none needs --allow-unsandboxed (operator opt-in)", file=sys.stderr)
         return 2
-    tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed)
+    tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed, rollout=a.rollout)
     log.info("workspace %s, sandbox %s", tools.ws.root, a.sandbox)
     build_server(tools).run(a.transport)
     return 0

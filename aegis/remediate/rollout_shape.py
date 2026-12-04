@@ -1,0 +1,325 @@
+"""Rollout shape check (spec section 4): HOLD a staged patch that does not route its signatures through the helper.
+
+A staged patch must keep every signature decision inside the vendored `aegis_pqc_rollout.py`, so that advancing the
+rollout stays configuration only. Run beside `wire_contract.py` on the pristine and patched trees (Python only), it
+reports, deterministically:
+  1. "helper missing or modified": the installed helper is absent or differs from the shipped source;
+  2. "missing helper sign call" / "missing helper verify call": a function that held a migrated finding and a
+     classical `.sign(` (`.verify(`) in the pristine tree has no helper `sign` (`verify`) call in the patched tree;
+  3. "PQC call outside a helper callable": a PQC sign/verify call (`wire_contract.PQC_NAME` on the call name) that is
+     not inside a lambda, nested def, or module/class function passed as the `sign_pqc`/`verify_pqc` argument of a
+     helper call, so it would bypass the mode (sites already present in the pristine file are not reported);
+  4. "mode is not a helper mode() call": the `mode` argument of a helper `sign`/`verify` call is anything other than
+     a helper `mode()` call, or a local name whose every assignment in that function is one;
+  5. "helper shadowed": a changed or added file rebinds the module-level name `aegis_pqc_rollout` to something other
+     than the helper (assignment, def/class, `import x as aegis_pqc_rollout`), writes a `sys.modules` key that
+     contains it, or calls `setattr`/`*.setattr` with it as the attribute name (or a dotted segment of a string).
+
+Rules 3-5 look only at Python files the patch changed or added, minus the helper itself; rules 3 and 4 also skip
+test files. Helper references resolve through `import aegis_pqc_rollout [as X]`, `import pkg.aegis_pqc_rollout`,
+`from <pkg or .> import aegis_pqc_rollout [as X]` and `from <...>aegis_pqc_rollout import sign [as s], verify, mode`.
+
+As conservative as `wire_contract.py`: what it cannot see is unchecked, never a problem. Out of reach: unparsable
+files, a migrated function renamed or removed by the patch, star imports of the helper, helper callables passed
+through containers or variables, dynamic names (`getattr`, f-strings, `importlib`), a
+`global aegis_pqc_rollout` rebinding inside a function, helper calls at module level (rule 4)."""
+from __future__ import annotations
+
+import ast
+import os
+import re
+from dataclasses import dataclass, field
+
+from .. import rollout_helper
+from ..findings import is_test_path
+from . import wire_contract
+
+STEM = os.path.splitext(rollout_helper.FILENAME)[0]
+PQC_SLOT = {"sign": (3, "sign_pqc"), "verify": (4, "verify_pqc")}  # positional index, keyword name
+MISSING, SHADOWED = "helper missing or modified", "helper shadowed"
+_OP = re.compile(r"(^|_)(sign|verify)(_|$)", re.I)  # call names that sign or verify
+OUTSIDE, BAD_MODE = "PQC call outside a helper callable", "mode is not a helper mode() call"
+
+
+@dataclass(frozen=True)
+class ShapeProblem:
+    file: str
+    function: str
+    line: int
+    reason: str
+
+    def describe(self) -> str:
+        where = f"{self.file}:{self.line} {self.function}()" if self.function else f"{self.file}:{self.line}"
+        return f"{self.reason} at {where}"
+
+
+@dataclass(frozen=True)
+class HelperRefs:
+    """How one module refers to the helper. `modules`: local names bound to the helper module itself.
+    `functions`: local name -> helper function name, from `from ...aegis_pqc_rollout import sign as s`.
+    Frozen but not hashable (the dict field): do not put it in a set or use it as a key."""
+    modules: frozenset[str] = frozenset()
+    functions: dict[str, str] = field(default_factory=dict)
+
+
+def helper_aliases(tree: ast.Module) -> HelperRefs:
+    """Helper references bound anywhere in `tree` (module level, `try:` blocks and function-local imports)."""
+    modules, functions = set(), {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                if a.asname and a.name.split(".")[-1] == STEM:
+                    modules.add(a.asname)
+                elif not a.asname and a.name == STEM:
+                    modules.add(STEM)   # `import pkg.aegis_pqc_rollout` binds `pkg`: see _helper_target
+        elif isinstance(n, ast.ImportFrom):
+            if (n.module or "").split(".")[-1] == STEM:
+                for a in n.names:
+                    if a.name != "*":
+                        functions[a.asname or a.name] = a.name
+            else:
+                for a in n.names:
+                    if a.name == STEM:
+                        modules.add(a.asname or a.name)
+    return HelperRefs(frozenset(modules), functions)
+
+
+def functions_at(src: str, lines) -> set[str]:
+    """Qualnames (`Class.method`, `func`, as in wire_contract) of the module/class-level functions enclosing the
+    given 1-based lines; a nested def counts as its outer function, a module-level line is skipped."""
+    try:
+        funcs = wire_contract._Module(ast.parse(src)).funcs
+    except SyntaxError:
+        return set()
+    return {q for q, fn in funcs.items() for ln in lines if fn.lineno <= ln <= (fn.end_lineno or fn.lineno)}
+
+
+def check(pre: str, tree: str, helper_rel: str, migrated: dict[str, set[str]]) -> list[ShapeProblem]:
+    """Every rollout shape problem of the patched `tree` against the pristine `pre`. `migrated` maps each file to
+    the qualnames of the functions that held a migrated finding in the pristine tree."""
+    out = []
+    if not rollout_helper.intact(tree, helper_rel):
+        out.append(ShapeProblem(helper_rel, "", 0, MISSING))
+    for rel, names in sorted(migrated.items()):
+        out += _missing_calls(pre, tree, rel, names)
+    helper = os.path.normpath(helper_rel)
+    for rel in wire_contract._changed_py(pre, tree):
+        if os.path.normpath(rel) == helper:
+            continue
+        after = _parse(os.path.join(tree, rel))
+        if after is None:
+            continue
+        rel = rel.replace(os.sep, "/")
+        out += _shadowing(after, rel)
+        if not is_test_path(rel):
+            out += _calls(after, _parse(os.path.join(pre, rel)), rel)
+    return sorted(set(out), key=lambda p: (p.file, p.line, p.function, p.reason))
+
+
+def hold_reason(problems: list[ShapeProblem]) -> str:
+    return "rollout shape: " + "; ".join(p.describe() for p in problems)
+
+
+# ---- rule 2
+def _missing_calls(pre, tree, rel, names) -> list[ShapeProblem]:
+    before, after = _parse(os.path.join(pre, rel)), _parse(os.path.join(tree, rel))
+    if before is None or after is None:
+        return []
+    old, new = wire_contract._Module(before), wire_contract._Module(after)
+    refs = helper_aliases(after)
+    out = []
+    for q in sorted(names):
+        if q not in old.funcs or q not in new.funcs:
+            continue
+        had = {c.func.attr for c in _call_nodes(old.funcs[q]) if isinstance(c.func, ast.Attribute)
+               and c.func.attr in PQC_SLOT and not _pqc_ref(c.func.value, old.pqc_imports, HelperRefs())}
+        has = {_helper_target(c, refs) for c in _call_nodes(new.funcs[q])}
+        for op in sorted(had - has):
+            out.append(ShapeProblem(rel, q, new.funcs[q].lineno, f"missing helper {op} call"))
+    return out
+
+
+# ---- rules 3 and 4
+def _calls(after: ast.Module, before: ast.Module | None, rel: str) -> list[ShapeProblem]:
+    refs = helper_aliases(after)
+    mod = wire_contract._Module(after)
+    seen = _baseline(before)
+    out = [ShapeProblem(rel, q, ln, OUTSIDE) for q, ln, key in _unwrapped(after, mod, refs) if key not in seen]
+    for q, fn in mod.funcs.items():
+        for c in _call_nodes(fn):
+            if _helper_target(c, refs) in PQC_SLOT:
+                m = c.args[0] if c.args else next((k.value for k in c.keywords if k.arg == "mode"), None)
+                if m is None or isinstance(m, ast.Starred):
+                    continue   # no visible mode argument: unchecked
+                if not _is_mode(m, fn, refs):
+                    out.append(ShapeProblem(rel, q, c.lineno, BAD_MODE))
+    return out
+
+
+def _baseline(before: ast.Module | None) -> set:
+    if before is None:
+        return set()
+    return {key for _, _, key in _unwrapped(before, wire_contract._Module(before), helper_aliases(before))}
+
+
+def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
+    """(qualname, line, (qualname, callee text)) of each PQC sign/verify call outside an allowed callable."""
+    by_name: dict[str, list] = {}
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            by_name.setdefault(n.name, []).append(n)
+    owners = {"self", "cls"} | {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+    allowed = set()
+    for c in _call_nodes(tree):
+        op = _helper_target(c, refs)
+        if op not in PQC_SLOT:
+            continue
+        idx, kw = PQC_SLOT[op]
+        arg = c.args[idx] if len(c.args) > idx else next((k.value for k in c.keywords if k.arg == kw), None)
+        if isinstance(arg, ast.Call) and _last(arg.func) == "partial" and arg.args:
+            arg = arg.args[0]
+        if isinstance(arg, ast.Lambda):
+            allowed.add(arg)
+        elif isinstance(arg, ast.Name):
+            allowed.update(by_name.get(arg.id, ()))
+        elif isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name) and arg.value.id in owners:
+            allowed.update(by_name.get(arg.attr, ()))   # self.m / cls.m / ClassName.m only: not key.sign
+    owner = {id(fn): q for q, fn in mod.funcs.items()}
+
+    def visit(node, q, ok):
+        for child in ast.iter_child_nodes(node):
+            cq = owner.get(id(child), q)
+            cok = ok or child in allowed
+            if isinstance(child, ast.Call) and not cok and _is_pqc_call(child, mod.pqc_imports, refs):
+                yield q, child.lineno, (q, ast.unparse(child.func))
+            yield from visit(child, cq, cok)
+    yield from visit(tree, "", False)
+
+
+def _is_pqc_call(c: ast.Call, pqc_imports, refs: HelperRefs) -> bool:
+    name = _last(c.func)
+    if name is None or _helper_target(c, refs) is not None:
+        return False
+    if not _OP.search(name):
+        return False
+    return _pqc_ref(c.func, pqc_imports, refs)
+
+
+def _pqc_ref(node, pqc_imports, refs: HelperRefs) -> bool:
+    """A name in `node` matches PQC_NAME or is a PQC import; helper names (which contain "pqc") never count."""
+    helper = refs.modules | set(refs.functions) | {STEM}
+    for sub in ast.walk(node):
+        name = sub.id if isinstance(sub, ast.Name) else sub.attr if isinstance(sub, ast.Attribute) else None
+        if name and name not in helper and (name in pqc_imports or wire_contract.PQC_NAME.search(name)):
+            return True
+    return False
+
+
+def _is_mode(node, fn, refs: HelperRefs) -> bool:
+    if isinstance(node, ast.Call):
+        return _helper_target(node, refs) == "mode" and not node.args and not node.keywords
+    if not isinstance(node, ast.Name):
+        return False
+    a = fn.args
+    if node.id in {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x}:
+        return False
+    values = []
+    for n in ast.walk(fn):
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            if any(node.id in wire_contract._target_names(t) for t in targets):
+                values.append(None if isinstance(n, ast.AugAssign) else n.value)
+        elif isinstance(n, (ast.For, ast.AsyncFor, ast.With, ast.AsyncWith, ast.comprehension)):
+            tgts = [n.target] if hasattr(n, "target") else [i.optional_vars for i in n.items if i.optional_vars]
+            if any(node.id in wire_contract._target_names(t) for t in tgts):
+                values.append(None)
+    return bool(values) and all(isinstance(v, ast.Call) and _is_mode(v, fn, refs) for v in values)
+
+
+# ---- rule 5
+def _shadowing(tree: ast.Module, rel: str) -> list[ShapeProblem]:
+    out = []
+
+    def flag(n):
+        out.append(ShapeProblem(rel, "", n.lineno, SHADOWED))
+
+    for n in _module_level(tree):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == STEM:
+            flag(n)
+        elif isinstance(n, ast.Import) and any(a.asname == STEM and a.name.split(".")[-1] != STEM for a in n.names):
+            flag(n)
+        elif isinstance(n, ast.ImportFrom) and any(a.asname == STEM and a.name != STEM for a in n.names):
+            flag(n)
+        elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and any(
+                STEM in wire_contract._target_names(t) for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):
+            flag(n)
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                if isinstance(t, ast.Attribute) and t.attr == STEM:
+                    flag(n)
+                elif isinstance(t, ast.Subscript) and _is_sys_modules(t.value) and _mentions(t.slice):
+                    flag(n)
+        elif isinstance(n, ast.Call) and isinstance(n.func, (ast.Attribute, ast.Name)):
+            name = _last(n.func)
+            if name == "setattr" and any(_names_stem(a) for a in n.args):
+                flag(n)
+            elif isinstance(n.func, ast.Attribute) and _is_sys_modules(n.func.value) and \
+                    any(_mentions(a) for a in list(n.args) + [k.value for k in n.keywords]):
+                flag(n)
+    return out
+
+
+def _module_level(tree: ast.Module):
+    """Statements that run in module scope: the body and nested if/try/with/for blocks, not defs or classes."""
+    stack = list(tree.body)
+    while stack:
+        n = stack.pop()
+        yield n
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for name in ("body", "orelse", "finalbody", "handlers"):
+                stack += [s for s in getattr(n, name, ()) if isinstance(s, (ast.stmt, ast.ExceptHandler))]
+            stack += [s for case in getattr(n, "cases", ()) for s in case.body]
+
+
+def _is_sys_modules(node) -> bool:
+    return wire_contract._dotted(node) in ("sys.modules", "modules")
+
+
+def _mentions(node) -> bool:
+    return any(isinstance(s, ast.Constant) and isinstance(s.value, str) and STEM in s.value for s in ast.walk(node))
+
+
+def _names_stem(node) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and STEM in node.value.split(".")
+
+
+# ---- shared
+def _helper_target(c: ast.Call, refs: HelperRefs) -> str | None:
+    """The helper function a call reaches (`sign`, `verify`, `mode`, ...), or None."""
+    f = c.func
+    if isinstance(f, ast.Name):
+        return refs.functions.get(f.id)
+    if isinstance(f, ast.Attribute):
+        base = wire_contract._dotted(f.value)
+        if base is not None and (base in refs.modules or base.split(".")[-1] == STEM):
+            return f.attr
+    return None
+
+
+def _call_nodes(node):
+    return [n for n in ast.walk(node) if isinstance(n, ast.Call)]
+
+
+def _last(node) -> str | None:
+    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+
+
+def _parse(path: str) -> ast.Module | None:
+    src = wire_contract._read(path)
+    if src is None:
+        return None
+    try:
+        return ast.parse(src)
+    except SyntaxError:
+        return None

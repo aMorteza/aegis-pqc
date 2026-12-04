@@ -41,6 +41,7 @@ from . import mutants as mutgen
 from . import patch as patcher
 from . import rescan
 from . import rule_first
+from . import rollout_shape
 from . import wire_contract
 from .context import ContextTooLarge, build_context
 from .workitems import ALLOWED_DEPS, WorkItem, is_test_path, policy_definition
@@ -92,6 +93,7 @@ class ItemRun:
     findings_left: list = field(default_factory=list)
     rollout_helper: str | None = None  # tree-relative path of the installed rollout helper (staged Python items)
     wire_contract: dict | None = None  # side-channel hybrid check (Python); see wire_contract.py
+    rollout_shape: dict | None = None  # staged items: helper routing check (Python); see rollout_shape.py
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
 
     def to(self, state: str, note: str = ""):
@@ -304,6 +306,8 @@ class Orchestrator:
                 return
             if self._side_channel_hold(pre, tree, w, it):
                 return
+            if self._rollout_shape_hold(pre, tree, w, it):
+                return
             muts = mutgen.generate(tree, diff)
             it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
                            "line": m.line, "description": m.description} for m in muts]
@@ -375,6 +379,22 @@ class Orchestrator:
             return False
         it.to("HOLD", f"wire contract: {len(found)} side-channel hybrid site(s)")
         it.verdict = "HOLD - " + wire_contract.hold_reason(found)
+        return True
+
+    def _rollout_shape_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> bool:
+        """Staged items: HOLD when the patch does not route its signatures through the rollout helper (spec 4).
+        Python only; other languages are recorded unchecked. Cutover items are not checked."""
+        if it.rollout_helper is None:
+            return False
+        if w.language != "Python":
+            it.rollout_shape = {"checked": False, "reason": f"not implemented for {w.language}"}
+            return False
+        problems = rollout_shape.check(pre, tree, it.rollout_helper, _migrated(pre, w))
+        it.rollout_shape = {"checked": True, "problems": [asdict(p) for p in problems]}
+        if not problems:
+            return False
+        it.to("HOLD", f"rollout shape: {len(problems)} problem(s)")
+        it.verdict = "HOLD - " + rollout_shape.hold_reason(problems)
         return True
 
     def _describe(self, tree, w, it, diff, gate):
@@ -646,6 +666,27 @@ def _helper_dir(inventory: dict, w: WorkItem) -> str:
     paths = sorted(f["file"] for f in inventory["findings"] if f["id"] in ids) or sorted(w.files)
     d = os.path.dirname(paths[0]) if paths else w.directory
     return d.replace("\\", "/")
+
+
+def _migrated(pre: str, w: WorkItem) -> dict[str, set[str]]:
+    """File -> qualnames of the pristine functions that hold one of the work item's findings (module-level findings
+    are skipped). Lines come from a scan of the pristine tree, which is byte-identical to the one that planned
+    the item."""
+    lines: dict[str, set[int]] = {}
+    ids = set(w.findings)
+    for f in scan_path(pre)["findings"]:
+        if f["id"] in ids and f["file"].endswith(".py"):
+            lines.setdefault(f["file"], set()).add(f["line"])
+    out = {}
+    for rel, lns in lines.items():
+        try:
+            with open(os.path.join(pre, rel), encoding="utf-8") as fh:
+                names = rollout_shape.functions_at(fh.read(), lns)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if names:
+            out[rel] = names
+    return out
 
 
 def _import_line(tree: str, helper_rel: str) -> str:

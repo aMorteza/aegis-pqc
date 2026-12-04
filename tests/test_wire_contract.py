@@ -158,3 +158,21 @@ def test_orchestrator_holds_side_channel_before_the_test_phase(tmp_path):
     assert it["verdict"].startswith("HOLD - wire contract: billing/receipts.py:")
     assert [s["pqc_field"] for s in it["wire_contract"]["side_channel"]] == ["sig_ml_dsa_65"]
     assert [t["state"] for t in it["transitions"]][-2:] == ["PATCHED", "HOLD"]
+
+
+def test_staged_shape_not_side_channel():
+    after = _after('''
+        return {"body": body, "sig": rollout.sign(rollout.mode(), body, self._sk.sign,
+                                                  lambda p: ml_dsa_65.sign(self._ml_sk, p)).hex()}
+    ''', header="from . import aegis_pqc_rollout as rollout")
+    assert _check(after) == []
+
+
+def test_side_channel_alongside_staging_still_holds():
+    after = _after('''
+        rollout.verify(rollout.mode(), body, b"", self._sk.public_key().verify, None)  # helper used, field not
+        return {"body": body, "sig": self._sk.sign(body).hex(),
+                "sig_pq": ml_dsa_65.sign(self._ml_sk, body).hex()}
+    ''', header="from . import aegis_pqc_rollout as rollout")
+    (f,) = _check(after)
+    assert (f.function, f.classical_field, f.pqc_field) == ("Book.issue", "sig", "sig_pq")

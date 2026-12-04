@@ -285,7 +285,7 @@ def test_remediate_cli_answer_book(tmp_path, capsys, aegis_home):
     from aegis.cli import main
     from aegis.inference.adapters.answer_book import pending
     repo = os.path.join(_root("token"), "before")
-    opts = ["--sandbox", "none", "--allow-unsandboxed", "--answers-model", "claude-opus-5-5"]
+    opts = ["--sandbox", "none", "--allow-unsandboxed", "--answers-model", "claude-opus-5-5", "--rollout", "cutover"]
     assert main(["remediate", repo, "--out", str(tmp_path / "x"), "--answers", str(tmp_path / "missing"), *opts]) == 2
     empty = tmp_path / "empty"; empty.mkdir()
     assert main(["remediate", repo, "--out", str(tmp_path / "r0"), "--answers", str(empty), *opts]) == 1
