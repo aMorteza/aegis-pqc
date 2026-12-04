@@ -200,9 +200,10 @@ def test_missing_pqc_key_lenient(r, ctx, m):
 
 
 @pytest.mark.parametrize("m", ["sign-hybrid", "hybrid-only"])
-def test_missing_pqc_key_loud(r, ctx, m):
+@pytest.mark.parametrize("kind", ["classical", "hybrid"])
+def test_missing_pqc_key_loud(r, ctx, m, kind):
     with pytest.raises(r.RolloutConfigError):
-        r.verify(m, PAYLOAD, ctx["hybrid"], ctx["ver_c"], None)
+        r.verify(m, PAYLOAD, ctx[kind], ctx["ver_c"], None)
 
 
 def test_peer_pqc_key_file(r, tmp_path, monkeypatch):

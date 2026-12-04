@@ -65,6 +65,9 @@ def verify(mode, payload, signature, verify_classical, verify_pqc):
     is judged as hybrid only and is never retried as classical.
     """
     _check(mode)
+    if verify_pqc is None and mode in ("sign-hybrid", "hybrid-only"):
+        # Loud on every call, whatever the signature kind: this verifier is misconfigured.
+        raise RolloutConfigError("%s=%s needs an ML-DSA-65 public key to verify" % (SETTING, mode))
     hybrid = signature.startswith(PREFIX)
     if not hybrid:
         if mode == "hybrid-only":
@@ -73,9 +76,7 @@ def verify(mode, payload, signature, verify_classical, verify_pqc):
     if mode == "classical":
         return False  # hybrid is not accepted yet; reject without parsing
     if verify_pqc is None:
-        if mode in ("sign-hybrid", "hybrid-only"):
-            raise RolloutConfigError("%s=%s needs an ML-DSA-65 public key to verify" % (SETTING, mode))
-        return False
+        return False  # accept-both: hybrid counts as invalid without a key
     if len(signature) < _HEADER_LEN:
         return False
     (n,) = struct.unpack(">H", signature[len(PREFIX):_HEADER_LEN])
