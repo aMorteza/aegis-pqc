@@ -39,7 +39,8 @@ protection.
 - **Per-key downgrade pinning** (for example, "after a hybrid signature from key K, reject classical ones from K").
 - **The cleanup patch** that removes the classical paths once every service runs `hybrid-only`. It is listed as
   phase 2 below and is not built here.
-- **Configuration systems other than one environment variable** (see Decisions).
+- **Configuration systems other than two environment variables**: the mode, and a verifier's peer-key file
+  (section 3a).
 
 ## Anti-goals (a failure even if it works)
 
@@ -96,7 +97,9 @@ The model writes none of it.
   def mode() -> str                      # reads os.environ[SETTING]; absent -> DEFAULT; any other value,
                                          # including "", raises ValueError (fail closed, at every call)
   def sign(mode, payload, sign_classical, sign_pqc) -> bytes
-  def verify(mode, payload, signature, verify_classical, verify_pqc) -> bool
+  def verify(mode, payload, signature, verify_classical, verify_pqc) -> bool   # verify_pqc may be None (no key)
+  def peer_pqc_key(ed25519_public_key) -> bytes | None   # AEGIS_PQC_PEER_KEYS file, section 3a
+  class RolloutConfigError(Exception)
   ```
   The `sign_*` and `verify_*` arguments are callables supplied by the patched code. `verify` returns False and
   never raises for a bad signature. It does raise for a bad mode.
@@ -114,15 +117,39 @@ The model writes none of it.
 - It keeps every existing public name, signature and type.
 - `sign()` returns `rollout.sign(rollout.mode(), payload, <classical sign>, <ML-DSA sign>)`.
 - `verify()` returns `rollout.verify(rollout.mode(), payload, sig, <classical verify>, <ML-DSA verify>)`.
-- It loads or creates the ML-DSA key pair through the same store as the existing key, exactly as the current
-  policy says.
-- It adds a way to export the ML-DSA public key, for example `pqc_public_key_bytes()`, so operators can
-  distribute it. `public_key_bytes()` keeps returning the raw Ed25519 bytes.
+- It loads or creates its own ML-DSA key pair through the same store as the existing key, as the current policy
+  says, but **lazily**:
+  - in `classical` mode nothing is read or written;
+  - the key is created on first need: signing in `sign-hybrid` or `hybrid-only`, or exporting the public key;
+  - so an `accept-both` deploy writes nothing to the store until an operator exports the key.
+- It adds `pqc_public_key_bytes()` for operators to export and distribute the key. It creates the key if absent.
+  `public_key_bytes()` keeps returning the raw Ed25519 bytes.
 - It adds differential tests that set the mode through the environment variable (`monkeypatch.setenv`) and cover
   every mode.
 
 The policy text in `port.py` changes to say this. The template (`PY-ED25519-001`, `aegis/hybrid_template.py`)
 changes to emit the same shape.
+
+### 3a. Verifiers of someone else's signatures: the peer-key file
+
+Some verify-only classes receive the signer's Ed25519 public key, for example
+`ledger_multi/before/ledger/verify.py` with `__init__(self, public_key)`. They also need that signer's ML-DSA public
+key, and their callers must not change.
+
+- The helper adds `peer_pqc_key(ed25519_public_key: bytes) -> bytes | None`.
+  - It reads a JSON file named by a second setting, `AEGIS_PQC_PEER_KEYS`.
+  - The file maps `{"<ed25519 public key hex>": "<ML-DSA-65 public key hex>"}`.
+  - The lookup uses the Ed25519 key the verifier already holds.
+- The patch may add an optional keyword argument to that constructor, for example
+  `pqc_public_key: bytes | None = None`. Existing calls still work. When the argument is given, it takes precedence
+  over the file.
+- When the key is missing:
+  - in `classical` or `accept-both`, hybrid signatures count as invalid and classical ones still verify. Nothing
+    breaks, because signers are not hybrid yet;
+  - in `sign-hybrid` or `hybrid-only`, `rollout.verify` raises `RolloutConfigError`. A misconfiguration is loud,
+    never a silent reject or accept. The helper's own tests cover this.
+- Advancing stays configuration only: deploy the file, then change the mode. Step 2 of the rollout record names
+  the file setting.
 
 ### 4. Rollout shape check (new, deterministic)
 
@@ -165,7 +192,7 @@ A new signed top-level field, `rollout`, is added; the change is additive, so 1.
  "helper": {"file": "<path in tree>", "version": "1", "sha3": "<hex>"},
  "steps": [
    "Deploy this change to every signer and verifier (default accept-both: no behaviour change for classical).",
-   "Publish each signer's ML-DSA-65 public key to every verifier of its signatures.",
+   "Publish each signer's ML-DSA-65 public key (pqc_public_key_bytes()) to every verifier of its signatures, via AEGIS_PQC_PEER_KEYS or the constructor argument.",
    "When every verifier runs accept-both and holds the key: set sign-hybrid on signers.",
    "When no classical signature still in circulation can be valid (longest token/signature lifetime has passed): set hybrid-only everywhere.",
    "Later: run the cleanup patch to remove the classical paths (phase 2)."],
@@ -173,12 +200,19 @@ A new signed top-level field, `rollout`, is added; the change is additive, so 1.
            "In classical, accept-both and sign-hybrid, a classical-only signature is accepted (downgrade window)."]}
 ```
 
-- `--rollout cutover` keeps today's hard cutover for services that sign and verify only for themselves, with no
-  signatures in flight. It records `{"strategy": "cutover"}`. **Staged is the default.**
+- **Cutover.** `--rollout cutover` keeps today's hard cutover, for services that sign and verify only for
+  themselves and have no signatures in flight. **Staged is the default.**
+  - Cutover is today's code path unchanged: today's prompt and template, with no helper, no shape check and no
+    `pin-mode` mutants.
+  - The policy definition hashed into the eligibility leaf carries `"rollout": "cutover"` instead of `"staged"`, so
+    the signed evidence binds the strategy either way.
+  - The bundle records `{"strategy": "cutover"}`. Go and Rust items are always cutover and record it explicitly:
+    `--require-rollout staged` rejects them, while `any` or `cutover` accepts them.
 - `tools/aegis-verify.py` gets a relying-party flag `--require-rollout staged|cutover|any`. With it set, a 1.2
   bundle (no record) fails that check only.
-- The Rust verifier (aegis-attest, push pending) must accept format 1.3. It ignores or checks `rollout`, and the
-  builder notes it in that repository.
+- `tools/aegis-verify.py` adds `"1.3"` to `KNOWN_VERSIONS`.
+- **The Rust verifier (aegis-attest) is not part of this build.** That repository's push is waiting on the
+  maintainer's approval. Until a follow-up there adds 1.3, it rejects 1.3 bundles, and the release notes say so.
 - **Policy identity.** Scope `pilot-v3.json` adds `"rollout": "staged"` to the
   `ED25519 -> HYBRID-ED25519-MLDSA65` policy entry. The policy id stays the same; the policy definition, and so the
   eligibility leaf's policy hash, changes. `pilot-v2` stays loadable for replaying old runs.
@@ -205,7 +239,8 @@ would fail, so they must set the mode explicitly:
 - **Reference tests.** `test_classical_only_*_rejected` in `tests/fixtures/remediation/{token,webhook,config_alg,decoy_hmac,keyfile_pem}/reference_tests.py`
   runs under `hybrid-only`.
 - **Acceptance tests.** `tests/fixtures/remediation/*/acceptance/test_acceptance.py` for token, config_alg,
-  jwt_eddsa, keyfile_pem, ledger_multi, decoy_hmac, kex_channel: classical-rejection assertions run under
+  jwt_eddsa, keyfile_pem, ledger_multi, decoy_hmac (not kex_channel: key exchange is out of scope, and its tests
+  check X25519 shares, not signatures): classical-rejection assertions run under
   `hybrid-only`, hybrid-emission assertions under `sign-hybrid`, and a new assertion checks that `accept-both`
   accepts both kinds. `config_alg`'s "no configuration reaches a classical-only signature" holds in `sign-hybrid`
   and `hybrid-only`, and its `expected.json` text changes accordingly. Go and Rust fixtures are unchanged
