@@ -20,7 +20,7 @@ A key embedded in a bundle proves nothing about who signed it, so nothing verifi
   agreement, a signed release note, the repository's security policy). Never send it inside a bundle.
 - **Verifier:** pass it with `--trust <fingerprint>` (repeatable) or `AEGIS_TRUSTED_KEYS=fp1,fp2`.
 - **Pilot runs:** also pin the scope with `--require-scope <scope sha3>` (printed in `docs/PILOT-SCOPE.md`), so only a
-  format 1.2 bundle signed under exactly that scope, and not overridden, verifies.
+  format 1.2 or 1.3 bundle signed under exactly that scope, and not overridden, verifies.
 
 ## 3. Verify
 
@@ -34,7 +34,7 @@ Exit code 0 = verified, 1 = failed, 2 = usage. The verifier prints every check a
 
 Signed by a throwaway key whose private half was discarded; regenerate with `python tools/make-verify-examples.py`.
 
-- Trusted signer: `f2e3f472e1675559d7cb34fab89f4b2084f66f15abd1f0fdee032aea10afb025` (`trusted-signer.txt`)
+- Trusted signer: `58a836b293aed79aa0437f12d5377ab7911f9f70090db8766c2b126e4daaa176` (`trusted-signer.txt`)
 - Scope the good bundle was signed under: `9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc` (`scope-sha3.txt`, the qualification scope)
 
 | File | Expected | Failing check |

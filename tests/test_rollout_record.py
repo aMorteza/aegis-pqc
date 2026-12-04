@@ -77,6 +77,9 @@ def test_pr_section_appended_after_model_text_and_no_notice_for_cutover(tmp_path
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP" and it["pr"]["title"] == PR_DESC["title"]  # the model's text is kept
     assert it["pr"]["rollout_section"].startswith("## Rollout")
+    body = it["pr"]["summary"]  # the text a person copies: model text first, then the section
+    assert body.startswith(PR_DESC["summary"]) and body.endswith(it["pr"]["rollout_section"])
+    assert body.index(PR_DESC["summary"]) < body.index("## Rollout")
     assert it["rollout"] == {"strategy": "cutover"}
     assert rr.NOTICE not in capsys.readouterr().out
 
