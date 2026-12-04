@@ -63,6 +63,13 @@ class Scope:
         e = self.entry(policy_id)
         return (e or {}).get("rollout", "cutover")
 
+    def strategy(self, policy_id: str, language: str, override: str | None = None) -> str:
+        """The rollout strategy that governs one (policy, language): Python takes the override or the scope's
+        value; every other language is always "cutover". The single home of this rule."""
+        if language != "Python":
+            return "cutover"
+        return override or self.rollout(policy_id)
+
     def excluded(self, path: str) -> str | None:
         p = path.replace("\\", "/")
         return next((g for g in self.document["exclude_paths"] if fnmatch.fnmatchcase(p, g)), None)
@@ -97,7 +104,7 @@ def validate(doc: dict) -> None:
     for e in doc["policies"]:
         _req(isinstance(e, dict) and _POLICY_KEYS <= set(e) <= _POLICY_KEYS | _POLICY_OPTIONAL,
              f"policy entry keys must be {sorted(_POLICY_KEYS)} plus optionally {sorted(_POLICY_OPTIONAL)}")
-        _req(e.get("rollout", "cutover") in ROLLOUTS, f"rollout must be one of {list(ROLLOUTS)}")
+        _req(e.get("rollout", "cutover") in ROLLOUTS, f"rollout must be one of {list(ROLLOUTS)}, got {e.get('rollout')!r}")
         pol = policy_by_id(e["policy"])
         _req(pol is not None, f"unknown policy {e['policy']!r}")
         _req(e["policy"] not in seen, f"duplicate policy {e['policy']!r}"); seen.add(e["policy"])
@@ -141,7 +148,7 @@ def render_markdown(scope: Scope | None = None) -> str:
         for pid in e["patterns"]:
             p = next(x for x in pol.patterns if x.id == pid)
             deps = ", ".join(f"`{x}`" for x in ALLOWED_DEPS.get(p.language, ()))
-            out.append(f"| {pol.id} (`{policy_sha3(pol, p.language)[:16]}`) | {p.language} | `{p.id}`: {p.description} | "
+            out.append(f"| {pol.id} (`{policy_sha3(pol, p.language, sc.strategy(pol.id, p.language))[:16]}`) | {p.language} | `{p.id}`: {p.description} | "
                        f"`{p.match.replace('|', chr(92) + '|')}` | {deps} |")
     out += ["", "## Eligibility evidence", "",
             "A work item reaches a model only if it passes all of these. Otherwise the item is `HOLD` with the "

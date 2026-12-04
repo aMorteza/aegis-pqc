@@ -25,7 +25,7 @@ def check(item: WorkItem, inventory: dict, scope: Scope, override: bool = False,
     """rollout: the item's strategy (Orchestrator._strategy); None derives it from the scope (Go is always cutover)."""
     pol = item.policy
     if rollout is None:
-        rollout = scope.rollout(pol.id) if item.language == "Python" else "cutover"
+        rollout = scope.strategy(pol.id, item.language)
     by_id = {f.get("id"): f for f in inventory["findings"]}
     failures, scope_failures, matched = [], [], []
     if not item.findings:

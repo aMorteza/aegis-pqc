@@ -41,7 +41,7 @@ def test_v2_entry_without_rollout_is_cutover():
 
 
 def test_bad_rollout_value_rejected(tmp_path):
-    with pytest.raises(scopes.ScopeError):
+    with pytest.raises(scopes.ScopeError, match=r"rollout must be one of .*got 'canary'"):
         scopes.load(_write(tmp_path, _doc(rollout="canary")))
     with pytest.raises(scopes.ScopeError):  # other unknown entry keys are still rejected
         scopes.load(_write(tmp_path, _doc(extra=1)))

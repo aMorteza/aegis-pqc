@@ -369,6 +369,16 @@ def _ship(tmp_path, scope=None, override=None):
     return it, json.loads(path.read_text())
 
 
+def test_run_record_policy_hash_equals_bundle_eligibility_hash(tmp_path, aegis_home):
+    """Staged Python item (pilot-v3 default): the hash of the run record's policy_definition, which the verifier
+    recomputes, is the hash the bundle's eligibility signs."""
+    import hashlib
+    _, record = _ship(tmp_path)
+    assert record["policy_definition"]["rollout"] == "staged"
+    assert hashlib.sha3_256(scopes.canonical_json(record["policy_definition"])).hexdigest() == \
+        record["bundle"]["eligibility"]["policy"]["sha3"]
+
+
 def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     pytest.importorskip("jsonschema")
     v = _verifier()

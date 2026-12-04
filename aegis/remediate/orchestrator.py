@@ -178,9 +178,7 @@ class Orchestrator:
 
     def _strategy(self, w: WorkItem) -> str:
         """"staged" or "cutover" for one work item: Go (and any non-Python language) is always cutover."""
-        if w.language != "Python":
-            return "cutover"
-        return self.rollout or self.scope.rollout(w.policy.id)
+        return self.scope.strategy(w.policy.id, w.language, self.rollout)
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
     def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
