@@ -162,7 +162,7 @@ def test_policy_and_scope_hashes_pinned():
                    ("ED25519 -> HYBRID-ED25519-MLDSA65", "Rust"): "3d16a27522970333",
                    ("X25519 -> HYBRID-X25519-MLKEM768", "Python"): "27a7358d528d401c"}
     assert scope.load(scope.DEFAULT_SCOPE.replace("pilot-v3", "pilot-v2")).sha3.startswith("704b6be44accb9ae")  # frozen
-    assert scope.load().sha3.startswith("a9b30df34e9c3885")  # v3 (default)
+    assert scope.load().sha3.startswith("08812d8e652db613")  # v3 (default)
     assert scope.load(scope.QUALIFICATION_SCOPE).sha3.startswith("9bd27be5e842334a")
 
 

@@ -2,8 +2,8 @@
 
 <!-- Generated from aegis/scope/pilot-v3.json by `python -m aegis.scope`. Do not edit by hand. -->
 
-**Aegis-PQC design-partner pilot scope, version 2 (4-week pilot)**  
-Scope `aegis-pilot` version `3`, scope hash (SHA3-256) `a9b30df34e9c388507856ae970919e7f3720c6f951318caa0790be136d4ff296`.
+**Aegis-PQC design-partner pilot scope, version 3 (4-week pilot)**  
+Scope `aegis-pilot` version `3`, scope hash (SHA3-256) `08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd`.
 
 Aegis migrates only the exact code patterns listed here, only when every finding in a work item carries the listed evidence, and only through the full gate (existing tests, differential tests, 100% kill of patch-derived mutants, signed bundle). Everything else is inventoried and reported, never patched.
 

@@ -1,7 +1,7 @@
 {
   "scope": "aegis-pilot",
   "version": "3",
-  "title": "Aegis-PQC design-partner pilot scope, version 2 (4-week pilot)",
+  "title": "Aegis-PQC design-partner pilot scope, version 3 (4-week pilot)",
   "summary": "Aegis migrates only the exact code patterns listed here, only when every finding in a work item carries the listed evidence, and only through the full gate (existing tests, differential tests, 100% kill of patch-derived mutants, signed bundle). Everything else is inventoried and reported, never patched.",
   "policies": [
     {
