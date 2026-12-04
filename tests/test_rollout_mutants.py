@@ -82,3 +82,21 @@ def test_rollout_modes_match_helper():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mutgen.ROLLOUT_MODES == tuple(mod.MODES)
+
+
+import pytest
+
+
+@pytest.mark.parametrize("call", ["ml_dsa_65.export_signing_key(sk)", "ml_dsa_65.designate(sk)",
+                                  "oqs.Signature('ML-DSA-65')", "ml_dsa_65.keygen()",
+                                  "ml_dsa_65.verify_sign(pk, m, s)"])
+def test_drop_pqc_sign_negative(tmp_path, call):
+    src = f"def f(sk, m):\n    return {call}\n"
+    assert not _ops(_gen(tmp_path, src), "drop-pqc-sign")
+
+
+@pytest.mark.parametrize("call", ["ml_dsa_65.sign(sk, m)", "dilithium.sign(sk, m)", "self._mldsa.sign(sk, m)",
+                                  "ml_dsa_65.sign_detached(sk, m)", "pqc_sign(sk, m)"])
+def test_drop_pqc_sign_positive(tmp_path, call):
+    src = f"def f(self, sk, m):\n    return {call}\n"
+    assert len(_ops(_gen(tmp_path, src), "drop-pqc-sign")) == 1

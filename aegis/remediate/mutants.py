@@ -14,7 +14,9 @@ Operators:
   slice-off-by-one        a slice bound on signature/ciphertext buffers moves by one
   skip-length-check       a guard (`if <cond>: return/raise`) on length/header never fires
   pin-mode                a helper `mode()` call becomes each mode literal, one mutant per mode (staged rollout)
-  drop-pqc-sign           a PQC-named sign call becomes `b""` (staged rollout)
+  drop-pqc-sign           a PQC-named sign call becomes `b""` (staged rollout). The call name needs a PQC token
+                          (`ml_dsa_65.sign`, `self._mldsa.sign`, `pqc_sign`); a receiver without one
+                          (`signer = oqs.Signature(...); signer.sign(m)`) is not matched.
 """
 from __future__ import annotations
 
@@ -99,10 +101,14 @@ def _call_name(call: ast.Call) -> str:
         return ""
 
 
+_SIGN_WORD = re.compile(r"^(sign|sign_\w+|\w+_sign)$")  # case-sensitive: `Signature` is a constructor
+
+
 def _signs(name: str) -> bool:
-    """The called function itself (last dotted segment) signs: `ml_dsa_65.sign`, not `self._signer.export_ml_keypair`."""
-    last = name.rsplit(".", 1)[-1].lower()
-    return "sign" in last and "verify" not in last
+    """The called function itself (last dotted segment) is a sign word: `ml_dsa_65.sign`, `pqc_sign`,
+    `sign_detached`; not `export_signing_key`, `designate`, `oqs.Signature` or a `signer` receiver."""
+    last = name.rsplit(".", 1)[-1]
+    return bool(_SIGN_WORD.match(last)) and "verify" not in last.lower()
 
 
 def _python_mutants(path: str, text: str, lines: set[int]) -> list[tuple[str, int, str, str]]:
