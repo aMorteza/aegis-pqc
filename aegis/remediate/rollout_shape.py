@@ -19,10 +19,19 @@ Rules 3-5 look only at Python files the patch changed or added, minus the helper
 test files. Helper references resolve through `import aegis_pqc_rollout [as X]`, `import pkg.aegis_pqc_rollout`,
 `from <pkg or .> import aegis_pqc_rollout [as X]` and `from <...>aegis_pqc_rollout import sign [as s], verify, mode`.
 
-As conservative as `wire_contract.py`: what it cannot see is unchecked, never a problem. Out of reach: unparsable
-files, a migrated function renamed or removed by the patch, star imports of the helper, helper callables passed
-through containers or variables, dynamic names (`getattr`, f-strings, `importlib`), a
-`global aegis_pqc_rollout` rebinding inside a function, helper calls at module level (rule 4)."""
+Slot-passed defs resolve lexically (`_Scopes`): a bare name to the def bound in the nearest enclosing function
+scope or at module level, `self.m`/`cls.m` to the enclosing class (or a same-module base class), `ClassName.m` to
+that class. A function never vouches for its own body, and a direct call to a slot-passed def made outside an
+allowed callable is itself a problem (rule 3).
+
+As conservative as `wire_contract.py`: what it cannot see is unchecked, never a problem. Not checked:
+  - unparsable files; a migrated function renamed or removed by the patch; star imports of the helper;
+  - variables or aliases holding a PQC function or object (`s = ml_dsa_65.sign`, module-level aliases,
+    `self.k = ml_dsa_65`), so calls through them are not seen as PQC calls;
+  - the oqs object API (`sig = oqs.Signature(...); sig.sign(p)`): the call name carries no PQC name;
+  - `functools.partial` beyond its first argument when passed in a slot, and partial objects bound to names;
+  - helper callables passed through containers or variables; dynamic names (`getattr` by string, f-strings,
+    `importlib`); a `global aegis_pqc_rollout` rebinding inside a function; helper calls at module level (rule 4)."""
 from __future__ import annotations
 
 import ast
@@ -163,12 +172,9 @@ def _baseline(before: ast.Module | None) -> set:
 
 
 def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
-    """(qualname, line, (qualname, callee text)) of each PQC sign/verify call outside an allowed callable."""
-    by_name: dict[str, list] = {}
-    for n in ast.walk(tree):
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            by_name.setdefault(n.name, []).append(n)
-    owners = {"self", "cls"} | {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+    """(qualname, line, (qualname, callee text)) of each PQC sign/verify call outside an allowed callable, and of
+    each direct call to a slot-passed def made outside an allowed callable (it would bypass the mode too)."""
+    scopes = _Scopes(tree)
     allowed = set()
     for c in _call_nodes(tree):
         op = _helper_target(c, refs)
@@ -180,20 +186,78 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
             arg = arg.args[0]
         if isinstance(arg, ast.Lambda):
             allowed.add(arg)
-        elif isinstance(arg, ast.Name):
-            allowed.update(by_name.get(arg.id, ()))
-        elif isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name) and arg.value.id in owners:
-            allowed.update(by_name.get(arg.attr, ()))   # self.m / cls.m / ClassName.m only: not key.sign
+        elif arg is not None:
+            enclosing = set(scopes.ancestors(c))   # a function never vouches for its own body
+            allowed.update(d for d in scopes.resolve(arg, c) if d not in enclosing)
     owner = {id(fn): q for q, fn in mod.funcs.items()}
 
     def visit(node, q, ok):
         for child in ast.iter_child_nodes(node):
             cq = owner.get(id(child), q)
             cok = ok or child in allowed
-            if isinstance(child, ast.Call) and not cok and _is_pqc_call(child, mod.pqc_imports, refs):
+            if isinstance(child, ast.Call) and not cok and (
+                    _is_pqc_call(child, mod.pqc_imports, refs) or any(d in allowed for d in scopes.resolve(child.func, child))):
                 yield q, child.lineno, (q, ast.unparse(child.func))
             yield from visit(child, cq, cok)
     yield from visit(tree, "", False)
+
+
+class _Scopes:
+    """Lexical resolution of a callable reference to the defs it can mean, within one module:
+    a bare name -> the def bound in the nearest enclosing function scope, else at module level (class bodies are
+    skipped, as in Python); `self.m` / `cls.m` -> method m of the enclosing class (or of a same-module base class);
+    `ClassName.m` -> method m of that class. Anything else resolves to nothing."""
+    _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+    def __init__(self, tree: ast.Module):
+        self.tree = tree
+        self.parent = {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+        self.classes: dict[str, list] = {}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.ClassDef):
+                self.classes.setdefault(n.name, []).append(n)
+
+    def ancestors(self, node):
+        while (node := self.parent.get(id(node))) is not None:
+            yield node
+
+    def resolve(self, ref, site) -> list:
+        if isinstance(ref, ast.Name):
+            for scope in self.ancestors(site):
+                if isinstance(scope, ast.ClassDef):
+                    continue
+                if isinstance(scope, self._DEFS + (ast.Module,)) and (d := self._bound(scope, ref.id)):
+                    return [d]
+            return []
+        if isinstance(ref, ast.Attribute) and isinstance(ref.value, ast.Name):
+            if ref.value.id in ("self", "cls"):
+                cls = next((a for a in self.ancestors(site) if isinstance(a, ast.ClassDef)), None)
+                return self._method(cls, ref.attr, set()) if cls is not None else []
+            return [d for c in self.classes.get(ref.value.id, ()) for d in self._method(c, ref.attr, set())]
+        return []
+
+    def _bound(self, scope, name):
+        """The last def named `name` bound directly in `scope` (if/try/with/for blocks included, nested defs not)."""
+        found, stack = None, list(scope.body)
+        while stack:
+            n = stack.pop(0)
+            if isinstance(n, self._DEFS):
+                if n.name == name and (found is None or n.lineno > found.lineno):
+                    found = n
+            elif not isinstance(n, (ast.ClassDef, ast.Lambda)):
+                for f in ("body", "orelse", "finalbody", "handlers"):
+                    stack += [s for s in getattr(n, f, ()) if isinstance(s, (ast.stmt, ast.ExceptHandler))]
+        return found
+
+    def _method(self, cls, name, seen) -> list:
+        if id(cls) in seen:
+            return []
+        seen.add(id(cls))
+        d = self._bound(cls, name)
+        if d is not None:
+            return [d]
+        return [m for b in cls.bases if isinstance(b, ast.Name) for c in self.classes.get(b.id, ())
+                for m in self._method(c, name, seen)]
 
 
 def _is_pqc_call(c: ast.Call, pqc_imports, refs: HelperRefs) -> bool:

@@ -273,3 +273,73 @@ def test_orchestrator_holds_on_rollout_shape(tmp_path, monkeypatch):
     assert it["rollout_shape"]["checked"] is True
     assert [p["reason"] for p in it["rollout_shape"]["problems"]] == ["mode is not a helper mode() call"]
     assert it["wire_contract"]["checked"] is True
+
+
+_HEAD = '''
+from pqcrypto.sign import ml_dsa_65
+from . import aegis_pqc_rollout as rollout
+'''
+
+
+@pytest.mark.parametrize("body,expected", [
+    # (a) a slot-passed method called directly elsewhere bypasses the mode
+    ('''
+class S:
+    def _second(self, p):
+        return ml_dsa_65.sign(self._ml_sk, p)
+    def sign(self, p):
+        return rollout.sign(rollout.mode(), p, self._sk.sign, self._second)
+    def sign_hybrid(self, p):
+        return self._sk.sign(p) + self._second(p)
+''', [("S.sign_hybrid", 8)]),
+    # (b) same-named method in another class is not vouched for by A passing its own _x
+    ('''
+class A:
+    def _x(self, p):
+        return ml_dsa_65.sign(self._ml_sk, p)
+    def sign(self, p):
+        return rollout.sign(rollout.mode(), p, self._sk.sign, self._x)
+class B:
+    def _x(self, p):
+        return ml_dsa_65.sign(self._ml_sk, p)
+    def sign(self, p):
+        return self._x(p)
+''', [("B._x", 9)]),
+    # (c) nested defs with the same name in different functions: only the passed one is allowed
+    ('''
+def f(p):
+    def _x(q):
+        return ml_dsa_65.sign(SK, q)
+    return rollout.sign(rollout.mode(), p, ED.sign, sign_pqc=_x)
+def g(p):
+    def _x(q):
+        return ml_dsa_65.sign(SK, q)
+    return _x(p)
+''', [("g", 8)]),
+    # (d) a function passing itself in the PQC slot does not exempt its own body
+    ('''
+class Signer:
+    def sign(self, payload):
+        if FLAG:
+            return rollout.sign(rollout.mode(), payload, self._sk.sign, self.sign)
+        return self._sk.sign(payload) + ml_dsa_65.sign(self._ml_sk, payload)
+''', [("Signer.sign", 6)]),
+])
+def test_slot_passed_defs_resolve_lexically(tmp_path, body, expected):
+    problems = _check(tmp_path, _HEAD + body, migrated={})
+    assert [(p.function, p.line - 3, p.reason) for p in problems] == [(f, ln, "PQC call outside a helper callable")
+                                                                     for f, ln in expected]
+
+
+def test_inherited_slot_method_and_lambda_wrapping_pass(tmp_path):
+    src = _HEAD + '''
+class Base:
+    def _ml(self, p):
+        return ml_dsa_65.sign(self._ml_sk, p)
+class S(Base):
+    def sign(self, p):
+        return rollout.sign(rollout.mode(), p, self._sk.sign, self._ml)
+    def sign2(self, p):
+        return rollout.sign(rollout.mode(), p, self._sk.sign, lambda q: self._ml(q))
+'''
+    assert _check(tmp_path, src, migrated={}) == []

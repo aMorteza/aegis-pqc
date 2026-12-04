@@ -306,7 +306,7 @@ class Orchestrator:
                 return
             if self._side_channel_hold(pre, tree, w, it):
                 return
-            if self._rollout_shape_hold(pre, tree, w, it):
+            if self._rollout_shape_hold(pre, tree, w, it, now):
                 return
             muts = mutgen.generate(tree, diff)
             it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
@@ -381,15 +381,16 @@ class Orchestrator:
         it.verdict = "HOLD - " + wire_contract.hold_reason(found)
         return True
 
-    def _rollout_shape_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> bool:
+    def _rollout_shape_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun, inventory: dict | None = None) -> bool:
         """Staged items: HOLD when the patch does not route its signatures through the rollout helper (spec 4).
-        Python only; other languages are recorded unchecked. Cutover items are not checked."""
+        Python only; other languages are recorded unchecked. Cutover items are not checked. inventory: the scan of
+        the pristine tree that planned the item (rescanned from `pre` when absent)."""
         if it.rollout_helper is None:
             return False
         if w.language != "Python":
             it.rollout_shape = {"checked": False, "reason": f"not implemented for {w.language}"}
             return False
-        problems = rollout_shape.check(pre, tree, it.rollout_helper, _migrated(pre, w))
+        problems = rollout_shape.check(pre, tree, it.rollout_helper, _migrated(pre, w, inventory))
         it.rollout_shape = {"checked": True, "problems": [asdict(p) for p in problems]}
         if not problems:
             return False
@@ -668,13 +669,13 @@ def _helper_dir(inventory: dict, w: WorkItem) -> str:
     return d.replace("\\", "/")
 
 
-def _migrated(pre: str, w: WorkItem) -> dict[str, set[str]]:
+def _migrated(pre: str, w: WorkItem, inventory: dict | None = None) -> dict[str, set[str]]:
     """File -> qualnames of the pristine functions that hold one of the work item's findings (module-level findings
-    are skipped). Lines come from a scan of the pristine tree, which is byte-identical to the one that planned
-    the item."""
+    are skipped). Lines come from `inventory`, the scan that planned the item over a tree byte-identical to `pre`,
+    or from a fresh scan of `pre`."""
     lines: dict[str, set[int]] = {}
     ids = set(w.findings)
-    for f in scan_path(pre)["findings"]:
+    for f in (inventory if inventory is not None else scan_path(pre))["findings"]:
         if f["id"] in ids and f["file"].endswith(".py"):
             lines.setdefault(f["file"], set()).add(f["line"])
     out = {}
