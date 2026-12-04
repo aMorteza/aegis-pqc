@@ -15,7 +15,6 @@ keywords = ["post-quantum", "pqc", "ml-kem", "ml-dsa", "slh-dsa", "fips-203", "f
             "cryptography", "crypto-agility", "cbom", "attestation", "devsecops", "security"]
 classifiers = [
   "Development Status :: 3 - Alpha",
-  "License :: OSI Approved :: Apache Software License",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Intended Audience :: Information Technology",
