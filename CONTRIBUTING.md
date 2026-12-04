@@ -38,6 +38,8 @@ Tests use a temporary `AEGIS_HOME`, so they never touch your real keys.
 - Changes to signing, verification, Merkle or key handling need a negative test in
   `tests/test_trust.py` showing the attack you are preventing fails.
 - Keep pull requests focused; describe what you verified and how.
+- Don't edit `CHANGELOG.md`: add a fragment under `changes/` ([changes/README.md](changes/README.md)), so parallel
+  pull requests don't conflict. New subcommands are one line in `aegis.cli.COMMANDS`, in alphabetical order.
 - **No contributor license agreement.** Aegis-PQC is open source under the
   [Apache License 2.0](LICENSE). By submitting a contribution, you agree to license
   it under Apache-2.0, and you confirm you have the right to do so. That is the whole
