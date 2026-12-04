@@ -53,7 +53,7 @@ def sign(mode, payload, sign_classical, sign_pqc):
 def _call(fn, part, payload):
     # A verifier that raises means "not valid", never "valid" and never a crash.
     try:
-        return bool(fn(part, payload))
+        return fn(part, payload) is True  # a truthy non-bool is not a clean "valid"
     except Exception:
         return False
 
@@ -68,6 +68,9 @@ def verify(mode, payload, signature, verify_classical, verify_pqc):
     if verify_pqc is None and mode in ("sign-hybrid", "hybrid-only"):
         # Loud on every call, whatever the signature kind: this verifier is misconfigured.
         raise RolloutConfigError("%s=%s needs an ML-DSA-65 public key to verify" % (SETTING, mode))
+    if not isinstance(signature, (bytes, bytearray, memoryview)):
+        return False
+    signature = bytes(signature)
     hybrid = signature.startswith(PREFIX)
     if not hybrid:
         if mode == "hybrid-only":
@@ -103,7 +106,8 @@ def peer_pqc_key(ed25519_public_key):
             table = json.load(f)
         if not isinstance(table, dict):
             return None
-        value = table.get(bytes(ed25519_public_key).hex())
+        wanted = bytes(ed25519_public_key).hex()
+        value = next((v for k, v in table.items() if isinstance(k, str) and k.lower() == wanted), None)
         return bytes.fromhex(value) if isinstance(value, str) else None
     except (OSError, ValueError, TypeError):
         return None

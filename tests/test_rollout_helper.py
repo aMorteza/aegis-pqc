@@ -174,11 +174,6 @@ def test_truncated(r, ctx, m, cut):
     assert r.verify(m, PAYLOAD, ctx["hybrid"][:cut], ctx["ver_c"], ctx["ver_p"]) is False
 
 
-def test_cut_at_15_bytes(r, ctx):
-    for m in HYBRID_MODES:
-        assert r.verify(m, PAYLOAD, ctx["hybrid"][:15], ctx["ver_c"], ctx["ver_p"]) is False
-
-
 def test_verify_callable_raise_is_false(r, ctx):
     def boom(sig, p):
         raise RuntimeError("x")
@@ -244,3 +239,52 @@ def test_install_and_intact(tmp_path):
     assert not rh.intact(str(tmp_path), "nope/x.py")
     assert rh.SHA3 == hashlib.sha3_256(rh.source().encode()).hexdigest()
     assert rh.source().encode() == HELPER_PATH.read_bytes()
+
+
+def test_truthy_non_bool_is_invalid(r, ctx):
+    assert r.verify("classical", PAYLOAD, ctx["classical"], lambda s, p: 1, None) is False
+    assert r.verify("classical", PAYLOAD, ctx["classical"], lambda s, p: "yes", None) is False
+    assert r.verify("classical", PAYLOAD, ctx["classical"], lambda s, p: True, None) is True
+
+
+@pytest.mark.parametrize("m", list(EXPECT))
+def test_bytes_like_signature_accepted(r, ctx, m):
+    for which, key in enumerate(("classical", "hybrid")):
+        for conv in (bytearray, memoryview):
+            got = r.verify(m, PAYLOAD, conv(ctx[key]), ctx["ver_c"], ctx["ver_p"])
+            assert got is EXPECT[m][which]
+
+
+@pytest.mark.parametrize("m", list(EXPECT))
+@pytest.mark.parametrize("bad", [None, "str", 5, [1, 2]])
+def test_non_bytes_signature_false(r, ctx, m, bad):
+    assert r.verify(m, PAYLOAD, bad, ctx["ver_c"], ctx["ver_p"]) is False
+
+
+def test_peer_pqc_key_case_insensitive(r, tmp_path, monkeypatch):
+    ed_pub, ml_pub = bytes.fromhex("abcdef" * 5 + "abcd"), b"\x02" * 4
+    f = tmp_path / "peers.json"
+    f.write_text(json.dumps({ed_pub.hex().upper(): ml_pub.hex().upper()}))
+    monkeypatch.setenv(r.PEER_KEYS_SETTING, str(f))
+    assert r.peer_pqc_key(ed_pub) == ml_pub
+
+
+@pytest.mark.parametrize("bad", ["/abs", "../up", "a/../../up", "a/.."])
+def test_install_rejects_escape(tmp_path, bad):
+    from aegis import rollout_helper as rh
+
+    with pytest.raises(ValueError):
+        rh.install(str(tmp_path / "tree"), bad)
+    assert not (tmp_path / "up").exists()
+
+
+def test_install_rejects_symlink_escape(tmp_path):
+    from aegis import rollout_helper as rh
+
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tmp_path / "outside").mkdir()
+    (tree / "link").symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError):
+        rh.install(str(tree), "link")
+    assert not list((tmp_path / "outside").iterdir())
