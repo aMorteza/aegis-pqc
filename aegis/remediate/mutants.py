@@ -101,6 +101,12 @@ def _call_name(call: ast.Call) -> str:
         return ""
 
 
+def _signs(name: str) -> bool:
+    """The called function itself (last dotted segment) signs: `ml_dsa_65.sign`, not `self._signer.export_ml_keypair`."""
+    last = name.rsplit(".", 1)[-1].lower()
+    return "sign" in last and "verify" not in last
+
+
 def _python_mutants(path: str, text: str, lines: set[int]) -> list[tuple[str, int, str, str]]:
     try:
         tree = ast.parse(text)
@@ -129,7 +135,7 @@ def _python_mutants(path: str, text: str, lines: set[int]) -> list[tuple[str, in
                 for m in ROLLOUT_MODES:
                     if m != ROLLOUT_DEFAULT:
                         add("pin-mode", node, _replace(text, node, f'"{m}"'), f'pin `mode()` to "{m}"')
-            elif "sign" in name.lower() and "verify" not in name.lower() and wire_contract.PQC_NAME.search(name):
+            elif _signs(name) and wire_contract.PQC_NAME.search(name):
                 add("drop-pqc-sign", node, _replace(text, node, 'b""'), f'replace `{name}(...)` with b""')
             if name.endswith("verify") and PQC_NAME.search(name) and not _is_stmt_call(tree, node):
                 add("strip-pqc-verify", node, _replace(text, node, "True"), f"replace `{name}(...)` with True")

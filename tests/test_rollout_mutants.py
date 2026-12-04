@@ -67,3 +67,8 @@ def test_pin_mode_survives_cap(tmp_path):
     assert len(muts) - 6 <= mutgen.MAX_MUTANTS and len(muts) > mutgen.MAX_MUTANTS
     assert muts == _gen(tmp_path, src)  # deterministic
     assert len({m.id for m in muts}) == len(muts)
+
+
+def test_drop_pqc_sign_ignores_signer_in_receiver_name(tmp_path):
+    src = "def f(self):\n    return self._signer.export_ml_keypair()\n"
+    assert not _ops(_gen(tmp_path, src), "drop-pqc-sign")
