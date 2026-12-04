@@ -30,6 +30,9 @@ class OpenAICompatPort(BasePort):
         self.timeout = timeout
         self.max_tokens = max_tokens
 
+    def endpoint_host(self):
+        return self.base_url
+
     def describe(self) -> ModelDescriptor:
         return ModelDescriptor(provider="openai-compatible", model_requested=self.model,
                                adapter_version=f"openai-compat-{self.ADAPTER_VERSION}")

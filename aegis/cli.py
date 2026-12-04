@@ -384,6 +384,9 @@ def remediate_cmd(argv):
     ap.add_argument("--scope-override", metavar="REASON",
                     help="let out-of-scope items proceed (never failed policy preconditions); the reason is "
                          "logged in the run record and signed into each bundle, and verifiers reject it by default")
+    ap.add_argument("--no-rule-first", action="store_true",
+                    help="do not try the matching deterministic template patch before the model "
+                         "(always off when replaying an answer book, whose calls are numbered)")
     ap.add_argument("--answers", metavar="DIR", help="answer-book mode: replay this repository's answers from "
                     "DIR/NN-<op>.json (no API calls; a missing answer writes its request file there and the item "
                     "HOLDs; see inference/adapters/answer_book.py). Overrides --provider")
@@ -407,11 +410,13 @@ def remediate_cmd(argv):
         port=_make_port(a)
     o=Orchestrator(port, SandboxRunner(backend=a.sandbox, image=a.image),
                    Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts),
-                   allow_unsandboxed=a.allow_unsandboxed, scope=sc, scope_override=a.scope_override, **_deps_opts(a))
+                   allow_unsandboxed=a.allow_unsandboxed, scope=sc, scope_override=a.scope_override,
+                   rule_first=not a.no_rule_first and not getattr(a, "answers", None), **_deps_opts(a))
     print(f"Scope: {sc.id}@{sc.version} sha3={sc.sha3}" + (f"  OVERRIDE: {a.scope_override}" if a.scope_override else ""))
     rec=o.run(a.repo, a.out)
     for it in rec["items"]:
-        print(f"{it['id']}  {it['policy']}  {it['directory'] or '.'}  attempts={it['attempts']}  {it['verdict']}")
+        print(f"{it['id']}  {it['policy']}  {it['directory'] or '.'}  attempts={it['attempts']}  "
+              f"patch={it.get('patch_source', 'model')}  {it['verdict']}")
     print(f"Run record: {a.out}/remediation-run.json  |  patched tree: {a.out}/tree")
     if a.answers:
         from .inference.adapters.answer_book import pending

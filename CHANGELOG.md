@@ -14,6 +14,15 @@ All notable changes to this project are documented here. The format follows
   products on. Earlier BSL-1.1 versions remain governed by the license they shipped with.
 
 ### Added
+- **Deterministic-first remediation.** `aegis remediate` first tries the matching template refactorer
+  (PY-ED25519-001, PY-X25519-001, GO-ED25519-001, RS-ED25519-001) as a patch through the same guards as a model
+  patch, and falls back to the model with its full budget on any failure. The model still writes the differential
+  tests. Recorded as a `rule:<pattern>` provenance record. `--no-rule-first` turns it off; qualification and
+  answer-book replays never use it. Templates fit example-shaped services only, so most real items use the model.
+- **Large target files no longer HOLD.** A file over the context cap is sent as an excerpt: imports plus the minimal
+  enclosing function/class of each finding (Python, via `ast`) or a ±60-line window (other languages), with real line
+  numbers. The model's unified diff is still checked by the guarded applier against the real file.
+- **`endpoint_host`** (hostname only) in signed inference records for network adapters.
 - **Scanner: multi-rule lines.** When the binding pass resolves a different rule on a line that already has a
   finding, it adds a finding (`multi_rule: true`), e.g. `Signature.getInstance("SHA1withRSA")` is RSA and SHA-1.
   Existing findings and their IDs never change: new findings take their ID ordinals after every older one.
