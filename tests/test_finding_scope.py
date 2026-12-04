@@ -386,7 +386,7 @@ def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     trust = {aegis_home["bundle"]}
     it, record = _ship(tmp_path)
     b = record["bundle"]
-    assert b["bundle_version"] == "1.2"
+    assert b["bundle_version"] == "1.3"
     el = b["eligibility"]
     assert [x["id"] for x in el["findings"]] == sorted(it["findings"])
     assert el["policy"] == {"id": b["subject"]["policy"], "language": "Python",
@@ -412,7 +412,7 @@ def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     ok, c = tampered(lambda r: r["bundle"]["eligibility"]["findings"].append(
         {"id": "F1-" + "0" * 32, "rule": "ED25519", "pattern": "PY-ED25519-001"}))
     assert not ok and c["ml_dsa_65_signature_over_bundle"] is False and c["eligibility_findings_in_inventory"] is False
-    ok, c = tampered(lambda r: r["bundle"].update(bundle_version="1.3"))
+    ok, c = tampered(lambda r: r["bundle"].update(bundle_version="1.9"))
     assert not ok and c["known_bundle_version"] is False
 
 

@@ -324,7 +324,7 @@ class AegisTools:
             try:
                 checks["inventory_hash_matches"] = hashlib.sha3_256(canonical_json(inv)).hexdigest() == b.get("inventory_hash")
                 checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
-                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2") else ())
+                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2", "1.3") else ())
                 checks["merkle_root_matches"] = merkle_root(leaves) == b.get("merkle_root")
             except (KeyError, TypeError, ValueError):
                 checks["record_well_formed"] = False

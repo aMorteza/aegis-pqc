@@ -52,7 +52,7 @@ import os
 import sys
 
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
-KNOWN_VERSIONS = ("1.0", "1.1", "1.2")
+KNOWN_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
 
 
 def _h(b): return hashlib.sha3_256(b).digest()
@@ -178,20 +178,20 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
         fs, st = _obj(inv).get("findings"), _obj(pl).get("steps")
         fs, st = (fs if isinstance(fs, list) else []), (st if isinstance(st, list) else [])
         leaves = [canonical_json(f) for f in fs] + [canonical_json(x) for x in st]
-        if version in ("1.1", "1.2"):
+        if version in ("1.1", "1.2", "1.3"):
             inf = run.get("inference", [])
             inf = inf if isinstance(inf, list) else []
             checks["inference_leaf_count_matches"] = len(inf) == b.get("inference_leaf_count")
             leaves += [canonical_json(i) for i in inf]
         checks["merkle_root_recomputed_matches"] = merkle_root(leaves) == b.get("merkle_root")
-    overridden = _check_eligibility(run, b, checks) if version == "1.2" else False
+    overridden = _check_eligibility(run, b, checks) if version in ("1.2", "1.3") else False
     authentic = all(v is True for v in checks.values())
     checks["verdict"] = b.get("verdict")
     if require_scope:
-        checks["required_scope_matches"] = (version == "1.2" and str(
+        checks["required_scope_matches"] = (version in ("1.2", "1.3") and str(
             _obj(_obj(b.get("eligibility")).get("scope")).get("sha3", "")).lower() == require_scope.lower())
     authentic = authentic and checks.get("required_scope_matches", True)
-    if version == "1.2":
+    if version in ("1.2", "1.3"):
         checks["scope_override"] = overridden
     policy_ok = _policy(b, policy or {}, checks)
     ok = authentic and policy_ok and (any_verdict or str(b.get("verdict", "")).startswith("SHIP")) \

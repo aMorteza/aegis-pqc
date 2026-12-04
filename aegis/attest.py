@@ -18,6 +18,7 @@ import json
 BUNDLE_VERSION = "1.0"
 BUNDLE_VERSION_REMEDIATION = "1.1"  # adds subject + inference leaves
 BUNDLE_VERSION_ELIGIBILITY = "1.2"  # 1.1 + eligibility (finding ids, policy id+hash, scope id/version/hash/override)
+BUNDLE_VERSION_ROLLOUT = "1.3"  # 1.2 + signed rollout record
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
 
 
@@ -79,11 +80,12 @@ def unsigned_reason(e: BaseException) -> tuple[str, str]:
     return f"signing failed ({name})", f"signing failed: {name}"
 
 
-def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, eligibility=None):
+def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, eligibility=None, rollout=None):
     """Build and sign a bundle. mutation_result=None means no migration ran
     (inventory-only scan): the verdict can never be SHIP in that case.
     eligibility (format 1.2): {"findings": [{id, rule, pattern}], "policy": {id, sha3},
-    "scope": {id, version, sha3, override, override_reason}}."""
+    "scope": {id, version, sha3, override, override_reason}}.
+    rollout (format 1.3): the signed rollout record (see aegis.remediate.rollout_record); non-None sets 1.3."""
     from . import __version__
     v11 = inference is not None or subject is not None or eligibility is not None
     leaves = leaves_for(inventory, plan, inference or ())
@@ -94,7 +96,8 @@ def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, 
     else:
         verdict = "HOLD - mutation gate not passed"
     body = {
-        "bundle_version": (BUNDLE_VERSION_ELIGIBILITY if eligibility is not None else
+        "bundle_version": (BUNDLE_VERSION_ROLLOUT if rollout is not None else
+                           BUNDLE_VERSION_ELIGIBILITY if eligibility is not None else
                            BUNDLE_VERSION_REMEDIATION if v11 else BUNDLE_VERSION),
         "tool": "aegis-pqc",
         "tool_version": __version__,
@@ -119,6 +122,8 @@ def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, 
     if eligibility is not None:
         # What was eligible, under which policy definition and which pilot scope: all signed.
         body["eligibility"] = eligibility
+    if rollout is not None:
+        body["rollout"] = rollout
     try:
         from .signing import sign_message
         sig = sign_message(signing_message(body))
