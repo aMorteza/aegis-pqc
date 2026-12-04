@@ -78,12 +78,38 @@ Mutation gate: PASSED (3/3)
 Bundle: verdict SHIP | signature SIGNED
 ```
 
+### Migrate your own code with a model
+
+The templates above fit example-shaped services. For everything else, `aegis remediate` has a language model
+**propose** the patch and its tests, and deterministic code **decides**:
+
+```bash
+pip install 'aegis-pqc[agents]'
+aegis remediate path/to/your/repo --out out/run --provider anthropic   # or bedrock, vertex, foundry, openai-compat
+```
+
+- **Your model, your account.** Claude API, Amazon Bedrock, Google Vertex AI, Microsoft Foundry, or any
+  OpenAI-compatible endpoint (vLLM, Ollama, a gateway). Credentials stay in the provider's own SDK.
+- **The model proposes; the gate decides.** Every patch goes through the guarded applier (allowed paths only, no
+  edits to existing tests or CI, no lost findings), your own tests and the model's new tests in a network-less
+  sandbox, and a mutation gate derived from the patch. Anything short of that is HOLD, with a reason.
+- **Deterministic first.** When a template fits, it is tried before the model.
+- **Large files** are sent as excerpts around each finding instead of HOLDing.
+- **Signed provenance.** Each model call is a leaf in the signed bundle: provider, model requested and answered,
+  prompt and response hashes, redaction count and endpoint host. Secrets are redacted before anything is sent.
+- **No API? Replay.** `--answers DIR` replays a recorded answer book with no network, for audits and air-gapped
+  evaluation. `aegis qualify` scores a model on fixtures with known answers before you trust it.
+- **Bring your own agent.** `aegis mcp` lets Claude Code, Cursor or any MCP client write the patch, while Aegis
+  runs the same gate and signs the result ([docs/MCP.md](docs/MCP.md)).
+
+Details, data handling and limits: [docs/INFERENCE.md](docs/INFERENCE.md).
+
 ## How it works
 
 ```mermaid
 flowchart LR
-    A[Scan<br/>regex + Python AST] --> B[Plan<br/>HNDL / TNFL ranking]
-    B --> C[Refactor<br/>hybrid, same API]
+    A[Scan<br/>rules + AST binding] --> B[Plan<br/>HNDL / TNFL ranking]
+    B --> C[Refactor<br/>template or model,<br/>hybrid, same API]
     C --> D[Differential tests<br/>vs. original]
     D --> E{Mutation gate<br/>100% kill?}
     E -- yes --> F[Signed bundle<br/>verdict SHIP]
@@ -172,8 +198,8 @@ Measured with `aegis bench` on an arm64 macOS laptop ([raw](docs/demo/benchmarks
 
 Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
 
-- The scanner uses line regexes, plus an AST pass for Python only. Expect false positives on TLS and curve-name mentions.
-- Migrations cover the four patterns above, and only on services shaped like those in `examples/`. A general remediation engine is the main item on the [roadmap](docs/ROADMAP.md).
+- The scanner combines line rules with a binding pass: Python `ast`, and tree-sitter for Go, Rust, TypeScript, JavaScript, Java, C, C++ and C#. Expect some false positives on TLS and curve-name mentions; measured precision and recall are in [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
+- `migrate` covers the four template patterns above, on services shaped like those in `examples/`. `remediate` handles other code with a model ([docs/INFERENCE.md](docs/INFERENCE.md)); its built-in scope is Python only, and a person reviews every patch.
 - `pqcrypto` implements the FIPS 203/204/205 algorithms but is **not** a CMVP-validated module. Aegis makes no compliance-certification claims.
 - `migrate` runs the target tree's own test suite. Only run it on code you trust, or inside a sandbox.
 - `remediate` and `qualify` run the target's tests in a Docker sandbox in two phases:
@@ -194,6 +220,8 @@ Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
 
 ```text
 aegis/                 engine: scanner, planner, refactorers, mutation gate, attestation, CLI
+aegis/inference/       model port and adapters (Claude platforms, OpenAI-compatible, answer book), redaction
+aegis/remediate/       remediation orchestrator: work items, context, guarded patching, mutants, rule-first
 tools/aegis-verify.py  standalone single-file verifier
 tools/pilot-dryrun.sh  offline end-to-end dry run (docs/PILOT-RUNBOOK.md)
 tools/measure.py       published scanner precision/recall and remediation numbers (docs/MEASUREMENTS.md)
