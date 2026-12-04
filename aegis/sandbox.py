@@ -127,11 +127,12 @@ def docker_proxy_argv(name: str, image: str, allow_hosts: list[str], limits: San
 
 
 class SandboxRunner:
-    def __init__(self, backend: str = "docker", image: str = "python:3.12-slim-bookworm",
+    def __init__(self, backend: str = "docker", image: str | None = None,
                  limits: SandboxLimits | None = None):
         if backend not in ("docker", "none"):
             raise ValueError("backend must be 'docker' or 'none'")
-        self.backend, self.image, self.limits = backend, image, limits or SandboxLimits()
+        from .sandbox_image import default_image
+        self.backend, self.image, self.limits = backend, image or default_image(), limits or SandboxLimits()
 
     def image_id(self) -> str:
         """Immutable identity of the image (content digest), used to key the dependency cache."""
@@ -149,7 +150,8 @@ class SandboxRunner:
                     subprocess.run(["docker", "pull", "--quiet", self.image], capture_output=True, timeout=600, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise ResolveError(f"sandbox image {self.image!r}: docker unavailable ({type(e).__name__})") from None
-        raise ResolveError(f"sandbox image {self.image!r} is not available")
+        from .sandbox_image import missing_image_hint
+        raise ResolveError(missing_image_hint(self.image))
 
     @contextlib.contextmanager
     def egress(self, allow_hosts: list[str]):
