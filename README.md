@@ -24,7 +24,7 @@ Most post-quantum tools stop at a scan and leave you with a backlog. Aegis-PQC g
 
 > **Why now?** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final) deprecates quantum-vulnerable public-key crypto after **2030** and disallows it after **2035**. Traffic recorded today can be decrypted later, and signatures trusted today can be forged later. Long-lived systems need to move first.
 
-**Open source, given away on purpose.** Aegis-PQC is free software under the Apache License 2.0. Use it, fork it, embed it, host it, sell products built on it, and contribute back if you want to. No commercial license, no contributor license agreement, and no permission needed. Credibility comes first: the transition to post-quantum cryptography is public infrastructure work, and this tool is public infrastructure.
+**Open source, given away on purpose.** Aegis-PQC is free software under the Apache License 2.0. Use it, fork it, embed it, host it, sell products built on it, and contribute back if you want to. No commercial license, no contributor license agreement, and no permission needed. The transition to post-quantum cryptography is public infrastructure work, and this tool is public infrastructure.
 
 ## Quickstart
 
