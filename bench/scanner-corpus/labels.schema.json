@@ -7,7 +7,7 @@
   "required": ["id", "path", "line", "rule_id", "expected", "evidence"],
   "properties": {
     "id": {"type": "string", "description": "Stable id: <path>#<rule|any>.<evidence>.<n>. Baselines reference it."},
-    "path": {"type": "string", "pattern": "^(python|go|rust|typescript|java|config)/[^/].*$",
+    "path": {"type": "string", "pattern": "^(python|go|rust|typescript|java|c|cpp|csharp|config)/[^/].*$",
              "description": "Relative to files/. The first directory is the language bucket."},
     "line": {"type": "integer", "minimum": 1, "description": "1-based first line of the evidence."},
     "end_line": {"type": "integer", "minimum": 1, "description": "Inclusive last line for multi-line spans; defaults to line."},

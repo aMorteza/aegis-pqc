@@ -4,9 +4,10 @@ How a match becomes a finding, what evidence it carries, and which findings rank
 `aegis/findings.py` (`EVIDENCE`, `FLAGS`, `CONFIDENCE_POINTS`, `CONFIDENCE_THRESHOLD`) and `aegis/rules.py`
 (`RULES`, `RULE_IMPORTS`). A test fails if this page and the table in code drift.
 
-## Detection: one finding per line, chosen from code first
+## Detection: one regex finding per line, chosen from code first
 
-Each line is lexed into code, comment and string characters (Python via `tokenize`/`ast`; C-like languages by a small
+The line pass emits at most one finding per line; the binding pass below can add findings for other rules on the
+same line. Each line is lexed into code, comment and string characters (Python via `tokenize`/`ast`; C-like languages by a small
 lexer; other languages are `unlexed` and use the raw line). The first rule in `RULES` order that matches wins, tried in
 three tiers:
 
@@ -86,11 +87,28 @@ public APIs (JCA `getInstance` names, `node:crypto`, WebCrypto `subtle`, Go `cry
 pyca/cryptography, hashlib/hmac, PyCryptodome, JWT libraries). Rules for protocol/format libraries (X509, TLS, JWT)
 fire on call sites only in Rust, so a certificate library's every enum mention does not become a finding.
 
-- A finding is emitted only on a line without one (one finding per line), with the same evidence as the Python AST
-  pass (`ast_call_resolved`, `code`, `import_resolved`) and `parser: tree-sitter`.
+- C and C++ (OpenSSL, BoringSSL/LibreSSL, libsodium/NaCl) are bound through `#include`, also transitively through
+  the repository's own headers (`#include "agent.h"` that includes `<openssl/evp.h>`); `.h` files are parsed as C++
+  and fall back to C. C# (.NET `System.Security.Cryptography`, `X509Certificates`, `SslStream`,
+  `System.IdentityModel.Tokens.Jwt` / `Microsoft.IdentityModel.Tokens`) is bound through `using`, `global using` in
+  any file of the scan, aliases and fully qualified names, plus locals created from a catalogued type
+  (`var rsa = RSA.Create(); rsa.SignData(..)`). X509, TLS and JWT fire on call sites only in C, C++, C# and Rust;
+  HMAC-signed JWT credentials do not fire.
+- The **primary** resolution of a line (the first one) is emitted only on a line without a finding, with the same
+  evidence as the Python AST pass (`ast_call_resolved`, `code`, `import_resolved`) and `parser: tree-sitter`.
 - On a line whose existing finding has the **same** rule (for example the regex only matched a trailing comment, as
-  in `RsaPrivateKey::new(..) // RSA`), that finding's evidence is upgraded instead. IDs never depend on evidence, so
-  no finding ID changes: checked on the development corpus and three public repositories (0 IDs lost).
+  in `RsaPrivateKey::new(..) // RSA`), that finding's evidence is upgraded instead.
+- **Multi-rule lines.** Every *other* rule that a call site or algorithm selector resolves on a line that already
+  has a finding is emitted as an additional finding (`multi_rule: true`): `Signature.getInstance("SHA1withRSA")` is
+  RSA and SHA-1, `KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(d))` adds ECDSA to the regex X509
+  finding, `RSA_sign(NID_sha1, ..)` is RSA and SHA-1, and `#include <openssl/rsa.h>` adds RSA next to the regex
+  `openssl` TLS finding. Imports and bare type mentions add nothing in the older languages (they do in C, C++ and
+  C#, whose findings are all new); ECDSA and ECDH do not add each other (pyca `ec.ECDH()`); key-format helpers
+  (`x509.ParsePKCS1PrivateKey`, `jwt.ParseRSAPublicKeyFromPEM`) and Go sentinel errors add nothing.
+- **IDs.** Existing findings are never changed or removed, and IDs never depend on evidence. Findings that are new in
+  this version (additional rules, C/C++/C#) take their ordinals after every older finding with the same (rule, path,
+  symbol, text) key, so they can only add IDs; a test scans twin lines with and without the new findings. Checked on
+  the development corpus and three public repositories (paramiko, golang-jwt, auth0/java-jwt): 0 IDs lost.
 - The inventory records `tree_sitter_pass` (`ok`, `partial` with `missing_grammars`, or `unavailable` with the
   error); tree-sitter and the grammars are part of the base install. The Python half needs only the stdlib.
 
@@ -116,9 +134,23 @@ fire on call sites only in Rust, so a certificate library's every enum mention d
 | Confirmed + manifests/config/PEM (`scan_confirmed`) | 138 | 122 | 16 | **0.88** | 0.49 |
 | Inventory + binding pass (`scan_path`) | 304 | 209 | 95 | 0.69 | 0.83 |
 | Confirmed + binding pass (`scan_confirmed`) | 224 | 208 | 16 | **0.93** | 0.83 |
+| Confirmed + multi-rule lines, same 251 positives (`scan_confirmed`) | 226 | 210 | 16 | **0.93** | 0.84 |
+
+With the C, C++ and C# buckets the corpus has 355 positives and 167 labelled negatives:
+
+| Scanner (355 positives) | Findings | TP | FP | Precision | Recall |
+|---|---|---|---|---|---|
+| Inventory before (`scan_path`, line regex only for C/C++/C#) | 379 | 249 | 130 | 0.66 | 0.70 |
+| Confirmed before (`scan_confirmed`) | 278 | 245 | 33 | **0.88** | 0.69 |
+| Inventory + multi-rule + C/C++/C# binding (`scan_path`) | 441 | 311 | 130 | 0.71 | 0.88 |
+| Confirmed + multi-rule + C/C++/C# binding (`scan_confirmed`) | 343 | 310 | 33 | **0.90** | 0.87 |
+
+The binding pass adds no false positive on the corpus; the 17 confirmed FPs in the new buckets are line-regex
+findings (see Known gaps).
 
 On the independent held-out corpus (`bench/scanner-heldout`, 337 positives) the confirmed view moves from precision
-0.89 / recall 0.38 (before) to 0.91 / 0.48 (manifests/config/PEM) to **0.94 / 0.82** (binding pass); see
+0.89 / recall 0.38 (before) to 0.91 / 0.48 (manifests/config/PEM) to **0.94 / 0.82** (binding pass), unchanged by
+multi-rule lines (it has no C, C++ or C# code); see
 `docs/MEASUREMENTS.md`. The development-corpus rows above, which the non-code catalogs were written alongside; treat them as
 tuned. Independent numbers come from the held-out corpus (see `docs/MEASUREMENTS.md`).
 
@@ -127,8 +159,11 @@ Reproduce: `python -m aegis bench-scanner --scanner aegis.scanner:scan_confirmed
 
 Known gaps: one-hop local wrappers (`keys.NewEd25519()` calling `crypto/ed25519` in another file) are not resolved, so
 such a call is `unresolved_import` (the one positive the confirmed view loses). Recall is bounded by the rule regexes
-(for example `RsaPrivateKey::new` is not an RSA pattern, so a trailing `// RSA` comment is all that matches) and by
-one finding per line. Manifest dependencies that no code corroborates stay below the confirmed threshold (the
+(for example `RsaPrivateKey::new` is not an RSA pattern, so a trailing `// RSA` comment is all that matches). A
+second rule on a line is found only when the binding pass resolves it; two rules that only the regexes see still
+give one finding. In C, C++ and C# the regex claims lines the binding pass knows better (`#include
+<openssl/x509.h>` and `tls_*` identifiers as TLS, `ECDiffieHellman` and `ML-DSA` as DSA_DH): those findings stay,
+because changing the regexes would change existing IDs. Manifest dependencies that no code corroborates stay below the confirmed threshold (the
 confirmed view loses them by design).
 
 ## Call context (blast radius)

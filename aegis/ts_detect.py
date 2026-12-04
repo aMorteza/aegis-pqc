@@ -1,4 +1,4 @@
-"""Tree-sitter detection pass for Go, Rust, TypeScript/JavaScript and Java.
+"""Tree-sitter detection pass for Go, Rust, TypeScript/JavaScript, Java, C/C++ and C#.
 
 The line-regex pass finds algorithm names on a line; this pass finds crypto API use through the file's own
 bindings, so it also sees what the regexes cannot:
@@ -13,9 +13,15 @@ the existing finding is marked `ts_resolved` and its evidence is upgraded instea
 does not change, because IDs never depend on evidence.
 
 A finding is emitted only when the callee or type resolves through an import (or a fully qualified path) to a
-catalogued crypto API: the catalog below is written from the libraries' public APIs. Findings use source "ast"
-(the same evidence as the Python AST pass: resolved call, code) plus `parser: tree-sitter`, and are skipped on any
-line that already has a finding, so existing finding IDs never change. One finding per line.
+catalogued crypto API: the catalog below is written from the libraries' public APIs (C/C++: OpenSSL and libsodium,
+bound through `#include`, transitively through the repository's own headers; C#: .NET, bound through `using`,
+`global using` and aliases). Findings use source "ast" (the same evidence as the Python AST pass: resolved call,
+code) plus `parser: tree-sitter`.
+
+Per line, the primary resolution is emitted only where the line has no finding. A different rule that a call site or
+algorithm selector resolves on a line that already has a finding (`Signature.getInstance("SHA1withRSA")`: RSA and
+SHA-1) is emitted as an additional finding (`multi_rule`). Existing findings are never changed or removed, and new
+findings are numbered after every older finding when ordinals are assigned (annotate), so no existing ID changes.
 
 If tree-sitter or a grammar is unavailable the pass reports it (inventory `tree_sitter_pass`), never silently."""
 from __future__ import annotations
@@ -24,7 +30,8 @@ import os
 import re
 
 LANG_OF_EXT = {".py": "Python", ".go": "Go", ".rs": "Rust", ".ts": "TypeScript", ".tsx": "TypeScript", ".js": "JavaScript",
-               ".mjs": "JavaScript", ".cjs": "JavaScript", ".java": "Java"}
+               ".mjs": "JavaScript", ".cjs": "JavaScript", ".java": "Java", ".c": "C", ".h": "C/C++ header",
+               ".cpp": "C++", ".cc": "C++", ".cs": "C#"}
 MAX_BYTES = 1_000_000
 
 
@@ -55,6 +62,21 @@ def _parsers():
     try:
         import tree_sitter_java as j
         out["Java"] = ts.Parser(ts.Language(j.language()))
+    except ImportError:
+        pass
+    try:
+        import tree_sitter_c as c
+        out["C"] = ts.Parser(ts.Language(c.language()))
+    except ImportError:
+        pass
+    try:
+        import tree_sitter_cpp as cpp
+        out["C++"] = ts.Parser(ts.Language(cpp.language()))
+    except ImportError:
+        pass
+    try:
+        import tree_sitter_c_sharp as cs
+        out["C#"] = ts.Parser(ts.Language(cs.language()))
     except ImportError:
         pass
     return out
@@ -88,7 +110,9 @@ def _strval(n):
 
 
 def _line(n) -> int:
-    return n.start_point[0] + 1
+    if hasattr(n, "start_point"):
+        return n.start_point[0] + 1
+    return n.lineno  # Python stdlib ast node
 
 
 # ------------------------------------------------------------------------------------------------ catalogs
@@ -123,6 +147,18 @@ def _selector_rule(value: str, family: str = "") -> str | None:
     if v.replace("-", "") in ("md5", "sha1"):
         return "SHA1_MD5"
     return None
+
+
+def _selector_rules(value: str, family: str = "") -> list[str]:
+    """Every rule an algorithm selector names: `SHA1withRSA` is RSA and SHA-1, `RSA/ECB/PKCS1Padding` is RSA (JCA's
+    "ECB" for RSA is a single block, not a block-cipher mode). `_selector_rule` keeps choosing the primary."""
+    v = value.strip().lower()
+    if family == "cipher":
+        return ["RSA_KEYGEN"] if v.startswith("rsa") else [r for r in [_selector_rule(value, family)] if r]
+    out = [r for r in [_selector_rule(value, family)] if r]
+    if family != "digest" and re.search(r"(^|[^a-z0-9])(md2|md4|md5|sha-?1)(with|[^a-z0-9]|$)", v) and "SHA1_MD5" not in out:
+        out.append("SHA1_MD5")
+    return out
 
 
 GO_PKG = {"crypto/rsa": "RSA_KEYGEN", "crypto/ecdsa": "ECDSA", "crypto/elliptic": "ECDSA",
@@ -186,11 +222,19 @@ class _Ctx:
     def __init__(self, text: str):
         self.text = text
         self.consts: dict[str, str] = {}
-        self.hits: dict[int, tuple[str, str]] = {}  # line -> (rule, what)
+        self.hits: dict[int, tuple[str, str]] = {}  # line -> (rule, what): the first resolution (the primary)
+        self.all: dict[int, list[tuple[str, str, str]]] = {}  # line -> every (rule, what, kind) resolved there
 
-    def add(self, node, rule, what):
-        if rule and _line(node) not in self.hits:
-            self.hits[_line(node)] = (rule, what)
+    def add(self, node, rule, what, kind="call", rules=None):
+        """kind: "call" (call site or algorithm selector), "type" (type use) or "import". `rules`: the full set of
+        rules the node resolves to (for example SHA1withRSA -> RSA_KEYGEN and SHA1_MD5) when it differs from the
+        primary `rule`, whose choice stays as it always was so existing finding IDs do not change."""
+        ln = _line(node)
+        if rule and ln not in self.hits:
+            self.hits[ln] = (rule, what)
+        for r in (rules if rules is not None else [rule]):
+            if r:
+                self.all.setdefault(ln, []).append((r, what, kind))
 
     def value(self, n):
         """Resolve an argument to a string: literal, constant, or X.toLowerCase()/toUpperCase()/strings.ToLower(X)."""
@@ -230,7 +274,7 @@ def _scan_go(root, ctx):
             rule = GO_PKG.get(path) or next((r for p, r in GO_PKG_PREFIX.items() if path.startswith(p)), None)
             if rule:
                 alias[local] = path
-                ctx.add(n, rule, f"import {path}")
+                ctx.add(n, rule, f"import {path}", "import")
         elif n.type in ("const_spec", "var_spec"):
             names = [c for c in n.children if c.type == "identifier"]
             vals = n.child_by_field_name("value")
@@ -247,7 +291,10 @@ def _scan_go(root, ctx):
                 path = alias[_t(op)]
                 rule = GO_ECDH_FUNCS.get(fld) if path == "crypto/ecdh" else (
                     GO_PKG.get(path) or next((r for p, r in GO_PKG_PREFIX.items() if path.startswith(p)), None))
-                ctx.add(n, rule, f"{path}.{fld}")
+                # key-format helpers (x509.ParsePKCS1PrivateKey, jwt.ParseRSAPublicKeyFromPEM) and sentinel errors
+                # name the key's algorithm, not a certificate or token: never an additional rule on a line
+                helper = re.match(r"Err|(Parse|Marshal)(PKCS1|PKCS8|PKIX|EC)\w*Key$|Parse\w+KeyFromPEM", fld)
+                ctx.add(n, rule, f"{path}.{fld}", "type" if helper else "call")
         elif n.type == "call_expression" and aes_alias and not has_mode:
             fn = n.child_by_field_name("function")
             if fn is not None and fn.type == "selector_expression" and _t(fn.child_by_field_name("field")) in ("Encrypt", "Decrypt"):
@@ -305,7 +352,7 @@ def _scan_rust(root, ctx):
                 rule = _rs_rule(path)
                 if rule:
                     bound[local] = path
-                    ctx.add(n, rule, f"use {path}")
+                    ctx.add(n, rule, f"use {path}", "import")
         elif n.type == "type_item":
             name = n.child_by_field_name("name"); ty = n.child_by_field_name("type")
             if name is not None and ty is not None:
@@ -315,7 +362,7 @@ def _scan_rust(root, ctx):
                 rule = _rs_rule(path)
                 if rule:
                     bound[_t(name)] = path
-                    ctx.add(n, rule, f"type alias of {path}")
+                    ctx.add(n, rule, f"type alias of {path}", "type")
         elif n.type == "const_item" or n.type == "static_item":
             name = n.child_by_field_name("name"); val = n.child_by_field_name("value")
             v = _strval(val)
@@ -325,7 +372,7 @@ def _scan_rust(root, ctx):
         rule = _rs_rule(path)
         if rule in CALL_ONLY_RULES and not _rs_in_call(n):
             return  # protocol/format libraries: only call sites, not every type or enum mention
-        ctx.add(n, rule, path)
+        ctx.add(n, rule, path, "type" if n.type in ("type_identifier", "scoped_type_identifier") else "call")
 
     for n in _walk(root):
         if n.type == "scoped_identifier" or n.type == "scoped_type_identifier":
@@ -401,6 +448,22 @@ def _js_module_rule(mod: str, member: str | None, args, ctx) -> str | None:
     return None
 
 
+def _js_selector_rules(mod, member, args, ctx):
+    """node:crypto calls whose selector names two rules (`createSign("RSA-SHA1")`), else None (use the primary)."""
+    if mod not in NODE_CRYPTO or not args:
+        return None
+    a0 = ctx.value(args[0]) or ""
+    if member in ("createSign", "createVerify", "sign", "verify") and a0:
+        v = a0.lower()
+        out = (["RSA_KEYGEN"] if v.startswith("rsa") else ["ECDSA"] if "ecdsa" in v else [])
+        if re.search(r"(^|[^a-z0-9])(md5|sha-?1)([^a-z0-9]|$)", v) or v.replace("-", "") in ("sha1", "md5"):
+            out.append("SHA1_MD5")
+        return out
+    if member in ("createCipheriv", "createDecipheriv", "createCipher", "createDecipher") and a0:
+        return _selector_rules(a0, "cipher")
+    return None
+
+
 def _js_webcrypto(n, ctx):
     """crypto.subtle.<op>({ name: "RSA-PSS" | "ECDSA" | ... }) and string algorithm arguments."""
     args = n.child_by_field_name("arguments")
@@ -439,7 +502,7 @@ def _scan_js(root, ctx):
             if _js_module_rule(src, None, [], ctx) or src in NODE_CRYPTO + NODE_TLS:
                 rule = _js_module_rule(src, None, [], ctx)
                 if rule:
-                    ctx.add(n, rule, f"import {src}")
+                    ctx.add(n, rule, f"import {src}", "import")
         elif n.type == "variable_declarator":
             name = n.child_by_field_name("name"); val = n.child_by_field_name("value")
             if val is None:
@@ -470,14 +533,16 @@ def _scan_js(root, ctx):
             continue
         if fn.type == "identifier" and _t(fn) in bind:
             mod, member = bind[_t(fn)]
-            ctx.add(n, _js_module_rule(mod, member, args, ctx), f"{mod}.{member}")
+            ctx.add(n, _js_module_rule(mod, member, args, ctx), f"{mod}.{member}",
+                    rules=_js_selector_rules(mod, member, args, ctx))
         elif fn.type == "member_expression":
             obj = fn.child_by_field_name("object"); prop = _t(fn.child_by_field_name("property"))
             otext = _t(obj)
             if obj.type == "identifier" and otext in bind:
                 mod, member = bind[otext]
                 if member is None:
-                    ctx.add(n, _js_module_rule(mod, prop, args, ctx), f"{mod}.{prop}")
+                    ctx.add(n, _js_module_rule(mod, prop, args, ctx), f"{mod}.{prop}",
+                            rules=_js_selector_rules(mod, prop, args, ctx))
                 elif mod in JS_JWT or mod in JS_LIB:
                     ctx.add(n, _js_module_rule(mod, member, args, ctx), f"{mod}.{member}.{prop}")
             elif otext.endswith("subtle") and prop in ("generateKey", "importKey", "sign", "verify", "deriveKey",
@@ -498,7 +563,7 @@ def _scan_java(root, ctx):
                 imported[txt.split(".")[-1]] = txt
                 rule = JAVA_TYPE_RULE.get(txt.split(".")[-1])
                 if rule:
-                    ctx.add(n, rule, f"import {txt}")
+                    ctx.add(n, rule, f"import {txt}", "import")
         elif n.type == "variable_declarator":
             name = n.child_by_field_name("name"); val = n.child_by_field_name("value")
             v = _strval(val)
@@ -518,7 +583,7 @@ def _scan_java(root, ctx):
                 v = ctx.value(args[0]) if args else None
                 fam = JAVA_GETINSTANCE[otext]
                 rule = _selector_rule(v or "", fam) if v else None
-                ctx.add(n, rule, f"{otext}.getInstance({v!r})")
+                ctx.add(n, rule, f"{otext}.getInstance({v!r})", rules=_selector_rules(v, fam) if v else None)
             elif otext in ("Jwts", "JWT") and known(otext):
                 ctx.add(n, "JWT_CLASSICAL", f"{otext}.{name}")
             elif otext == "JWSAlgorithm" or (otext == "Algorithm" and "com.auth0" in " ".join(imported.values())):
@@ -526,7 +591,7 @@ def _scan_java(root, ctx):
         elif n.type in ("type_identifier",):
             simple = _t(n)
             if simple in JAVA_TYPE_RULE and known(simple):
-                ctx.add(n, JAVA_TYPE_RULE[simple], simple)
+                ctx.add(n, JAVA_TYPE_RULE[simple], simple, "type")
         elif n.type == "field_access":
             if _t(n.child_by_field_name("object")).split(".")[-1] == "JWSAlgorithm":
                 ctx.add(n, "JWT_CLASSICAL", _t(n))
@@ -621,8 +686,8 @@ def _scan_python(text: str, ctx) -> None:
             fn = full(node.func)
             if fn:
                 rule = _py_rule(fn, node, ctx)
-                if rule and node.lineno not in ctx.hits:
-                    ctx.hits[node.lineno] = (rule, fn)
+                if rule:
+                    ctx.add(node, rule, fn)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             mods = ([a.name for a in node.names] if isinstance(node, ast.Import) else
                     [f"{node.module}.{a.name}" for a in node.names] if node.module and not node.level else [])
@@ -630,56 +695,517 @@ def _scan_python(text: str, ctx) -> None:
                 class _C:  # a dummy call: imports have no arguments
                     args, keywords = [], []
                 rule = _py_rule(m, _C, ctx) if not m.startswith(("hashlib.new", "hmac.")) else None
-                if rule and node.lineno not in ctx.hits:
-                    ctx.hits[node.lineno] = (rule, f"import {m}")
+                if rule:
+                    ctx.add(node, rule, f"import {m}", "import")
 
 
-SCANNERS = {"Go": _scan_go, "Rust": _scan_rust, "TypeScript": _scan_js, "JavaScript": _scan_js, "Java": _scan_java}
+# ------------------------------------------------------------------------------------------------ C / C++ (OpenSSL, libsodium)
+# OpenSSL (also BoringSSL/LibreSSL, same headers) and libsodium/NaCl public APIs. A name counts only in a file that
+# includes the library, directly or through the repository's own headers (`#include "ssl.h"` -> <openssl/ssl.h>).
+C_INCLUDE_LIBS = [(re.compile(r"(^|/)openssl/"), "openssl"),
+                  (re.compile(r"(^|/)(sodium\.h$|sodium/|tweetnacl\.h$|nacl/|crypto_(sign|box|scalarmult)\.h$)"), "sodium")]
+_PEM_D2I = r"^(?:PEM_(?:read|write)_(?:bio_)?|d2i_|i2d_)"
+# Algorithm selectors: macros and enum values that name the algorithm, wherever they appear in code.
+C_OPENSSL_IDENT = {
+    "EVP_PKEY_RSA": "RSA_KEYGEN", "EVP_PKEY_RSA_PSS": "RSA_KEYGEN", "RSA_PKCS1_PADDING": "RSA_KEYGEN",
+    "RSA_PKCS1_OAEP_PADDING": "RSA_KEYGEN", "RSA_PKCS1_PSS_PADDING": "RSA_KEYGEN", "RSA_F4": "RSA_KEYGEN",
+    "NID_rsaEncryption": "RSA_KEYGEN", "NID_sha256WithRSAEncryption": "RSA_KEYGEN",
+    "NID_sha1WithRSAEncryption": ["RSA_KEYGEN", "SHA1_MD5"], "NID_md5WithRSAEncryption": ["RSA_KEYGEN", "SHA1_MD5"],
+    "EVP_PKEY_EC": "ECDSA", "NID_X9_62_prime256v1": "ECDSA", "NID_X9_62_prime192v1": "ECDSA", "NID_secp224r1": "ECDSA",
+    "NID_secp384r1": "ECDSA", "NID_secp521r1": "ECDSA", "NID_secp256k1": "ECDSA", "NID_ecdsa_with_SHA256": "ECDSA",
+    "NID_ecdsa_with_SHA1": ["ECDSA", "SHA1_MD5"],
+    "EVP_PKEY_ED25519": "ED25519", "EVP_PKEY_ED448": "ED25519", "NID_ED25519": "ED25519", "NID_ED448": "ED25519",
+    "EVP_PKEY_X25519": "ECDH_X25519", "EVP_PKEY_X448": "ECDH_X25519", "NID_X25519": "ECDH_X25519",
+    "NID_X448": "ECDH_X25519",
+    "EVP_PKEY_DH": "DSA_DH", "EVP_PKEY_DHX": "DSA_DH", "EVP_PKEY_DSA": "DSA_DH", "NID_dsa": "DSA_DH",
+    "NID_dhKeyAgreement": "DSA_DH", "NID_sha1": "SHA1_MD5", "NID_md5": "SHA1_MD5", "NID_md5_sha1": "SHA1_MD5",
+}
+C_OPENSSL_HEADER = {"openssl/rsa.h": "RSA_KEYGEN", "openssl/ec.h": "ECDSA", "openssl/ecdsa.h": "ECDSA",
+                    "openssl/ecdh.h": "ECDH_X25519", "openssl/dsa.h": "DSA_DH", "openssl/dh.h": "DSA_DH",
+                    "openssl/md5.h": "SHA1_MD5"}
+# Called functions: (pattern, rule). First match wins.
+C_OPENSSL_CALL = [(re.compile(p), r) for p, r in [
+    (r"^(?:RSA_(?!F4$)\w+|EVP_RSA_gen|EVP_PKEY_(?:assign|get0|get1|set1)_RSA|EVP_PKEY_CTX_set_rsa_\w+|"
+     r"EVP_PKEY_CTX_set0_rsa_\w+)$", "RSA_KEYGEN"),
+    (_PEM_D2I + r"(?:RSA|RSAPrivateKey|RSAPublicKey|RSA_PUBKEY)$", "RSA_KEYGEN"),
+    (r"^(?:EC_KEY_\w+|ECDSA_\w+|EC_GROUP_new_by_curve_name|EVP_EC_gen|EVP_PKEY_(?:assign|get0|get1|set1)_EC_KEY|"
+     r"EVP_PKEY_CTX_set_ec_paramgen_curve_nid)$", "ECDSA"),
+    (_PEM_D2I + r"(?:ECPrivateKey|EC_PUBKEY|ECPKParameters)$", "ECDSA"),
+    (r"^ECDH_compute_key$", "ECDH_X25519"),
+    (r"^(?:DH_\w+|DSA_\w+|EVP_PKEY_(?:assign|get0|get1|set1)_(?:DH|DSA)|EVP_PKEY_CTX_set_(?:dh|dsa)_\w+|"
+     r"SSL_CTX_set_tmp_dh|SSL_CTX_set_dh_auto)$", "DSA_DH"),
+    (_PEM_D2I + r"(?:DSAPrivateKey|DSA_PUBKEY|DSAparams|DHparams)$", "DSA_DH"),
+    (r"^(?:EVP_md5|EVP_sha1|EVP_md5_sha1|EVP_md4|(?:MD5|MD4|SHA1)(?:_Init|_Update|_Final|_Transform)?)$", "SHA1_MD5"),
+    (r"^(?:EVP_\w+_ecb|AES_ecb_encrypt)$", "AES_WEAK_ECB"),
+    # protocol / format libraries: call sites only (every call here is one)
+    (r"^(?:SSL_CTX_new|SSL_new|SSL_connect|SSL_accept|SSL_do_handshake|BIO_new_ssl|BIO_new_ssl_connect|"
+     r"SSL_set_fd|SSL_set_bio|SSL_set_tlsext_host_name|SSL_set1_host|"
+     r"SSL_CTX_set_cipher_list|SSL_set_cipher_list|SSL_CTX_set_ciphersuites|SSL_CTX_set1_groups_list|"
+     r"SSL_CTX_set1_curves_list|SSL_CTX_set_min_proto_version|SSL_CTX_set_max_proto_version|"
+     r"(?:SSLv23|SSLv3|TLSv1(?:_[123])?|TLS|DTLSv1(?:_2)?|DTLS)_(?:client_|server_)?method)$", "TLS_CLASSICAL"),
+    (r"^(?:X509_\w+|SSL_(?:CTX_)?use_certificate\w*|SSL_get1?_peer_certificate|SSL_CTX_load_verify_locations)$", "X509"),
+    (_PEM_D2I + r"X509(?:_REQ|_CRL|_AUX|_PUBKEY)?$", "X509"),
+]]
+# Name / fetch APIs whose algorithm is a string argument: callee -> (argument index, selector family).
+C_OPENSSL_SELECTOR = {"EVP_get_digestbyname": (0, "digest"), "EVP_MD_fetch": (1, "digest"),
+                      "EVP_get_cipherbyname": (0, "cipher"), "EVP_CIPHER_fetch": (1, "cipher"),
+                      "EVP_PKEY_CTX_new_from_name": (1, "key"), "EVP_PKEY_Q_keygen": (2, "key")}
+C_OPENSSL_TYPE = {"RSA": "RSA_KEYGEN", "EC_KEY": "ECDSA", "ECDSA_SIG": "ECDSA", "DH": "DSA_DH", "DSA": "DSA_DH",
+                  "DSA_SIG": "DSA_DH", "MD5_CTX": "SHA1_MD5", "SHA_CTX": "SHA1_MD5"}
+# libsodium / NaCl: calls only; size helpers (crypto_sign_bytes(), crypto_box_SEALBYTES, ...) are not uses.
+C_SODIUM_CALL = [(re.compile(r"^crypto_sign(?:_|$)"), "ED25519"),
+                 (re.compile(r"^(?:crypto_box|crypto_scalarmult|crypto_kx)(?:_|$)"), "ECDH_X25519")]
+C_SODIUM_SIZE = re.compile(r"_(?:bytes|publickeybytes|secretkeybytes|seedbytes|beforenmbytes|noncebytes|macbytes|"
+                           r"sealbytes|scalarbytes|sessionkeybytes|statebytes|messagebytes_max|primitive)$|[A-Z]")
+_C_FAMILIES = ("C", "C++", "C/C++ header")
+
+
+def c_includes(text: str) -> list[str]:
+    """Include paths of a C/C++ file (best effort, without a parser): both <...> and "..." forms."""
+    return re.findall(r'(?m)^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', text)
+
+
+def c_bound_libs(paths: list[str]) -> set[str]:
+    return {lib for p in paths for rx, lib in C_INCLUDE_LIBS if rx.search(p)}
+
+
+def _c_callee(fn):
+    """Name of a called free function: `f(..)`, C++ `::f(..)`, else None (methods, namespaced calls)."""
+    if fn is None:
+        return None
+    if fn.type == "identifier":
+        return _t(fn)
+    if fn.type == "qualified_identifier" and fn.child_by_field_name("scope") is None:
+        name = fn.child_by_field_name("name")
+        return _t(name) if name is not None and name.type == "identifier" else None
+    return None
+
+
+def _c_call_rule(name: str, libs: set) -> list[str] | None:
+    if "openssl" in libs:
+        for rx, rule in C_OPENSSL_CALL:
+            if rx.search(name):
+                return [rule]
+    if "sodium" in libs and not C_SODIUM_SIZE.search(name):
+        for rx, rule in C_SODIUM_CALL:
+            if rx.search(name):
+                return [rule]
+    return None
+
+
+def _scan_c(root, ctx, libs=None):
+    if libs is None:
+        libs = c_bound_libs(c_includes(ctx.text))
+    if not libs:
+        return
+    for n in _walk(root):  # string constants: `#define ALG "sha1"`, `static const char *ALG = "sha1";`
+        if n.type == "preproc_include":  # algorithm-specific headers only (ssl.h / x509.h: call sites only)
+            path = (_t(n.child_by_field_name("path")) or "").strip('<>"')
+            rule = C_OPENSSL_HEADER.get(path)
+            if rule:
+                ctx.add(n, rule, f"#include <{path}>", "import")
+        elif n.type == "preproc_def":
+            name, val = n.child_by_field_name("name"), n.child_by_field_name("value")
+            m = re.fullmatch(r'\s*"([^"\\]*)"\s*', _t(val)) if val is not None else None
+            if name is not None and m:
+                ctx.consts[_t(name)] = m.group(1)
+        elif n.type == "init_declarator":
+            d, v = n.child_by_field_name("declarator"), n.child_by_field_name("value")
+            s = _strval(v)
+            while d is not None and d.type in ("pointer_declarator", "array_declarator"):
+                d = d.child_by_field_name("declarator")
+            if s is not None and d is not None and d.type == "identifier":
+                ctx.consts[_t(d)] = s
+    for n in _walk(root):
+        if n.type == "call_expression":
+            name = _c_callee(n.child_by_field_name("function"))
+            if not name:
+                continue
+            args_node = n.child_by_field_name("arguments")
+            args = args_node.named_children if args_node is not None else []
+            if "openssl" in libs and name in C_OPENSSL_SELECTOR:
+                i, fam = C_OPENSSL_SELECTOR[name]
+                v = ctx.value(args[i]) if i < len(args) else None
+                rules = _selector_rules(v, fam) if v else []
+                if rules:
+                    ctx.add(n, rules[0], f"{name}({v!r})", rules=rules)
+                continue
+            rules = _c_call_rule(name, libs)
+            if rules:
+                ctx.add(n, rules[0], name)
+        elif n.type == "identifier" and "openssl" in libs and _t(n) in C_OPENSSL_IDENT:
+            p = n.parent
+            if p is not None and p.type in ("function_declarator", "preproc_def", "preproc_ifdef", "enumerator"):
+                continue
+            r = C_OPENSSL_IDENT[_t(n)]
+            rules = r if isinstance(r, list) else [r]
+            ctx.add(n, rules[0], _t(n), rules=rules)
+        elif n.type == "type_identifier" and _c_vexing(n):
+            # C++ "most vexing parse": `std::unique_ptr<..> p(EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr), ..);`
+            # parses as a function declaration whose "parameter types" are really the call and its arguments
+            name = _t(n)
+            if "openssl" in libs and name in C_OPENSSL_IDENT:
+                r = C_OPENSSL_IDENT[name]
+                rules = r if isinstance(r, list) else [r]
+                ctx.add(n, rules[0], name, rules=rules)
+            else:
+                rules = _c_call_rule(name, libs)
+                if rules:
+                    ctx.add(n, rules[0], name)
+        elif n.type == "type_identifier" and "openssl" in libs and _t(n) in C_OPENSSL_TYPE:
+            ctx.add(n, C_OPENSSL_TYPE[_t(n)], _t(n), "type")
+
+
+def _c_vexing(n) -> bool:
+    """A type_identifier that is a parameter "type" of a function declarator nested in a local declaration's
+    parameter list (only possible when C++ parsed constructor arguments as a declaration)."""
+    p = n.parent
+    if p is None or p.type != "parameter_declaration" or p.child_by_field_name("type") != n:
+        return False
+    cur = p
+    for _ in range(6):
+        cur = cur.parent
+        if cur is None or cur.type in ("function_definition", "translation_unit", "field_declaration_list"):
+            return False
+        if cur.type == "declaration" and cur.parent is not None and cur.parent.type == "compound_statement":
+            return True
+    return False
+
+
+# ------------------------------------------------------------------------------------------------ C# (.NET)
+CS_NS_CRYPTO = "System.Security.Cryptography"
+CS_NS_X509 = "System.Security.Cryptography.X509Certificates"
+CS_NS_NETSEC = "System.Net.Security"
+CS_NS_JWT = "System.IdentityModel.Tokens.Jwt"
+CS_NS_IDTOKENS = "Microsoft.IdentityModel.Tokens"
+CS_NS_JSONWT = "Microsoft.IdentityModel.JsonWebTokens"
+_CS = {  # type name -> (namespace, rule or None when the member decides)
+    **{t: (CS_NS_CRYPTO, "RSA_KEYGEN") for t in (
+        "RSA", "RSACryptoServiceProvider", "RSACng", "RSAOpenSsl", "RSAParameters", "RSAEncryptionPadding",
+        "RSASignaturePadding", "RSAPKCS1SignatureFormatter", "RSAPKCS1SignatureDeformatter",
+        "RSAOAEPKeyExchangeFormatter", "RSAOAEPKeyExchangeDeformatter", "RSAPKCS1KeyExchangeFormatter",
+        "RSAPKCS1KeyExchangeDeformatter")},
+    **{t: (CS_NS_CRYPTO, "ECDSA") for t in ("ECDsa", "ECDsaCng", "ECDsaOpenSsl", "ECParameters", "ECCurve")},
+    **{t: (CS_NS_CRYPTO, "ECDH_X25519") for t in ("ECDiffieHellman", "ECDiffieHellmanCng", "ECDiffieHellmanOpenSsl",
+                                                   "ECDiffieHellmanPublicKey")},
+    **{t: (CS_NS_CRYPTO, "DSA_DH") for t in ("DSA", "DSACryptoServiceProvider", "DSACng", "DSAOpenSsl", "DSAParameters")},
+    **{t: (CS_NS_CRYPTO, "SHA1_MD5") for t in ("MD5", "MD5CryptoServiceProvider", "SHA1", "SHA1Managed",
+                                                "SHA1CryptoServiceProvider", "SHA1Cng", "HMACMD5", "HMACSHA1")},
+    **{t: (CS_NS_CRYPTO, None) for t in ("HashAlgorithmName", "CipherMode", "HashAlgorithm", "CryptoConfig",
+                                          "AsymmetricAlgorithm", "Aes", "AesManaged", "AesCng", "AesCryptoServiceProvider",
+                                          "SymmetricAlgorithm", "Rijndael", "RijndaelManaged", "TripleDES", "DES")},
+    **{t: (CS_NS_X509, "X509") for t in ("X509Certificate2", "X509Certificate", "X509Chain", "X509Store",
+                                          "CertificateRequest", "X509CertificateLoader")},
+    **{t: (CS_NS_NETSEC, "TLS_CLASSICAL") for t in ("SslStream", "SslClientAuthenticationOptions",
+                                                     "SslServerAuthenticationOptions")},
+    **{t: (CS_NS_JWT, "JWT_CLASSICAL") for t in ("JwtSecurityTokenHandler", "JwtSecurityToken")},
+    "JsonWebTokenHandler": (CS_NS_JSONWT, "JWT_CLASSICAL"),
+    **{t: (CS_NS_IDTOKENS, "JWT_CLASSICAL") for t in ("SigningCredentials", "X509SigningCredentials")},
+    "RsaSecurityKey": (CS_NS_IDTOKENS, "RSA_KEYGEN"), "ECDsaSecurityKey": (CS_NS_IDTOKENS, "ECDSA"),
+    "SecurityAlgorithms": (CS_NS_IDTOKENS, None),
+}
+CS_SYMMETRIC = {"Aes", "AesManaged", "AesCng", "AesCryptoServiceProvider", "SymmetricAlgorithm", "Rijndael",
+                "RijndaelManaged", "TripleDES", "DES"}
+CS_SELECTOR_TYPES = {"HashAlgorithm", "CryptoConfig", "AsymmetricAlgorithm"}
+# X509Certificate2 extension methods (System.Security.Cryptography.X509Certificates) that return a typed key.
+CS_CERT_KEY = {"GetRSAPublicKey": "RSA_KEYGEN", "GetRSAPrivateKey": "RSA_KEYGEN", "GetECDsaPublicKey": "ECDSA",
+               "GetECDsaPrivateKey": "ECDSA", "GetDSAPublicKey": "DSA_DH", "GetDSAPrivateKey": "DSA_DH",
+               "GetECDiffieHellmanPublicKey": "ECDH_X25519", "GetECDiffieHellmanPrivateKey": "ECDH_X25519"}
+# Methods called on a local whose type is a catalogued class (`var rsa = RSA.Create(); rsa.SignData(..)`).
+CS_VAR_METHODS = {"SignData", "SignHash", "VerifyData", "VerifyHash", "Encrypt", "Decrypt", "TryEncrypt", "TryDecrypt",
+                  "ImportFromPem", "ImportParameters", "ExportParameters", "ImportRSAPrivateKey", "ImportRSAPublicKey",
+                  "ImportECPrivateKey", "ImportSubjectPublicKeyInfo", "ImportPkcs8PrivateKey", "ExportRSAPrivateKey",
+                  "ExportRSAPublicKey", "ExportECPrivateKey", "ExportSubjectPublicKeyInfo", "ExportPkcs8PrivateKey",
+                  "DeriveKeyMaterial", "DeriveKeyFromHash", "DeriveKeyFromHmac", "DeriveRawSecretAgreement",
+                  "ComputeHash", "TransformBlock", "TransformFinalBlock", "TryComputeHash", "GenerateKey",
+                  "CreateSignature", "VerifySignature", "AuthenticateAsClient", "AuthenticateAsClientAsync",
+                  "AuthenticateAsServer", "AuthenticateAsServerAsync", "WriteToken", "ValidateToken",
+                  "ValidateTokenAsync", "CreateToken", "CreateEncodedJwt", "ReadJwtToken", "Build", "Verify",
+                  "CreateSelfSigned", "CreateSigningRequest"}
+CS_ECB_METHODS = {"EncryptEcb", "DecryptEcb", "TryEncryptEcb", "TryDecryptEcb"}
+CS_TYPE_FIELDS = {"variable_declaration", "parameter", "property_declaration", "cast_expression", "array_type",
+                  "nullable_type", "type_argument_list", "ref_type", "pointer_type"}
+
+
+def cs_global_usings(text: str) -> list[str]:
+    return re.findall(r"(?m)^[ \t]*global[ \t]+using[ \t]+(?!static\b)([\w.]+)[ \t]*;", text)
+
+
+def _scan_csharp(root, ctx, global_usings=()):
+    namespaces = set(global_usings)
+    alias_type: dict[str, str] = {}  # `using K = System.Security.Cryptography.RSA;` -> K: RSA
+    alias_ns: dict[str, str] = {}    # `using C = System.Security.Cryptography;` -> C: namespace
+    for n in _walk(root):
+        if n.type == "using_directive":
+            names = [c for c in n.named_children if c.type in ("qualified_name", "identifier")]
+            if not names or " static " in f" {_t(n)} ":
+                continue
+            alias = n.child_by_field_name("name")
+            target = _t(names[-1])
+            if alias is not None:
+                head, _, last = target.rpartition(".")
+                if last in _CS and _CS[last][0] == head:
+                    alias_type[_t(alias)] = last
+                else:
+                    alias_ns[_t(alias)] = target
+            else:
+                namespaces.add(target)
+        elif n.type == "variable_declarator":  # string constants for selectors
+            kids = n.named_children
+            if len(kids) >= 2 and kids[0].type == "identifier":
+                v = _strval(kids[-1])
+                if v is not None:
+                    ctx.consts[_t(kids[0])] = v
+    if not (namespaces & {CS_NS_CRYPTO, CS_NS_X509, CS_NS_NETSEC, CS_NS_JWT, CS_NS_IDTOKENS, CS_NS_JSONWT}
+            or alias_type or alias_ns or "System.Security.Cryptography" in ctx.text or "IdentityModel" in ctx.text):
+        return
+
+    def ref(e):
+        """Catalogued type name an expression refers to, through usings, aliases or a qualified name; else None."""
+        if e is None:
+            return None
+        if e.type == "generic_name":
+            return None
+        if e.type == "identifier":
+            s = _t(e)
+            if s in alias_type:
+                return alias_type[s]
+            return s if s in _CS and _CS[s][0] in namespaces else None
+        if e.type in ("member_access_expression", "qualified_name"):
+            q = e.child_by_field_name("expression") or e.child_by_field_name("qualifier")
+            nm = _t(e.child_by_field_name("name"))
+            if nm in _CS and q is not None:
+                qs = _t(q).replace(" ", "")
+                qs = alias_ns.get(qs, qs).removeprefix("global::")
+                return nm if _CS[nm][0] == qs else None
+        if e.type == "alias_qualified_name":
+            return ref(e.child_by_field_name("name"))
+        return None
+
+    variables: dict[str, str] = {}   # local / parameter / field name -> catalogued type
+
+    def note_var(name_node, tname):
+        if name_node is not None and tname:
+            variables[_t(name_node)] = tname
+
+    for n in _walk(root):  # pass 1: typed locals, parameters, fields
+        if n.type == "variable_declaration":
+            t = ref(n.child_by_field_name("type"))
+            for d in n.named_children:
+                if d.type != "variable_declarator":
+                    continue
+                kids = d.named_children
+                tname = t
+                if tname is None and len(kids) >= 2:
+                    tname = _cs_creates(kids[-1], ref)
+                if kids and kids[0].type == "identifier":
+                    note_var(kids[0], tname)
+        elif n.type == "parameter":
+            note_var(n.child_by_field_name("name"), ref(n.child_by_field_name("type")))
+        elif n.type == "assignment_expression":
+            left = n.child_by_field_name("left")
+            if left is not None and left.type == "identifier":
+                note_var(left, _cs_creates(n.child_by_field_name("right"), ref))
+
+    for n in _walk(root):  # pass 2: uses
+        if n.type == "invocation_expression":
+            fn = n.child_by_field_name("function")
+            args_node = n.child_by_field_name("arguments")
+            args = [a.named_children[-1] for a in (args_node.named_children if args_node is not None else [])
+                    if a.type == "argument" and a.named_children]
+            if fn is None or fn.type != "member_access_expression":
+                continue
+            recv, meth = fn.child_by_field_name("expression"), _t(fn.child_by_field_name("name"))
+            t = ref(recv)
+            if t is not None:
+                ns, rule = _CS[t]
+                if t in CS_SELECTOR_TYPES and meth in ("Create", "CreateFromName") and args:
+                    v = ctx.value(args[0])
+                    rules = _selector_rules(v, "") if v else []
+                    if rules:
+                        ctx.add(n, rules[0], f"{t}.{meth}({v!r})", rules=rules)
+                elif rule:
+                    ctx.add(n, rule, f"{t}.{meth}")
+                continue
+            if meth in CS_CERT_KEY and CS_NS_X509 in namespaces:
+                ctx.add(n, CS_CERT_KEY[meth], f"X509Certificate2.{meth}")
+                continue
+            if recv is not None and recv.type == "identifier" and _t(recv) in variables:
+                vt = variables[_t(recv)]
+                rule = _CS[vt][1]
+                if vt in CS_SYMMETRIC:
+                    if meth in CS_ECB_METHODS:
+                        ctx.add(n, "AES_WEAK_ECB", f"{vt}.{meth}")
+                elif rule and meth in CS_VAR_METHODS:
+                    ctx.add(n, rule, f"{vt}.{meth}")
+        elif n.type == "object_creation_expression":
+            t = ref(n.child_by_field_name("type"))
+            if t in ("SigningCredentials", "X509SigningCredentials") and re.search(r"Hmac|HS\d{3}", _t(n)):
+                continue  # HMAC-signed tokens are symmetric, not a classical public-key JWT surface
+            if t is not None and _CS[t][1]:
+                ctx.add(n, _CS[t][1], f"new {t}")
+        elif n.type == "member_access_expression":
+            p = n.parent
+            if p is not None and p.type == "invocation_expression" and p.child_by_field_name("function") == n:
+                continue
+            recv, nm = n.child_by_field_name("expression"), _t(n.child_by_field_name("name"))
+            t = ref(recv)
+            if t == "HashAlgorithmName" and nm in ("MD5", "SHA1"):
+                ctx.add(n, "SHA1_MD5", f"HashAlgorithmName.{nm}")
+            elif t == "CipherMode" and nm == "ECB":
+                ctx.add(n, "AES_WEAK_ECB", "CipherMode.ECB")
+            elif t == "SecurityAlgorithms" and re.match(r"(Rsa|Ecdsa)", nm):
+                ctx.add(n, "JWT_CLASSICAL", f"SecurityAlgorithms.{nm}")
+            elif t is not None and _CS[t][1] and _CS[t][1] not in CALL_ONLY_RULES:
+                ctx.add(n, _CS[t][1], f"{t}.{nm}")  # RSASignaturePadding.Pss, RSAEncryptionPadding.OaepSHA256
+            elif recv is not None and ref(recv.child_by_field_name("expression")) == "ECCurve" \
+                    and _t(recv.child_by_field_name("name")) == "NamedCurves":
+                ctx.add(n, "ECDSA", f"ECCurve.NamedCurves.{nm}")
+        elif n.type in ("identifier", "qualified_name") and n.parent is not None and n.parent.type in CS_TYPE_FIELDS:
+            p = n.parent
+            if p.type != "type_argument_list" and p.child_by_field_name("type") != n:
+                continue
+            t = ref(n)
+            if t is not None and _CS[t][1] and _CS[t][1] not in CALL_ONLY_RULES:
+                ctx.add(n, _CS[t][1], t, "type")
+
+
+def _cs_creates(e, ref):
+    """Type a C# initializer creates: `new RSACryptoServiceProvider()`, `RSA.Create()`, `MD5.Create()`."""
+    if e is None:
+        return None
+    if e.type == "object_creation_expression":
+        return ref(e.child_by_field_name("type"))
+    if e.type == "invocation_expression":
+        fn = e.child_by_field_name("function")
+        if fn is not None and fn.type == "member_access_expression" and _t(fn.child_by_field_name("name")) == "Create":
+            t = ref(fn.child_by_field_name("expression"))
+            return t if t not in CS_SELECTOR_TYPES else None
+    return None
+
+
+SCANNERS = {"Go": _scan_go, "Rust": _scan_rust, "TypeScript": _scan_js, "JavaScript": _scan_js, "Java": _scan_java,
+            "C": _scan_c, "C++": _scan_c, "C/C++ header": _scan_c, "C#": _scan_csharp}
+# ECDH on NIST curves is both: a line that already has one does not get the other as an additional rule
+# (pyca `ec.ECDH()` next to a regex ECDH finding).
+SIBLING_RULES = {"ECDSA": "ECDH_X25519", "ECDH_X25519": "ECDSA"}
+# Languages whose binding-pass findings are all new: their IDs are numbered after every older finding's (see annotate).
+LATE_LANGUAGES = {"C", "C++", "C/C++ header", "C#"}
+
+
+def _parse(language: str, parsers: dict, text: str, tsx: bool = False):
+    data = text.encode("utf-8", "ignore")
+    if language == "C/C++ header":  # C++ first (a superset in practice), C when C++ cannot parse it cleanly
+        cand = [parsers[k] for k in ("C++", "C") if k in parsers]
+        tree = None
+        for p in cand:
+            tree = p.parse(data)
+            if not tree.root_node.has_error:
+                return tree
+        return tree
+    p = parsers.get("TSX" if tsx else language)
+    return p.parse(data) if p is not None else None
+
+
+def detect(text: str, language: str, parsers: dict, tsx: bool = False, env=None) -> "_Ctx":
+    """Run the binding pass on one file. env: per-language context resolved across files (C/C++: the libraries the
+    file includes, transitively; C#: global usings)."""
+    ctx = _Ctx(text)
+    if language == "Python":
+        _scan_python(text, ctx)
+        return ctx
+    if language not in SCANNERS:
+        return ctx
+    tree = _parse(language, parsers, text, tsx)
+    if tree is None:
+        return ctx
+    if language in _C_FAMILIES:
+        _scan_c(tree.root_node, ctx, env)
+    elif language == "C#":
+        _scan_csharp(tree.root_node, ctx, env or ())
+    else:
+        SCANNERS[language](tree.root_node, ctx)
+    return ctx
 
 
 def detect_text(text: str, language: str, parsers: dict, tsx: bool = False) -> dict[int, tuple[str, str]]:
-    if language == "Python":
-        ctx = _Ctx(text); _scan_python(text, ctx); return ctx.hits
-    p = parsers.get("TSX" if tsx else language)
-    if p is None or language not in SCANNERS:
-        return {}
-    tree = p.parse(text.encode("utf-8", "ignore"))
-    ctx = _Ctx(text)
-    SCANNERS[language](tree.root_node, ctx)
-    return ctx.hits
+    """The primary resolution per line (see `detect` for every rule resolved on a line)."""
+    return detect(text, language, parsers, tsx).hits
+
+
+def _c_envs(cache: dict) -> dict[str, set]:
+    """rel -> libraries a C/C++ file includes, directly or through headers found in the scanned tree."""
+    files = {rel.replace("\\", "/"): text for rel, (text, _c) in cache.items()
+             if LANG_OF_EXT.get(os.path.splitext(rel)[1].lower()) in _C_FAMILIES}
+    incs = {rel: c_includes(text) for rel, text in files.items()}
+    by_base: dict[str, list[str]] = {}
+    for rel in files:
+        by_base.setdefault(os.path.basename(rel), []).append(rel)
+
+    def resolve(frm, inc):
+        cand = os.path.normpath(os.path.join(os.path.dirname(frm), inc)).replace("\\", "/")
+        if cand in files:
+            return cand
+        hits = [r for r in by_base.get(os.path.basename(inc), []) if r == inc or r.endswith("/" + inc)]
+        return hits[0] if len(hits) == 1 else None
+
+    edges = {rel: [t for t in (resolve(rel, inc) for inc in incs[rel]) if t and t != rel] for rel in files}
+
+    def libs(rel):
+        out, seen, frontier = set(), {rel}, [rel]
+        for _depth in range(8):  # bounded, cycle-safe walk over the repository's own headers
+            nxt = []
+            for r in frontier:
+                out |= c_bound_libs(incs[r])
+                nxt += [t for t in edges[r] if t not in seen]
+                seen.update(edges[r])
+            if not nxt:
+                break
+            frontier = nxt
+        return out
+
+    return {rel: libs(rel) for rel in files}
 
 
 def ts_pass(root: str, cache: dict, existing: list, meta: dict, langs_of: dict) -> tuple[list, dict]:
-    """Findings for files already read by the line pass (`cache`: rel -> (text, cls)). Returns (findings, status)."""
+    """Findings for files already read by the line pass (`cache`: rel -> (text, cls)). Returns (findings, status).
+
+    Per line: the primary resolution is emitted where the line has no finding (as always), or upgrades an existing
+    finding of the same rule. Every other rule resolved on the line by a call site or algorithm selector (not an
+    import or a bare type mention) is emitted as an additional finding (`multi_rule`). New findings that did not
+    exist before (additional rules, C/C++/C#) carry `_id_late`, so annotate numbers their ID ordinals after every
+    older finding's: existing IDs cannot shift."""
     from .rules import TNFL_BASE, TNFL_LONG_LIVED
     error = None
     try:
         parsers = _parsers()
     except ImportError as e:  # the Python binding pass (stdlib ast) still runs
         parsers, error = {}, f"{type(e).__name__}: {e}"[:200]
-    taken = {(f["file"], f["line"]): f for f in existing}
+    taken: dict[tuple, dict] = {}
+    for f in existing:
+        taken.setdefault((f["file"], f["line"]), {})[f["rule"]] = f
     out, missing = [], set()
+    c_env = _c_envs(cache) if any(k in parsers for k in ("C", "C++")) else {}
+    cs_global = sorted({u for rel, (text, _c) in cache.items() if rel.lower().endswith(".cs")
+                        for u in cs_global_usings(text)})
     for rel, (text, _cls) in cache.items():
         ext = os.path.splitext(rel)[1].lower()
         lang = LANG_OF_EXT.get(ext)
         if lang is None or len(text) > MAX_BYTES:
             continue
-        if lang not in parsers and lang != "Python":
+        need = ("C++", "C") if lang == "C/C++ header" else (lang,)
+        if lang != "Python" and not any(k in parsers for k in need):
             missing.add(lang); continue
+        env = c_env.get(rel.replace("\\", "/")) if lang in _C_FAMILIES else cs_global if lang == "C#" else None
         try:
-            hits = detect_text(text, lang, parsers, tsx=ext == ".tsx")
+            ctx = detect(text, lang, parsers, tsx=ext == ".tsx", env=env)
         except Exception:
             continue
         lines = text.splitlines()
-        for ln, (rule, what) in sorted(hits.items()):
-            if (rel, ln) in taken:
-                prev = taken[(rel, ln)]
-                if prev["rule"] == rule and not what.startswith(("import ", "use ")):
-                    # same rule proven by a resolved call/type in code: upgrade evidence, the ID is unchanged
-                    prev["ts_resolved"] = what
-                continue
+
+        def emit(ln, rule, what, late, multi):
             if rule not in meta:
-                continue
+                return
             rid, _rx, alg, cat, sev, hndl, rep, fips = meta[rule]
             line = lines[ln - 1] if 0 < ln <= len(lines) else ""
             tnfl = TNFL_BASE.get(rule, False)
@@ -688,12 +1214,47 @@ def ts_pass(root: str, cache: dict, existing: list, meta: dict, langs_of: dict) 
                       "rewrites history that must still verify past 2035." if long_lived else
                       "Classical signature: forgeable after CRQC for any verifier still accepting it." if tnfl else
                       "Not an authenticity surface (confidentiality/integrity axis instead).")
-            out.append({"rule": rule, "file": rel, "line": ln, "source": "ast", "parser": "tree-sitter",
-                        "resolved": what, "trust_now_forge_later": tnfl,
-                        "tnfl_horizon": "long-lived" if long_lived else ("standard" if tnfl else "n/a"), "tnfl_reason": reason,
-                        "language": langs_of.get(ext, lang), "algorithm": alg, "category": cat, "severity": sev,
-                        "harvest_now_decrypt_later": hndl, "replacement": rep, "standard": fips,
-                        "snippet": line.strip()[:160]})
+            f = {"rule": rule, "file": rel, "line": ln, "source": "ast", "parser": "tree-sitter",
+                 "resolved": what, "trust_now_forge_later": tnfl,
+                 "tnfl_horizon": "long-lived" if long_lived else ("standard" if tnfl else "n/a"), "tnfl_reason": reason,
+                 "language": langs_of.get(ext, lang), "algorithm": alg, "category": cat, "severity": sev,
+                 "harvest_now_decrypt_later": hndl, "replacement": rep, "standard": fips,
+                 "snippet": line.strip()[:160]}
+            if multi:
+                f["multi_rule"] = True
+            if late:
+                f["_id_late"] = True
+            out.append(f)
+            return f
+
+        late_lang = lang in LATE_LANGUAGES
+        for ln in sorted(set(ctx.hits) | set(ctx.all)):
+            primary = ctx.hits.get(ln)
+            here = dict(taken.get((rel, ln), {}))
+            resolved = [(r, w, k) for r, w, k in ctx.all.get(ln, [])]
+            if here:
+                # upgrade existing findings whose rule is proven by a resolved call/type in code (IDs unchanged)
+                cands = ([(primary[0], primary[1], "import" if primary[1].startswith(("import ", "use ")) else "call")]
+                         if primary else []) + resolved
+                for r, w, k in cands:
+                    if k != "import" and r in here and not here[r].get("ts_resolved"):
+                        here[r]["ts_resolved"] = w
+            elif primary:
+                f = emit(ln, primary[0], primary[1], late_lang, False)
+                if f is not None:
+                    here[primary[0]] = f
+            if not here:
+                continue
+            for r, w, k in resolved:  # every other rule a call site or selector resolves on this line
+                # Older languages: call sites and selectors only (a bare `X509EncodedKeySpec` next to
+                # `getInstance("EC")` is not a second use). C/C++/C#: also includes and types, because the regex
+                # claims their lines with words the binding pass knows are wrong (`#include <openssl/rsa.h>` -> TLS,
+                # `ECDiffieHellmanPublicKey` -> DSA_DH), and every finding there is new anyway.
+                eligible = k == "call" or late_lang
+                if eligible and r not in here and SIBLING_RULES.get(r) not in here:
+                    f = emit(ln, r, w, True, True)
+                    if f is not None:
+                        here[r] = f
     status = {"status": "unavailable" if error else "ok" if not missing else "partial",
               "languages": sorted((set(parsers) - {"TSX"}) | {"Python"}), "findings": len(out)}
     if error:
