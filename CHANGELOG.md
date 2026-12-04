@@ -14,6 +14,12 @@ All notable changes to this project are documented here. The format follows
   products on. Earlier BSL-1.1 versions remain governed by the license they shipped with.
 
 ### Added
+- **MCP server (`aegis mcp`).** External coding agents (Claude Code, Cursor, any MCP client) drive migrations over
+  stdio: `aegis_scan`, `aegis_plan`, `aegis_context`, `aegis_qualify_patch` (guarded applier, sandboxed tests,
+  patch-derived mutation gate, signed bundle), `aegis_verify` (pinned keys required) and `aegis_explain_hold`. No tool
+  argument can weaken verification; paths are confined to `--workspace`; attempts are budgeted per work item; agent
+  submissions are signed provenance (`provider: mcp-agent`). Optional extra `aegis-pqc[mcp]` (MCP SDK 2.x).
+  `Orchestrator.run(..., only=...)` runs selected work items. See docs/MCP.md.
 - **Deterministic-first remediation.** `aegis remediate` first tries the matching template refactorer
   (PY-ED25519-001, PY-X25519-001, GO-ED25519-001, RS-ED25519-001) as a patch through the same guards as a model
   patch, and falls back to the model with its full budget on any failure. The model still writes the differential
