@@ -61,7 +61,7 @@ include = ["aegis*"]
 
 [tool.setuptools.package-data]
 "aegis.scope" = ["*.json"]
-"aegis" = ["data/*.Dockerfile"]
+"aegis" = ["data/*.Dockerfile", "data/*.py"]
 
 [tool.setuptools.dynamic]
 version = { attr = "aegis.__version__" }
