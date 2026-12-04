@@ -1,10 +1,10 @@
-# Pilot report: {{PARTNER}} / {{REPOSITORY}}
+# Evaluation report: {{PARTNER}} / {{REPOSITORY}}
 
 <!-- Template. Fill every {{FIELD}} from the run record (`remediation-run.json`) and the bundles; do not edit numbers by hand. -->
 
 | | |
 |---|---|
-| Pilot window | {{START}} to {{END}} |
+| Evaluation window | {{START}} to {{END}} |
 | Scope | `{{scope.id}}` version `{{scope.version}}`, hash `{{scope.sha3}}` (must equal the hash in [PILOT-SCOPE.md](PILOT-SCOPE.md)) |
 | Scope override | {{none, or each override reason verbatim and the items it covered}} |
 | Engine | aegis-pqc {{tool_version}} |
@@ -53,7 +53,7 @@ The top channels from the plan (HNDL and TNFL exposure, horizon), with the work 
 
 ## 6. Verification results
 
-Commands run by {{VERIFIER (partner engineer)}} on {{DATE}}:
+Commands run by {{VERIFIER (engineer running the verification)}} on {{DATE}}:
 
 ```
 python3 tools/aegis-verify.py bundle .aegis/attestations/<work_item>.json --trust <signer fingerprint>
@@ -68,7 +68,7 @@ python3 tools/aegis-verify.py bundle .aegis/attestations/<work_item>.json --trus
 - **Not migrated (out of scope):** {{count}} findings: {{rules}}. These remain quantum-vulnerable; see the ranked channels for exposure.
 - **HOLD items:** {{count}}, each with its reason and the human action needed.
 - **Equivalent mutants accepted by a human:** {{list with justifications}}.
-- **Hybrid, not pure PQC:** classical halves remain until the partner retires them; key rotation and re-signing of existing data are not done by Aegis.
+- **Hybrid, not pure PQC:** classical halves remain until the repository owners retire them; key rotation and re-signing of existing data are not done by Aegis.
 - **Deployment:** wire-format and size changes (e.g. signatures grow from 64 B to 3,309 B for ML-DSA-65) need rollout planning across every verifier.
 - **Scanner limits:** detection is per-line pattern matching plus a Python AST pass. Unusual wrappers or indirect use may be missed; see the inventory's unplanned list.
 
