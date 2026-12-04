@@ -183,7 +183,8 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
         idx, kw = PQC_SLOT[op]
         arg = c.args[idx] if len(c.args) > idx else next((k.value for k in c.keywords if k.arg == kw), None)
         for leaf in _slot_leaves(arg):
-            if isinstance(leaf, ast.Call) and _last(leaf.func) == "partial" and leaf.args:
+            wrapped = isinstance(leaf, ast.Call) and _last(leaf.func) == "partial" and bool(leaf.args)
+            if wrapped:   # a partial is a callable the helper invokes: its function is not a bare reference
                 leaf = leaf.args[0]
             if isinstance(leaf, ast.Lambda):
                 allowed.add(leaf)
@@ -191,7 +192,7 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
             enclosing = set(scopes.ancestors(c))   # a function never vouches for its own body
             defs = [d for d in scopes.resolve(leaf, c) if d not in enclosing]
             allowed.update(defs)
-            if not defs and _raw_pqc_ref(leaf, mod.pqc_imports):
+            if not defs and not wrapped and _raw_pqc_ref(leaf, mod.pqc_imports):
                 raw.append((c.lineno, leaf))
     owner = {id(fn): q for q, fn in mod.funcs.items()}
     for ln, leaf in raw:   # a bare PQC function in the slot: wrong signature, and not wrapped by the patch

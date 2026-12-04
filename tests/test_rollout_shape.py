@@ -365,3 +365,19 @@ def test_conditional_pqc_slot_with_unresolvable_branch_stays_unchecked(tmp_path)
     # an unresolvable name is unchecked, as a bare one in the slot is today; it vouches for nothing
     problems = _ifexp(tmp_path, "mystery if payload else None")
     assert [(p.function, p.reason) for p in problems] == [("Signer._ml_verify", "PQC call outside a helper callable")]
+
+
+@pytest.mark.parametrize("imp,call", [("import functools", "functools.partial"), ("from functools import partial", "partial")])
+def test_partial_of_raw_pqc_function_in_slots_passes(tmp_path, imp, call):
+    src = _staged().replace("from pqcrypto.sign import ml_dsa_65", "from pqcrypto.sign import ml_dsa_65\n" + imp).replace(
+        "lambda p: ml_dsa_65.sign(self._ml_sk, p)", f"{call}(ml_dsa_65.sign, self._ml_sk)").replace(
+        "verify_pqc=self._ml_verify", f"verify_pqc={call}(ml_dsa_65.verify, self._ml_pk)").replace(
+        "return ml_dsa_65.verify(self._ml_pk, payload, sig)", "return False")  # the old method is now unused
+    assert "ml_dsa_65.sign, self._ml_sk" in src and "ml_dsa_65.verify, self._ml_pk" in src
+    assert _check(tmp_path, src) == []
+
+
+def test_bare_raw_pqc_reference_in_sign_slot_still_flagged(tmp_path):
+    src = _staged().replace("lambda p: ml_dsa_65.sign(self._ml_sk, p)", "ml_dsa_65.sign")
+    problems = _check(tmp_path, src)
+    assert [(p.function, p.reason) for p in problems] == [("Signer.sign", "PQC call outside a helper callable")]
