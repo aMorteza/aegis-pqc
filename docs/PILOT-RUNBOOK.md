@@ -1,15 +1,15 @@
-# Pilot runbook: week one
+# Runbook: your first evaluation run
 
-This is the implementation partner's playbook for the first week of an Aegis-PQC pilot. You run everything inside
+This runbook walks you through a first evaluation run of Aegis-PQC on your own repository, in five stages. You run everything inside
 your own network, with your own model account and your own signing key. Aegis never sends anything to its authors.
-By Friday you should have:
+By Day 5 you should have:
 
 - an inventory of the quantum-vulnerable cryptography in one repository;
 - at least one reviewed pull request that migrates an in-scope Ed25519 call site to hybrid Ed25519 + ML-DSA-65;
 - a signed bundle for that pull request, verified independently;
-- a first draft of the pilot report.
+- a first draft of the evaluation report.
 
-What the pilot may change is fixed by the pilot scope, [PILOT-SCOPE.md](PILOT-SCOPE.md) (`aegis-pilot` version 2).
+What a run may change is fixed by the scope document, [PILOT-SCOPE.md](PILOT-SCOPE.md) (`aegis-pilot` version 2).
 Read it first. It takes five minutes.
 
 ## Terms used below
@@ -57,7 +57,7 @@ pip install "dist/aegis_pqc-X.Y.Z-py3-none-any.whl[agents]"  # 3. install the fi
 aegis keygen --show || true     # smoke test: prints "no keys under ..." on a fresh install
 ```
 
-- `X.Y.Z` is the release your Aegis contact named for the pilot.
+- `X.Y.Z` is the release you are evaluating.
 - `[agents]` adds the model SDK and `jsonschema`, which `aegis remediate` needs.
 - Signature verification steps: [RELEASING.md](RELEASING.md#verifying-a-release-users).
 - Without `[agents]`, `aegis scan` works but `aegis remediate` fails on the first model call.
@@ -116,7 +116,7 @@ is ready. If it fails, send the summary (see [support checklist](#support-checkl
 
 ### Signing key
 
-Local key file, which is fine for the pilot:
+Local key file, which is fine for an evaluation run:
 
 ```bash
 export AEGIS_HOME=/secure/path/aegis-pilot      # default ~/.aegis; keys are written with mode 0600
@@ -129,7 +129,7 @@ already trust: an internal wiki page owned by security, a signed commit in a pol
 who verifies a bundle pins that value with `--trust`. Back up `$AEGIS_HOME/aegis.key.json` like any other signing key:
 anyone who holds it can sign bundles as you.
 
-**AWS KMS** (recommended once the pilot moves past a single laptop):
+**AWS KMS** (recommended once a run moves past a single laptop):
 
 ```bash
 pip install 'aegis-pqc[kms]'
@@ -187,7 +187,7 @@ The fixtures are not in the wheel, so `--fixtures` must point at the release che
 your model, with hidden acceptance tests, and reports a pass rate and a score, plus one `ok`/`MISS` line per fixture.
 The `go_token` and `rs_token` fixtures need `go` and `cargo`, which the Python sandbox image lacks. They show as
 `MISS ... HOLD (existing tests fail before any change)`, so the overall score tops out at 12/14. They are outside the
-pilot scope: report the 12 Python fixtures, counting their `ok` lines. The pilot report asks for this number. For reference, Claude Opus 5.5 scored 12/12 on
+pilot scope: report the 12 Python fixtures, counting their `ok` lines. The evaluation report asks for this number. For reference, Claude Opus 5.5 scored 12/12 on
 the Python fixtures (`bench/qualification/2026-12-03-opus-5.5-in-app-cd/`). Qualification uses the wider
 `aegis-qualification` scope on purpose, so its bundles do not verify under `--require-scope`.
 
@@ -292,7 +292,7 @@ The verifier needs Python 3 and `pqcrypto`, and nothing else from Aegis. It prin
 | inventory / plan hashes, Merkle root | The recorded findings or plan were edited after signing. |
 | policy hash, scope hash, `--require-scope` | The run used a different policy or scope document, or is not format 1.2 under exactly `aegis-pilot@2`. |
 | scope override | Someone ran with `--scope-override`. Verifiers reject this unless you pass `--allow-scope-override`. |
-| `--min-mutation-score F` | Fewer than F of the judged mutants were killed. Use 1.0 for the pilot. |
+| `--min-mutation-score F` | Fewer than F of the judged mutants were killed. Use 1.0 for an evaluation run. |
 | `--min-mutants N` | The gate judged fewer than N mutants. A patch with almost nothing to mutate proves little. |
 | `--max-equivalent N` | More than N mutants were marked equivalent by a human. |
 | `--base-commit SHA` | The bundle's `subject.base.git_commit` does not start with SHA (7 to 64 hex characters). |
@@ -319,7 +319,7 @@ A HOLD never changes your repository. The reason is in the console line, in `ite
 | `precondition failed: ... rule ... not accepted` / `language ... not supported` / `context <flag>` | A finding in the item is a construct the policy cannot migrate: wrong rule or language, or a forbidden context such as `wire_identifier` (SSH key type, JOSE `crv`/`alg`), `already_hybrid`, test or vendored code. | Expected. Record it in the pilot report as inventoried, not patched. |
 | `precondition failed: ... missing evidence` / `below the policy's anchor bar` | The scanner could not tie the finding to real code with enough confidence. | Check the finding in `inventory.json`. If it is noise, suppress it with a reason. |
 | `precondition failed: no anchor` | The item has only string literals or code that matches no supported pattern, e.g. Ed25519 through PyNaCl or a home-grown wrapper. | Out of scope for this pilot; record it. |
-| `out of pilot scope aegis-pilot@2: ...` | The construct is valid for the engine but not allowed by the pilot scope: another policy or language, an excluded path, more than 8 files, or a companion finding the scope does not admit. | Record it. `--scope-override "<reason>"` exists for an agreed exception, but the reason is signed into the bundle, and verifiers reject it unless they pass `--allow-scope-override`. Agree any override with your Aegis contact first. |
+| `out of pilot scope aegis-pilot@2: ...` | The construct is valid for the engine but not allowed by the pilot scope: another policy or language, an excluded path, more than 8 files, or a companion finding the scope does not admit. | Record it. `--scope-override "<reason>"` exists for an agreed exception, but the reason is signed into the bundle, and verifiers reject it unless they pass `--allow-scope-override`. Decide any override deliberately and record the reason first. |
 | `no existing tests found` | No test suite was detected, so there is nothing to protect behaviour. | Add tests to the repository first. Aegis does not migrate untested code. |
 | `existing tests fail before any change` | The baseline run of the repository's own tests failed in the sandbox. | Run the tests in the image yourself: `docker run --rm --network none -v "$PWD:/w" -w /w aegis-sandbox-python:local python -m pytest -q -p no:cacheprovider`. This plain run lacks the repository's third-party dependencies, so an import error there is expected. Usual causes are tests that need network or services, missing system packages, or the wrong `--image`. |
 | `dependency manifest not resolvable: ...` | The manifest uses something the resolver refuses: direct URL, VCS or local-path requirements, options other than `--hash`, dynamic `pyproject.toml` dependencies, or a symlinked manifest. | Pin dependencies from an index. With `--require-locked-deps`, provide a hash-locked lockfile. |
@@ -342,7 +342,7 @@ A HOLD never changes your repository. The reason is in the console line, in `ite
 | `mutation gate: N mutant(s) do not build` / `mutation gate: N surviving mutant(s) after 3 test attempts` / `budget: N test attempts failed` | The proposed tests did not kill every mutant, or did not pass on the migrated code and fail on the original. | Look at `survivors` in the run record (each mutant's file, line and description). Raise `--test-attempts` once; if it still fails, send the run record. |
 | `bundle unsigned (...)` | Every gate passed, but signing failed: no key, `pqcrypto` missing, or `boto3` missing for KMS. No signature means no SHIP. | Fix what the hint names (`aegis keygen`, `pip install 'aegis-pqc[kms]'`, `aegis kms-check`) and rerun. |
 
-## Day 5: verification and the pilot report
+## Day 5: verification and the evaluation report
 
 1. Verify every SHIP bundle with the command above, from a machine that has only the verifier and the published
    fingerprint. Keep the JSON output; the report asks for it.
@@ -350,7 +350,7 @@ A HOLD never changes your repository. The reason is in the console line, in `ite
 3. Fill in [PILOT-REPORT-TEMPLATE.md](PILOT-REPORT-TEMPLATE.md) from `remediation-run.json` and the bundles. Copy
    numbers from the files, never retype them. The template covers the inventory disposition, ranked channels, each
    work item and its HOLD reason, PRs, bundles, verification results, residual risk and next steps.
-4. Keep `scan/`, `remediation/remediation-run.json` and the verifier outputs together for the pilot review.
+4. Keep `scan/`, `remediation/remediation-run.json` and the verifier outputs together for review.
 
 ## Support checklist
 

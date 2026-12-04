@@ -48,6 +48,10 @@ class AnthropicPort(BasePort):
         self.fallbacks = fallbacks and platform == "anthropic"
         self.max_tokens = max_tokens
 
+    def endpoint_host(self):
+        # The SDK client knows its endpoint (api.anthropic.com, the Bedrock/Vertex/Foundry regional host, or a proxy).
+        return getattr(self.client, "base_url", None)
+
     def describe(self) -> ModelDescriptor:
         return ModelDescriptor(provider=self.platform, model_requested=self.model,
                                adapter_version=f"anthropic-{self.ADAPTER_VERSION}")

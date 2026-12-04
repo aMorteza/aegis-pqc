@@ -1,7 +1,15 @@
 # Contributing to Aegis-PQC
 
-Thanks for helping move software to post-quantum cryptography. Bug reports,
-false-positive reports, new detection rules and new migration patterns are all welcome.
+Thanks for helping move software to post-quantum cryptography. Contributions are welcome, and forks are welcome too: Aegis-PQC is Apache-2.0, free to use, fork, embed and build on, with no permission needed.
+
+Bug reports, false-positive reports, new detection rules and new migration patterns are all welcome.
+
+## Where conversation happens
+
+- **Questions, ideas and show-and-tell:** [GitHub Discussions](https://github.com/exocognosis/aegis-pqc/discussions)
+- **Bugs, false positives and concrete feature requests:** [GitHub Issues](https://github.com/exocognosis/aegis-pqc/issues)
+- **Code, docs and tests:** pull requests against `main`, kept focused, with what you verified stated in the description
+- **Security problems:** never a public issue or discussion. Report privately, see [SECURITY.md](SECURITY.md)
 
 ## Development setup
 
@@ -30,13 +38,13 @@ Tests use a temporary `AEGIS_HOME`, so they never touch your real keys.
 - Changes to signing, verification, Merkle or key handling need a negative test in
   `tests/test_trust.py` showing the attack you are preventing fails.
 - Keep pull requests focused; describe what you verified and how.
-- **Contributor License Agreement:** Aegis-PQC is source-available under the
-  [Business Source License 1.1](LICENSE), and the maintainers offer commercial licenses.
-  Code contributions to the engine therefore require a signed CLA before merge; you'll be
-  asked to sign when you open your first pull request. Issues, false-positive reports and
-  discussions need no CLA.
-- Contributions to `tools/aegis-verify.py` and `docs/ATTESTATION-FORMAT.md` are licensed
-  under the [Apache License 2.0](LICENSE-APACHE-2.0).
+- **No contributor license agreement.** Aegis-PQC is open source under the
+  [Apache License 2.0](LICENSE). By submitting a contribution, you agree to license
+  it under Apache-2.0, and you confirm you have the right to do so. That is the whole
+  agreement. Please add a `Signed-off-by:` line to commits if you can (Developer
+  Certificate of Origin style), but a missing sign-off will not block a good fix.
+- Everything in this repository is Apache-2.0, including `tools/aegis-verify.py`
+  and `docs/ATTESTATION-FORMAT.md`.
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Reporting security issues

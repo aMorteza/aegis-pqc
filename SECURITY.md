@@ -9,7 +9,10 @@ Please report vulnerabilities **privately** through
 Do not open a public issue.
 
 Include the affected version or commit, a description, and steps or a proof of concept.
-We aim to acknowledge reports within 5 business days and to agree a disclosure timeline with you.
+
+This channel is monitored continuously by the maintainers with automated triage support. We aim to acknowledge every report within 24 hours, give a first severity assessment within 2 business days, and agree a disclosure timeline with you. If you do not hear back within 24 hours, please note that in a follow-up comment on the same private advisory rather than opening a public issue.
+
+After a fix ships, we will credit reporters who want credit in the release notes and in the published advisory.
 
 ## In scope
 

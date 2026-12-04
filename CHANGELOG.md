@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **License: Aegis-PQC is now fully open source under Apache-2.0.** The Business Source
+  License 1.1 no longer applies to new releases, there is no commercial license and no
+  contributor license agreement, and the whole project (engine, verifier and attestation
+  spec) is under the one license. Free to use, fork, embed, host and build commercial
+  products on. Earlier BSL-1.1 versions remain governed by the license they shipped with.
+
 ### Added
 - **MCP server (`aegis mcp`).** External coding agents (Claude Code, Cursor, any MCP client) drive migrations over
   stdio: `aegis_scan`, `aegis_plan`, `aegis_context`, `aegis_qualify_patch` (guarded applier, sandboxed tests,
@@ -13,6 +20,15 @@ All notable changes to this project are documented here. The format follows
   argument can weaken verification; paths are confined to `--workspace`; attempts are budgeted per work item; agent
   submissions are signed provenance (`provider: mcp-agent`). Optional extra `aegis-pqc[mcp]` (MCP SDK 2.x).
   `Orchestrator.run(..., only=...)` runs selected work items. See docs/MCP.md.
+- **Deterministic-first remediation.** `aegis remediate` first tries the matching template refactorer
+  (PY-ED25519-001, PY-X25519-001, GO-ED25519-001, RS-ED25519-001) as a patch through the same guards as a model
+  patch, and falls back to the model with its full budget on any failure. The model still writes the differential
+  tests. Recorded as a `rule:<pattern>` provenance record. `--no-rule-first` turns it off; qualification and
+  answer-book replays never use it. Templates fit example-shaped services only, so most real items use the model.
+- **Large target files no longer HOLD.** A file over the context cap is sent as an excerpt: imports plus the minimal
+  enclosing function/class of each finding (Python, via `ast`) or a ±60-line window (other languages), with real line
+  numbers. The model's unified diff is still checked by the guarded applier against the real file.
+- **`endpoint_host`** (hostname only) in signed inference records for network adapters.
 - **Scanner: multi-rule lines.** When the binding pass resolves a different rule on a line that already has a
   finding, it adds a finding (`multi_rule: true`), e.g. `Signature.getInstance("SHA1withRSA")` is RSA and SHA-1.
   Existing findings and their IDs never change: new findings take their ID ordinals after every older one.
