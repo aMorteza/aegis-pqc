@@ -175,21 +175,28 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
     """(qualname, line, (qualname, callee text)) of each PQC sign/verify call outside an allowed callable, and of
     each direct call to a slot-passed def made outside an allowed callable (it would bypass the mode too)."""
     scopes = _Scopes(tree)
-    allowed = set()
+    allowed, raw = set(), []
     for c in _call_nodes(tree):
         op = helper_target(c, refs)
         if op not in PQC_SLOT:
             continue
         idx, kw = PQC_SLOT[op]
         arg = c.args[idx] if len(c.args) > idx else next((k.value for k in c.keywords if k.arg == kw), None)
-        if isinstance(arg, ast.Call) and _last(arg.func) == "partial" and arg.args:
-            arg = arg.args[0]
-        if isinstance(arg, ast.Lambda):
-            allowed.add(arg)
-        elif arg is not None:
+        for leaf in _slot_leaves(arg):
+            if isinstance(leaf, ast.Call) and _last(leaf.func) == "partial" and leaf.args:
+                leaf = leaf.args[0]
+            if isinstance(leaf, ast.Lambda):
+                allowed.add(leaf)
+                continue
             enclosing = set(scopes.ancestors(c))   # a function never vouches for its own body
-            allowed.update(d for d in scopes.resolve(arg, c) if d not in enclosing)
+            defs = [d for d in scopes.resolve(leaf, c) if d not in enclosing]
+            allowed.update(defs)
+            if not defs and _raw_pqc_ref(leaf, mod.pqc_imports):
+                raw.append((c.lineno, leaf))
     owner = {id(fn): q for q, fn in mod.funcs.items()}
+    for ln, leaf in raw:   # a bare PQC function in the slot: wrong signature, and not wrapped by the patch
+        q = next((q for q, fn in mod.funcs.items() if fn.lineno <= ln <= (fn.end_lineno or fn.lineno)), "")
+        yield q, ln, (q, ast.unparse(leaf))
 
     def visit(node, q, ok):
         for child in ast.iter_child_nodes(node):
@@ -200,6 +207,22 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
                 yield q, child.lineno, (q, ast.unparse(child.func))
             yield from visit(child, cq, cok)
     yield from visit(tree, "", False)
+
+
+def _slot_leaves(arg):
+    """The callables a PQC slot argument can be: a conditional expression contributes its branches (nested ones
+    too), and the literal None (no key) contributes nothing."""
+    if arg is None or (isinstance(arg, ast.Constant) and arg.value is None):
+        return []
+    if isinstance(arg, ast.IfExp):
+        return _slot_leaves(arg.body) + _slot_leaves(arg.orelse)
+    return [arg]
+
+
+def _raw_pqc_ref(node, pqc_imports) -> bool:
+    """`ml_dsa_65.verify` / an imported PQC function name used as a value."""
+    root = node.value if isinstance(node, ast.Attribute) else node
+    return isinstance(root, ast.Name) and root.id in pqc_imports
 
 
 class _Scopes:

@@ -343,3 +343,25 @@ class S(Base):
         return rollout.sign(rollout.mode(), p, self._sk.sign, lambda q: self._ml(q))
 '''
     assert _check(tmp_path, src, migrated={}) == []
+
+
+def _ifexp(tmp_path, branch):
+    src = _staged().replace("verify_pqc=self._ml_verify", f"verify_pqc={branch}")
+    return _check(tmp_path, src)
+
+
+@pytest.mark.parametrize("branch", ["self._ml_verify if payload else None",
+                                    "None if not payload else (self._ml_verify if sig else None)"])
+def test_conditional_pqc_slot_with_callable_or_none_passes(tmp_path, branch):
+    assert _ifexp(tmp_path, branch) == []
+
+
+def test_conditional_pqc_slot_with_raw_pqc_reference_flagged(tmp_path):
+    problems = _ifexp(tmp_path, "self._ml_verify if payload else ml_dsa_65.verify")
+    assert [(p.function, p.reason) for p in problems] == [("Signer.verify", "PQC call outside a helper callable")]
+
+
+def test_conditional_pqc_slot_with_unresolvable_branch_stays_unchecked(tmp_path):
+    # an unresolvable name is unchecked, as a bare one in the slot is today; it vouches for nothing
+    problems = _ifexp(tmp_path, "mystery if payload else None")
+    assert [(p.function, p.reason) for p in problems] == [("Signer._ml_verify", "PQC call outside a helper callable")]

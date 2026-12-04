@@ -47,8 +47,13 @@ class TokenService:
         # mode, or pqc_public_key_bytes / export_ml_keypair).
         self._ml = (bytes(ml_keypair[0]), bytes(ml_keypair[1])) if ml_keypair is not None else None
         self._peer_pqc = bytes(pqc_public_key) if pqc_public_key is not None else None
+        # A persisted Ed25519 identity needs its persisted ML-DSA half: never mint a fresh one for it.
+        self._fresh = private_key is None
     def _ml_keypair(self):
+        """The ML-DSA key; created here and only here (sign in a hybrid mode, pqc_public_key_bytes, export)."""
         if self._ml is None:
+            if not self._fresh:
+                raise ValueError("existing Ed25519 key given without its ML-DSA-65 keypair; pass ml_keypair (see export_ml_keypair)")
             pk, sk = ml_dsa_65.keygen()
             self._ml = (bytes(pk), bytes(sk))
         return self._ml
@@ -58,9 +63,9 @@ class TokenService:
     def pqc_public_key_bytes(self): return self._ml_keypair()[0]
     def public_key_bytes(self): return self._pk.public_bytes_raw()
     def _verify_key(self, mode):
+        # Never creates a key: explicit key, then the loaded one, then the peer file; None means no key.
         if mode == "classical": return None
         if self._peer_pqc is not None: return self._peer_pqc
-        if mode in ("sign-hybrid", "hybrid-only"): return self._ml_keypair()[0]
         if self._ml is not None: return self._ml[0]
         return rollout.peer_pqc_key(self.public_key_bytes())
     def sign(self, payload: bytes) -> bytes:
@@ -72,9 +77,9 @@ class TokenService:
             try: self._pk.verify(sig, p); return True
             except Exception: return False
         def verify_pqc(sig, p):
-            # No key (pqc_pk is None): ml_dsa_65.verify raises, which the helper counts as invalid.
             ml_dsa_65.verify(pqc_pk, p, sig); return True
-        return rollout.verify(mode, payload, signature, verify_classical, verify_pqc)
+        # No key: the helper rejects hybrid in accept-both and raises RolloutConfigError in the hybrid modes.
+        return rollout.verify(mode, payload, signature, verify_classical, verify_pqc if pqc_pk else None)
 '''
 def refactor_py_ed25519(src_dir, out_dir, staged: bool = False):
     target=os.path.join(src_dir,"token_service.py")

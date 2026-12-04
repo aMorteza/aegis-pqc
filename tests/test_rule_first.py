@@ -90,8 +90,6 @@ def test_candidate_needs_a_single_known_anchor_pattern():
 import hashlib
 import types
 
-import pytest
-
 from aegis import mutate_run, rollout_helper
 from aegis.remediate import mutants as mutgen, rollout_shape
 
@@ -148,6 +146,7 @@ def test_tampered_halves_rejected(monkeypatch, mode):
     assert s.verify(b"m", bytes(h)) is True
 def test_hybrid_from_another_key_rejected(monkeypatch):
     a, b = _svc(monkeypatch), TokenService()
+    a.pqc_public_key_bytes()
     h = _hybrid_sig(monkeypatch, b, b"m")
     monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "accept-both")
     assert a.verify(b"m", h) is False
@@ -162,12 +161,43 @@ def test_lazy_key(monkeypatch):
 def test_peer_verifier_with_explicit_key(monkeypatch):
     signer = _svc(monkeypatch, "sign-hybrid")
     h = signer.sign(b"m")
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     v = TokenService(private_key=signer._sk, pqc_public_key=signer.pqc_public_key_bytes())
     for mode in ("accept-both", "sign-hybrid", "hybrid-only"):
         monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", mode)
         assert v.verify(b"m", h) is True
     assert v._ml is None
+def test_hybrid_only_verifier_without_key_is_loud_and_mints_nothing(monkeypatch):
+    from aegis_pqc_rollout import RolloutConfigError
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    for mode in ("sign-hybrid", "hybrid-only"):
+        s = _svc(monkeypatch, mode, TokenService(private_key=Ed25519PrivateKey.generate()))
+        with pytest.raises(RolloutConfigError): s.verify(b"m", b"x" * 64)
+        with pytest.raises(ValueError): s.sign(b"m")
+        assert s._ml is None
+    f = _svc(monkeypatch, "hybrid-only", TokenService())
+    with pytest.raises(RolloutConfigError): f.verify(b"m", b"x" * 64)
+    assert f._ml is None
+    monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "accept-both")
+    assert f.verify(b"m", b"x" * 64) is False and f._ml is None
+def test_existing_key_with_ml_keypair_signs(monkeypatch):
+    a = _svc(monkeypatch, "sign-hybrid"); a.sign(b"m")
+    b = TokenService(private_key=a._sk, ml_keypair=a.export_ml_keypair())
+    assert a.verify(b"m", b.sign(b"m")) is True
+def test_peer_file_verifies_peer_hybrid(monkeypatch, tmp_path):
+    import json
+    from aegis_pqc_rollout import RolloutConfigError
+    signer = _svc(monkeypatch, "sign-hybrid")
+    h = signer.sign(b"m")
+    v = TokenService(private_key=signer._sk)
+    f = tmp_path / "peers.json"
+    f.write_text(json.dumps({signer.public_key_bytes().hex(): signer.pqc_public_key_bytes().hex()}))
+    monkeypatch.setenv("AEGIS_PQC_PEER_KEYS", str(f))
+    for mode in ("accept-both", "sign-hybrid", "hybrid-only"):
+        monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", mode)
+        assert v.verify(b"m", h) is True
+    assert v._ml is None
+    monkeypatch.delenv("AEGIS_PQC_PEER_KEYS")
+    with pytest.raises(RolloutConfigError): v.verify(b"m", h)
 def test_invalid_mode_fails_closed(monkeypatch):
     s = _svc(monkeypatch)
     monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "bogus")
