@@ -56,6 +56,16 @@ def main(argv=None):
     if argv and argv[0]=="mcp":
         from .mcp_server import main as mcp_main
         return mcp_main(argv[1:])
+    if argv and argv[0]=="sandbox":
+        from . import sandbox_image as si
+        if argv[1:2]==["build"]:
+            tag=argv[argv.index("--tag")+1] if "--tag" in argv else si.LOCAL_TAG
+            rc=si.build(tag)
+            if rc==0: print(f"built {tag}. Use it with: --image {tag}  (or export AEGIS_SANDBOX_IMAGE={tag})")
+            return rc
+        if argv[1:2]==["show"]:
+            print(si.default_image()); return 0
+        print("usage: aegis sandbox build [--tag TAG] | aegis sandbox show"); return 2
     if argv and argv[0]=="remediate":
         return remediate_cmd(argv[1:])
     if argv and argv[0]=="qualify":
@@ -323,7 +333,7 @@ def _provider_args(ap):
     ap.add_argument("--provider", default="anthropic", choices=["anthropic","bedrock","vertex","foundry","openai-compat"])
     ap.add_argument("--model"); ap.add_argument("--base-url"); ap.add_argument("--region"); ap.add_argument("--project")
     ap.add_argument("--sandbox", default="docker", choices=["docker","none"])
-    ap.add_argument("--image", default="python:3.12-slim-bookworm")
+    ap.add_argument("--image", default=None, help="sandbox image (default: $AEGIS_SANDBOX_IMAGE or the signed ghcr.io image for this version)")
     ap.add_argument("--allow-unsandboxed", action="store_true")
     ap.add_argument("--index-url", default=None, help="package index for the dependency-resolve phase (operator-set; "
                     "the repository can never choose it). Default: PyPI")
@@ -349,6 +359,10 @@ def _make_port(a):
         if not (a.base_url and a.model):
             raise SystemExit("--provider openai-compat needs --base-url and --model")
         return OpenAICompatPort(a.base_url, a.model)
+    try:
+        import anthropic  # noqa: F401
+    except ImportError:
+        raise SystemExit(f"--provider {a.provider} needs the Anthropic SDK: pip install 'aegis-pqc[agents]'") from None
     from .inference.adapters import AnthropicPort
     kw={}
     if a.provider=="bedrock" and a.region: kw["aws_region"]=a.region
