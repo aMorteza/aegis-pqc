@@ -42,7 +42,8 @@ because the token is unsigned and could be stripped to fall back to the signer's
 Relying-party policy (bundles; checked over signed fields, all optional): --min-mutation-score F
 (killed / (total - equivalent), 0..1), --max-equivalent N, --min-mutants N (judged mutants),
 --base-commit SHA (subject.base.git_commit prefix, at least 7 hex chars). A bundle without a mutation
-gate fails any mutation policy.
+gate fails any mutation policy. --require-rollout staged|cutover|any (format 1.3 signed rollout.strategy;
+"any" needs a rollout field, a bundle older than 1.3 fails only this check).
 Exit code 0 = verified, 1 = failed, 2 = usage."""
 import base64
 import datetime
@@ -143,6 +144,11 @@ def _policy(b, policy, checks):
         got = str(_obj(_obj(b.get("subject")).get("base")).get("git_commit") or "").lower()
         want = policy["base_commit"].lower()
         checks["policy_base_commit"] = len(want) >= 7 and got.startswith(want)
+    if policy.get("require_rollout"):
+        want, ro = policy["require_rollout"], b.get("rollout")
+        ver = b.get("bundle_version")
+        has = ver in KNOWN_VERSIONS and KNOWN_VERSIONS.index(ver) >= KNOWN_VERSIONS.index("1.3") and isinstance(ro, dict)
+        checks["policy_rollout"] = has and (want == "any" or ro.get("strategy") == want)
     return all(v is True for k, v in checks.items() if k.startswith("policy_"))
 
 
@@ -795,6 +801,13 @@ def main(argv):
                 print(f"{argv[i]} must not be negative"); return 2
             if key == "base_commit" and not _is_hex(policy[key], 7, 64):
                 print("--base-commit must be 7-64 hex characters"); return 2
+            i += 2; continue
+        if argv[i] == "--require-rollout":
+            if i + 1 >= len(argv):
+                print("--require-rollout needs a value"); return 2
+            if argv[i + 1] not in ("staged", "cutover", "any"):
+                print("--require-rollout must be staged, cutover or any"); return 2
+            policy["require_rollout"] = argv[i + 1]
             i += 2; continue
         if argv[i] in ("--trust", "--classical-trust", "--tsa-trust", "--anchored-not-after", "--require-scope"):
             if i + 1 >= len(argv):
