@@ -239,7 +239,26 @@ class AegisTools:
                                  "secret must be rejected, so downgrade mutants are killed.",
                                  "Tests must pass on the migrated code, fail on the original, and kill every "
                                  "patch-derived mutant (equivalence, tamper rejection, classical rejection)."],
-                "attempts_used": self.budget.used(repo, w.id), "attempts_max": self.budget.max}
+                "attempts_used": self.budget.used(repo, w.id), "attempts_max": self.budget.max,
+                **self._rollout_context(repo, w)}
+
+    def _rollout_context(self, repo: str, w) -> dict:
+        """Staged items only: the rollout information and staged instructions the orchestrator gives a model
+        (PatchRequest.rollout and the staged system prompts). Cutover items get nothing extra."""
+        from types import SimpleNamespace
+        from . import rollout_helper
+        from .inference.port import SYSTEM_PROMPTS_STAGED, system_prompt
+        from .remediate.orchestrator import _helper_dir, _import_line
+        from .scanner import scan_path
+        from .scope import load as load_scope
+        if load_scope().strategy(w.policy.id, w.language, self.rollout) != "staged":
+            return {}
+        helper = os.path.join(_helper_dir(scan_path(repo), w), rollout_helper.FILENAME).replace("\\", "/")
+        helper = helper.lstrip("/")
+        info = {"strategy": "staged", "helper_path": helper, "import_line": _import_line(repo, helper)}
+        req = SimpleNamespace(rollout=info)
+        return {"rollout": info,
+                "instructions": {op: system_prompt(op, req) for op in SYSTEM_PROMPTS_STAGED}}
 
     # -- qualification and signing
     def qualify_patch(self, path: str, work_item: str, diff: str, test_files: list, rationale: str,

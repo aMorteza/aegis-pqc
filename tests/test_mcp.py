@@ -274,3 +274,37 @@ def test_server_rollout_setting_is_validated():
         AegisTools(".", rollout="hybrid")
     with pytest.raises(SystemExit):
         main(["--rollout", "hybrid"])
+
+
+def test_mcp_task_includes_rollout(ws):
+    """Staged items hand the agent PatchRequest.rollout and the staged instructions; cutover items are unchanged."""
+    from aegis.inference.port import SYSTEM_PROMPTS_STAGED
+    st = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout="staged")
+    ctx = call(st, "aegis_context", {"path": "svc", "work_item": _item(st)})
+    r = ctx["rollout"]
+    assert r["strategy"] == "staged" and r["helper_path"].endswith("aegis_pqc_rollout.py") and "rollout" in r["import_line"]
+    assert ctx["instructions"] == SYSTEM_PROMPTS_STAGED
+    assert not os.path.exists(ws / "svc" / r["helper_path"])  # describing the helper installs nothing
+    cu = AegisTools(str(ws), **CUTOVER)
+    ctx = call(cu, "aegis_context", {"path": "svc", "work_item": _item(cu)})
+    assert "rollout" not in ctx and "instructions" not in ctx
+
+
+def test_mcp_tool_args_cannot_select_cutover(ws):
+    for t in list_tools(AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)):
+        assert "rollout" not in json.dumps(t.input_schema)
+    st = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout="staged")
+    wi = _item(st)
+    try:
+        ctx = call(st, "aegis_context", {"path": "svc", "work_item": wi, "rollout": "cutover"})
+    except Exception:
+        return  # rejected as an unknown argument
+    assert ctx.get("rollout", {}).get("strategy") == "staged" or "error" in ctx
+
+
+def test_mcp_staged_patch_bypassing_the_helper_holds(ws):
+    """An agent's cutover-shaped patch on a staged server hits the same rollout shape check as a model's."""
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout="staged")
+    args = _reference(_item(tools)); args["path"] = "svc"
+    res = call(tools, "aegis_qualify_patch", args)
+    assert res["verdict"] != "SHIP" and "rollout shape:" in res["verdict"], res

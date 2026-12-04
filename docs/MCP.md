@@ -44,6 +44,15 @@ HOLD, read `feedback` and resubmit → on SHIP, apply the same diff to the repos
 `tree/`), and give relying parties the attestation and the signer fingerprint for `aegis_verify` or the standalone
 `tools/aegis-verify.py`.
 
+## Rollout
+
+The rollout strategy for Python items is server configuration: `aegis mcp --rollout {staged,cutover}` (default: from
+the scope, staged in pilot-v3). For staged items `aegis_context` also returns `rollout` (`strategy`, `helper_path`,
+`import_line`) and `instructions` (the staged patch and test prompts), so the agent knows where the provided helper
+goes, how to import it, and the per-mode test requirements (all four signature modes). Cutover items are unchanged.
+No tool argument can select cutover: `rollout` is not an argument of any tool, and staged patches go through the same
+helper-integrity and rollout-shape checks as any other.
+
 ## Guardrails
 
 - **The agent cannot weaken verification.** No tool argument skips the mutation gate, enables network in the sandbox,
