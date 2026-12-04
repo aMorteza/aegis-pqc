@@ -4,12 +4,12 @@
 
 ## Scanner: labelled corpus
 
-`bench/scanner-corpus` (digest `f13efbfb7c56a8c0`), 251 labelled positives. The inventory keeps every finding; the confirmed view is what ranking and topology consume (confidence >= threshold, see `docs/SCANNER-EVIDENCE.md`).
+`bench/scanner-corpus` (digest `ca1a24c8e75f4cee`), 355 labelled positives. The inventory keeps every finding; the confirmed view is what ranking and topology consume (confidence >= threshold, see `docs/SCANNER-EVIDENCE.md`).
 
 | View | Findings | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|---|
-| inventory | 304 | 209 | 95 | 42 | 0.69 | 0.83 |
-| confirmed | 224 | 208 | 16 | 43 | 0.93 | 0.83 |
+| inventory | 441 | 311 | 130 | 44 | 0.71 | 0.88 |
+| confirmed | 343 | 310 | 33 | 45 | 0.90 | 0.87 |
 
 **Held-out corpus** `bench/scanner-heldout` (digest `b2fc3bc1889d76cf`), 337 labelled positives, written by a separate agent without access to the development corpus or the scanner source (see its README). The development corpus above is the one detectors are tuned against; the held-out numbers are the independent ones.
 
@@ -24,16 +24,16 @@ Per rule, confirmed view (development corpus):
 
 | Rule | Findings | TP | FP | FN | Precision | Recall |
 |---|---|---|---|---|---|---|
-| AES_WEAK_ECB | 12 | 11 | 1 | 1 | 0.92 | 0.92 |
-| DSA_DH | 12 | 12 | 0 | 1 | 1.00 | 0.92 |
-| ECDH_X25519 | 16 | 16 | 0 | 4 | 1.00 | 0.80 |
-| ECDSA | 18 | 18 | 0 | 2 | 1.00 | 0.90 |
-| ED25519 | 26 | 22 | 4 | 3 | 0.85 | 0.88 |
-| JWT_CLASSICAL | 33 | 30 | 3 | 3 | 0.91 | 0.91 |
-| RSA_KEYGEN | 30 | 29 | 1 | 16 | 0.97 | 0.64 |
-| SHA1_MD5 | 23 | 23 | 0 | 2 | 1.00 | 0.92 |
-| TLS_CLASSICAL | 33 | 27 | 6 | 9 | 0.82 | 0.75 |
-| X509 | 21 | 20 | 1 | 2 | 0.95 | 0.91 |
+| AES_WEAK_ECB | 16 | 15 | 1 | 1 | 0.94 | 0.94 |
+| DSA_DH | 20 | 17 | 3 | 1 | 0.85 | 0.94 |
+| ECDH_X25519 | 23 | 23 | 0 | 4 | 1.00 | 0.85 |
+| ECDSA | 35 | 33 | 2 | 1 | 0.94 | 0.97 |
+| ED25519 | 31 | 27 | 4 | 3 | 0.87 | 0.90 |
+| JWT_CLASSICAL | 37 | 34 | 3 | 4 | 0.92 | 0.89 |
+| RSA_KEYGEN | 56 | 54 | 2 | 16 | 0.96 | 0.77 |
+| SHA1_MD5 | 38 | 38 | 0 | 1 | 1.00 | 0.97 |
+| TLS_CLASSICAL | 57 | 41 | 16 | 9 | 0.72 | 0.82 |
+| X509 | 30 | 28 | 2 | 5 | 0.93 | 0.85 |
 
 ## Remediation: reference replay over the qualification fixtures
 

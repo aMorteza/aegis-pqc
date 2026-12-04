@@ -75,8 +75,9 @@ def test_scan_skips_lines_with_findings_and_reports_status(tmp_path):
                                    '{ return ed25519.Sign(k, m) }\n')
     inv = scan_path(str(tmp_path))
     assert inv["tree_sitter_pass"]["status"] == "ok"
-    lines = [f["line"] for f in inv["findings"]]
-    assert len(lines) == len(set(lines))  # one finding per line
+    keys = [(f["line"], f["rule"]) for f in inv["findings"]]
+    assert len(keys) == len(set(keys))  # at most one finding per rule and line
+    assert not any(f.get("multi_rule") for f in inv["findings"])  # one rule here: nothing additional
 
 
 def test_unavailable_tree_sitter_is_reported(tmp_path, monkeypatch):

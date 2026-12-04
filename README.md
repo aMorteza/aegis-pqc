@@ -11,7 +11,7 @@
 [![NIST FIPS 203 · 204 · 205](https://img.shields.io/badge/NIST-FIPS%20203%20%C2%B7%20204%20%C2%B7%20205-6f42c1.svg)](#which-standard-goes-where)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#project-status)
 
-[Quickstart](#quickstart) · [How it works](#how-it-works) · [GitHub Action](#github-action) · [Verify evidence](#verifying-evidence) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+[Quickstart](#quickstart) · [How it works](#how-it-works) · [GitHub Action](#github-action) · [Verify evidence](#verifying-evidence) · [Pilot runbook](docs/PILOT-RUNBOOK.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -152,6 +152,8 @@ For production signing, keep the key in AWS KMS: `AEGIS_SIGNER=kms`, `AEGIS_KMS_
 
 Releases on PyPI are built and Sigstore-signed by the release workflow, with a CycloneDX SBOM attached; see [docs/RELEASING.md](docs/RELEASING.md#verifying-a-release-users) to verify one.
 
+Running a design-partner pilot? Start with the week-one playbook, [docs/PILOT-RUNBOOK.md](docs/PILOT-RUNBOOK.md): install, keys, model providers, scan, remediate, verify, HOLD reasons and what to send back. `tools/pilot-dryrun.sh` runs the whole flow offline, with a recorded model run.
+
 Container images (`ghcr.io/exocognosis/aegis-pqc`, `ghcr.io/exocognosis/aegis-sandbox-python`; linux/amd64 + arm64) are cosign-signed with SBOM and provenance attestations. For networks that block package downloads, `tools/make-offline-bundle.sh` builds a checksummed bundle (wheelhouse + optional images) that installs with no network: see [docs/OFFLINE-INSTALL.md](docs/OFFLINE-INSTALL.md).
 
 ## Benchmarks
@@ -192,6 +194,7 @@ Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
 ```text
 aegis/                 engine: scanner, planner, refactorers, mutation gate, attestation, CLI
 tools/aegis-verify.py  standalone single-file verifier
+tools/pilot-dryrun.sh  offline end-to-end pilot dry run (docs/PILOT-RUNBOOK.md)
 tools/measure.py       published scanner precision/recall and remediation numbers (docs/MEASUREMENTS.md)
 rust/aegis-migrate/    Rust port of the scanner
 examples/              reference services used by the migration patterns
