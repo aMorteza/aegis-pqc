@@ -13,6 +13,9 @@ Operators:
   drop-pqc-from-combiner  a KEM/PQC operand is dropped from a hash/concat combiner
   slice-off-by-one        a slice bound on signature/ciphertext buffers moves by one
   skip-length-check       a guard (`if <cond>: return/raise`) on length/header never fires
+  pin-mode                a helper `mode()` call becomes each other mode literal (staged rollout; the default
+                          "accept-both" is what an unset environment already yields, so it is not a mutant)
+  drop-pqc-sign           a PQC-named sign call becomes `b""` (staged rollout)
 """
 from __future__ import annotations
 
@@ -22,10 +25,16 @@ import os
 import re
 from dataclasses import dataclass
 
+from . import rollout_shape, wire_contract
+
 PQC_NAME = re.compile(r"ml_dsa|mldsa|slh_dsa|slhdsa|ml_kem|mlkem|kyber|dilithium|sphincs", re.IGNORECASE)
 KEM_OPERAND = re.compile(r"ml_ss|kem|pq_|pqc|ml_secret|mlkem", re.IGNORECASE)
 BUFFER_NAME = re.compile(r"sig|signature|body|ct|cipher|transcript|blob|token|payload|parts", re.IGNORECASE)
 MAX_MUTANTS = 40
+ROLLOUT_MODES = ("classical", "accept-both", "sign-hybrid", "hybrid-only")
+ROLLOUT_DEFAULT = "accept-both"
+# Never dropped by the cap: pin-mode proves each mode is told apart at each site, so every one must be judged.
+UNCAPPED_OPS = frozenset({"pin-mode", "drop-pqc-sign"})
 
 
 @dataclass(frozen=True)
@@ -98,6 +107,7 @@ def _python_mutants(path: str, text: str, lines: set[int]) -> list[tuple[str, in
     except SyntaxError:
         return []
     out = []
+    refs = rollout_shape.helper_aliases(tree)
 
     def add(op, node, new_text, desc):
         try:
@@ -115,6 +125,12 @@ def _python_mutants(path: str, text: str, lines: set[int]) -> list[tuple[str, in
                 add("strip-pqc-verify", node, _replace(text, node, "pass"), f"remove `{name}(...)`")
         if isinstance(node, ast.Call) and _touches(node, lines):
             name = _call_name(node)
+            if rollout_shape._helper_target(node, refs) == "mode" and not node.args and not node.keywords:
+                for m in ROLLOUT_MODES:
+                    if m != ROLLOUT_DEFAULT:
+                        add("pin-mode", node, _replace(text, node, f'"{m}"'), f'pin `mode()` to "{m}"')
+            elif "sign" in name.lower() and "verify" not in name.lower() and wire_contract.PQC_NAME.search(name):
+                add("drop-pqc-sign", node, _replace(text, node, 'b""'), f'replace `{name}(...)` with b""')
             if name.endswith("verify") and PQC_NAME.search(name) and not _is_stmt_call(tree, node):
                 add("strip-pqc-verify", node, _replace(text, node, "True"), f"replace `{name}(...)` with True")
         # accept-all: added verify function returns True first
@@ -185,4 +201,10 @@ def generate(tree: str, diff: str) -> list[Mutant]:
                 continue
             seen.add(new_text)
             muts.append(Mutant(f"m{len(muts) + 1:02d}-{op}", op, path, line, new_text, desc))
-    return muts[:MAX_MUTANTS]
+    capped, kept = [], 0
+    for m in muts:   # the cap counts only the other operators; ids were assigned before capping
+        if m.operator in UNCAPPED_OPS:
+            capped.append(m)
+        elif kept < MAX_MUTANTS:
+            capped.append(m); kept += 1
+    return capped
