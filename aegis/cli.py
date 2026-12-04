@@ -7,92 +7,45 @@ from .planner import plan
 from .scanner import scan_path
 
 
+# Subcommands: one line each, kept in alphabetical order so parallel PRs that add a command touch different lines.
+# A value is either the name of a function in this module or "package.module:function" (imported on first use).
+# Every handler receives the arguments after the subcommand name. `scan` (the default) is handled in main().
+COMMANDS = {
+    "bench": "_bench_cmd",
+    "bench-scanner": "aegis.scanner_bench:main",
+    "dashboard": "_dashboard_cmd",
+    "export-dsse": "_export_dsse_cmd",
+    "fuzz": "fuzz_cmd",
+    "keygen": "keygen_cmd",
+    "kms-check": "_kms_check_cmd",
+    "map": "_map_cmd",
+    "mcp": "aegis.mcp_server:main",
+    "migrate": "migrate_cmd",
+    "migrate-go": "migrate_go_cmd",
+    "migrate-kex": "migrate_kex_cmd",
+    "migrate-rs": "migrate_rs_cmd",
+    "qualify": "qualify_cmd",
+    "reanchor": "reanchor_cmd",
+    "reanchor-artifact": "aegis.reanchor_artifact:cli_main",
+    "remediate": "remediate_cmd",
+    "sandbox": "_sandbox_cmd",
+    "verify-bundle": "_verify_bundle_cmd",
+    "verify-dsse": "_verify_dsse_cmd",
+}
+
+
+def _resolve(target):
+    if ":" in target:
+        import importlib
+        mod, fn = target.split(":", 1)
+        return getattr(importlib.import_module(mod), fn)
+    return globals()[target]
+
+
 def main(argv=None):
     argv=argv or sys.argv[1:]
-    if argv and argv[0]=="migrate":
-        return migrate_cmd(argv[1:])
-    if argv and argv[0]=="bench":
-        from .bench import run_benchmarks
-        sample=argv[1] if len(argv)>1 else "examples/vuln-sample"
-        res=run_benchmarks(sample)
-        os.makedirs("reports", exist_ok=True)
-        json.dump(res, open("reports/benchmarks.json","w"), indent=2)
-        print(json.dumps(res, indent=2)); return 0
-    if argv and argv[0]=="bench-scanner":
-        from .scanner_bench import main as bench_scanner_main
-        return bench_scanner_main(argv[1:])
-    if argv and argv[0]=="kms-check":
-        from .kms_signer import kms_status
-        print(json.dumps(kms_status(), indent=2)); return 0
-    if argv and argv[0]=="map":
-        from .callgraph import build_callgraph
-        inv=scan_path(argv[1]); cg=build_callgraph(argv[1], inv["findings"])
-        print(f"Call graph: {cg['nodes']} functions, {cg['edges']} edges")
-        for hs in cg["hotspots"][:10]:
-            print(f"  {hs['function']} ({hs['file']}) crypto={','.join(hs['crypto_algorithms'])} direct_callers={hs['direct_callers']} transitive_callers={hs['transitive_callers']}")
-        return 0
-    if argv and argv[0]=="dashboard":
-        from .cbom import build_cbom
-        from .dashboard import build_dashboard
-        target=argv[1]; name=argv[argv.index("--name")+1] if "--name" in argv else os.path.basename(os.path.abspath(target))
-        out=argv[argv.index("--out")+1] if "--out" in argv else "aegis-dashboard.html"
-        inv=scan_path(target); cb=build_cbom(inv, name)
-        open(out.replace(".html","-cbom.json"),"w").write(json.dumps(cb,indent=2))
-        open(out,"w").write(build_dashboard(inv, plan(inv)["steps"], cb, target, name))
-        print(f"Dashboard: {out} | CBOM: {out.replace('.html','-cbom.json')} | assets={cb['summary']['assets']} progress steps={len(plan(inv)['steps'])}")
-        return 0
-    if argv and argv[0]=="reanchor-artifact":
-        from .reanchor_artifact import cli_main as _ra; return _ra(argv[1:])
-    if argv and argv[0]=="reanchor":
-        return reanchor_cmd(argv[1:])
-    if argv and argv[0]=="fuzz":
-        return fuzz_cmd(argv[1:])
-    if argv and argv[0]=="migrate-go":
-        return migrate_go_cmd(argv[1:])
-    if argv and argv[0]=="migrate-kex":
-        return migrate_kex_cmd(argv[1:])
-    if argv and argv[0]=="migrate-rs":
-        return migrate_rs_cmd(argv[1:])
-    if argv and argv[0]=="mcp":
-        from .mcp_server import main as mcp_main
-        return mcp_main(argv[1:])
-    if argv and argv[0]=="sandbox":
-        from . import sandbox_image as si
-        if argv[1:2]==["build"]:
-            tag=argv[argv.index("--tag")+1] if "--tag" in argv else si.LOCAL_TAG
-            rc=si.build(tag)
-            if rc==0: print(f"built {tag}. Use it with: --image {tag}  (or export AEGIS_SANDBOX_IMAGE={tag})")
-            return rc
-        if argv[1:2]==["show"]:
-            print(si.default_image()); return 0
-        print("usage: aegis sandbox build [--tag TAG] | aegis sandbox show"); return 2
-    if argv and argv[0]=="remediate":
-        return remediate_cmd(argv[1:])
-    if argv and argv[0]=="qualify":
-        return qualify_cmd(argv[1:])
-    if argv and argv[0]=="keygen":
-        return keygen_cmd(argv[1:])
-    if argv and argv[0]=="export-dsse":
-        from .dsse import envelope
-        if len(argv)<2: print("usage: aegis export-dsse <run-record.json> [--out envelope.json]"); return 2
-        with open(argv[1]) as f: env=envelope(json.load(f))
-        out=argv[argv.index("--out")+1] if "--out" in argv else argv[1].rsplit(".json",1)[0]+".dsse.json"
-        with open(out,"w") as f: json.dump(env,f,indent=2)
-        print(f"DSSE envelope (in-toto Statement v1, ML-DSA-65): {out}  keyid {env['signatures'][0]['keyid'][:16]}..."); return 0
-    if argv and argv[0]=="verify-dsse":
-        from .dsse import verify
-        from .signing import trusted_from_env
-        if len(argv)<2: print("usage: aegis verify-dsse <envelope.json> --trust <fingerprint>"); return 2
-        trusted=_trust_args(argv[2:]) or trusted_from_env()
-        if not trusted: print("no trusted signer pinned (pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS)"); return 2
-        with open(argv[1]) as f: ok,checks=verify(json.load(f),trusted)
-        print(json.dumps(checks,indent=2)); print("VERIFIED" if ok else "FAILED"); return 0 if ok else 1
-    if argv and argv[0]=="verify-bundle":
-        from .signing import trusted_from_env, verify_bundle
-        trusted=_trust_args(argv[2:]) or trusted_from_env()
-        with open(argv[1]) as f: data=json.load(f)
-        ok,msg=verify_bundle(data.get("bundle", data), trusted)
-        print(msg); return 0 if ok else 1
+    if argv and argv[0] in COMMANDS:
+        return _resolve(COMMANDS[argv[0]])(argv[1:])
     if not argv or argv[0] not in ("scan",):
         print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
         return 2
@@ -127,6 +80,81 @@ def main(argv=None):
     print("\n".join(md)); print(f"\nArtifacts written to {out}/")
     return 0
 if __name__=="__main__": raise SystemExit(main())
+
+
+def _bench_cmd(args):
+    from .bench import run_benchmarks
+    sample=args[0] if args else "examples/vuln-sample"
+    res=run_benchmarks(sample)
+    os.makedirs("reports", exist_ok=True)
+    json.dump(res, open("reports/benchmarks.json","w"), indent=2)
+    print(json.dumps(res, indent=2)); return 0
+
+
+def _kms_check_cmd(args):
+    from .kms_signer import kms_status
+    print(json.dumps(kms_status(), indent=2)); return 0
+
+
+def _map_cmd(args):
+    from .callgraph import build_callgraph
+    inv=scan_path(args[0]); cg=build_callgraph(args[0], inv["findings"])
+    print(f"Call graph: {cg['nodes']} functions, {cg['edges']} edges")
+    for hs in cg["hotspots"][:10]:
+        print(f"  {hs['function']} ({hs['file']}) crypto={','.join(hs['crypto_algorithms'])} direct_callers={hs['direct_callers']} transitive_callers={hs['transitive_callers']}")
+    return 0
+
+
+def _dashboard_cmd(args):
+    from .cbom import build_cbom
+    from .dashboard import build_dashboard
+    target=args[0]; name=args[args.index("--name")+1] if "--name" in args else os.path.basename(os.path.abspath(target))
+    out=args[args.index("--out")+1] if "--out" in args else "aegis-dashboard.html"
+    inv=scan_path(target); cb=build_cbom(inv, name)
+    open(out.replace(".html","-cbom.json"),"w").write(json.dumps(cb,indent=2))
+    open(out,"w").write(build_dashboard(inv, plan(inv)["steps"], cb, target, name))
+    print(f"Dashboard: {out} | CBOM: {out.replace('.html','-cbom.json')} | assets={cb['summary']['assets']} progress steps={len(plan(inv)['steps'])}")
+    return 0
+
+
+def _sandbox_cmd(args):
+    from . import sandbox_image as si
+    if args[0:1]==["build"]:
+        tag=args[args.index("--tag")+1] if "--tag" in args else si.LOCAL_TAG
+        rc=si.build(tag)
+        if rc==0: print(f"built {tag}. Use it with: --image {tag}  (or export AEGIS_SANDBOX_IMAGE={tag})")
+        return rc
+    if args[0:1]==["show"]:
+        print(si.default_image()); return 0
+    print("usage: aegis sandbox build [--tag TAG] | aegis sandbox show"); return 2
+
+
+def _export_dsse_cmd(args):
+    from .dsse import envelope
+    if not args: print("usage: aegis export-dsse <run-record.json> [--out envelope.json]"); return 2
+    with open(args[0]) as f: env=envelope(json.load(f))
+    out=args[args.index("--out")+1] if "--out" in args else args[0].rsplit(".json",1)[0]+".dsse.json"
+    with open(out,"w") as f: json.dump(env,f,indent=2)
+    print(f"DSSE envelope (in-toto Statement v1, ML-DSA-65): {out}  keyid {env['signatures'][0]['keyid'][:16]}..."); return 0
+
+
+def _verify_dsse_cmd(args):
+    from .dsse import verify
+    from .signing import trusted_from_env
+    if not args: print("usage: aegis verify-dsse <envelope.json> --trust <fingerprint>"); return 2
+    trusted=_trust_args(args[1:]) or trusted_from_env()
+    if not trusted: print("no trusted signer pinned (pass --trust <fingerprint> or set AEGIS_TRUSTED_KEYS)"); return 2
+    with open(args[0]) as f: ok,checks=verify(json.load(f),trusted)
+    print(json.dumps(checks,indent=2)); print("VERIFIED" if ok else "FAILED"); return 0 if ok else 1
+
+
+def _verify_bundle_cmd(args):
+    from .signing import trusted_from_env, verify_bundle
+    trusted=_trust_args(args[1:]) or trusted_from_env()
+    with open(args[0]) as f: data=json.load(f)
+    ok,msg=verify_bundle(data.get("bundle", data), trusted)
+    print(msg); return 0 if ok else 1
+
 
 def migrate_cmd(argv):
     """scan -> map -> refactor (PY-ED25519-001) -> differential tests -> real mutation gate -> signed bundle"""

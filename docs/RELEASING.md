@@ -13,8 +13,9 @@ Sigstore by the same workflow identity.
 
 ## Cutting a release
 
-1. Set `__version__` in `aegis/__init__.py` and move the `## [Unreleased]` notes in `CHANGELOG.md` under
-   `## [X.Y.Z] - YYYY-MM-DD`. Merge to `main`.
+1. Set `__version__` in `aegis/__init__.py` and run `python tools/changelog.py release X.Y.Z`: it moves the
+   `## [Unreleased]` notes and every fragment in `changes/` under `## [X.Y.Z] - YYYY-MM-DD` and deletes the fragments
+   (`preview` shows the notes first). Merge to `main`.
 2. Optional dry run: run the Release workflow manually (Actions → Release → Run workflow). It builds, smoke-tests the
    wheel in a clean environment, writes the SBOM and signs, and publishes nothing.
 3. Tag and push: `git tag -s vX.Y.Z -m "Aegis-PQC vX.Y.Z" && git push origin vX.Y.Z`.
