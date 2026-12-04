@@ -1,6 +1,7 @@
 """Task 3: the rollout helper is installed, guarded and described to the model (staged Python items only)."""
 import hashlib
 import os
+import shutil
 
 import pytest
 
@@ -8,7 +9,7 @@ from aegis import rollout_helper
 from aegis import scope as scopes
 from aegis.inference.port import SYSTEM_PROMPTS, SYSTEM_PROMPTS_STAGED, ModelDescriptor, PortError, render_user, system_prompt
 from aegis.remediate import patch as patcher
-from aegis.remediate.orchestrator import Budgets, Orchestrator, _import_line
+from aegis.remediate.orchestrator import Budgets, ItemRun, Orchestrator, _import_line
 from aegis.sandbox import SandboxRunner
 from test_remediate import FIX, items_for
 
@@ -49,6 +50,9 @@ def _run(tmp_path, rollout):
     f"--- a/pkg/{NAME}\n+++ b/pkg/{NAME}\n@@ -1 +1 @@\n-a\n+b\n",
     f"--- /dev/null\n+++ b/other/{NAME}\n@@ -0,0 +1 @@\n+x\n",
     f"--- a/pkg/{NAME}\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n",
+    "--- /dev/null\n+++ b/pkg/aegis_pqc_rollout/__init__.py\n@@ -0,0 +1 @@\n+x\n",   # package dir shadows the module
+    "--- /dev/null\n+++ b/pkg/aegis_pqc_rollout.pyi\n@@ -0,0 +1 @@\n+x\n",
+    "--- a/pkg/AEGIS_PQC_ROLLOUT.PY\n+++ b/pkg/AEGIS_PQC_ROLLOUT.PY\n@@ -1 +1 @@\n-a\n+b\n",
 ])
 def test_guard_rejects_helper_edit(diff, tmp_path):
     (w,) = items_for("token")
@@ -98,8 +102,7 @@ def test_import_line_package_vs_flat(tmp_path):
 
 
 def test_modified_helper_holds(tmp_path):
-    port, rec = _run(tmp_path, "staged")
-    o = Orchestrator(port, SandboxRunner(backend="none"), allow_unsandboxed=True)
+    o = Orchestrator(None, SandboxRunner(backend="none"), allow_unsandboxed=True)
     it = type("I", (), {"rollout_helper": None, "to": lambda s, *a: None})()
     tree = tmp_path / "t"; tree.mkdir()
     it.rollout_helper = rollout_helper.install(str(tree), "pkg")
@@ -107,3 +110,43 @@ def test_modified_helper_holds(tmp_path):
     (tree / "pkg" / NAME).write_text("tampered")
     it.verdict = ""
     assert o._helper_modified(str(tree), it) is True and it.verdict == "HOLD - rollout shape: helper file modified"
+
+
+def test_run_item_holds_when_patch_phase_leaves_helper_modified(tmp_path, monkeypatch):
+    port = _Capture()
+    o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=1), allow_unsandboxed=True,
+                     scope=scopes.load(scopes.QUALIFICATION_SCOPE), rollout="staged")
+
+    def tamper(self, tree, w, it, cmd, guard=None):
+        with open(os.path.join(tree, it.rollout_helper), "w") as f:
+            f.write("tampered")
+        return "diff"
+    monkeypatch.setattr(Orchestrator, "_patch_phase", tamper)
+    rec = o.run(os.path.join(FIX, "token", "before"), str(tmp_path / "out"))
+    (it,) = rec["items"]
+    assert it["state"] == "HOLD" and it["verdict"] == "HOLD - rollout shape: helper file modified"
+
+
+def test_helper_removed_when_no_patch_accepted(tmp_path):
+    port, rec = _run(tmp_path, "staged")          # the model declines: HOLD, no accepted patch
+    assert rec["items"][0]["state"] == "HOLD"
+    assert not any(NAME in fs for _, _, fs in os.walk(tmp_path / "out" / "tree"))
+
+
+def test_incomplete_covers_feedback_is_mode_aware(tmp_path):
+    from aegis.inference.port import InferenceMeta, Inferred
+
+    class P:
+        def propose_tests(self, req):
+            meta = InferenceMeta("propose_tests", "t", "m", "m", "s", "a", "b")
+            return Inferred({"files": [], "covers": {"x": False}}, meta)
+    (w,) = items_for("token")
+    for helper, expect in ((None, "classical-only rejection."), (f"pkg/{NAME}", "required in hybrid-only mode")):
+        o = Orchestrator(P(), SandboxRunner(backend="none"), Budgets(test_attempts=1), allow_unsandboxed=True)
+        it = ItemRun(w.id, w.policy.id, w.language, w.directory, [])
+        it.rollout_helper = helper
+        tree = tmp_path / ("t" + str(bool(helper))); 
+        shutil.copytree(os.path.join(FIX, "token", "before"), tree)
+        o._test_phase(str(tree), str(tree), w, it, ["true"], "diff", [])
+        retry = [t["note"] for t in it.transitions if t["state"] == "RETRY"]
+        assert retry and expect in retry[0], retry

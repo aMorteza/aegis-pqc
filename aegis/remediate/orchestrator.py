@@ -286,6 +286,11 @@ class Orchestrator:
                 it.rollout_helper = rollout_helper.install(tree, _helper_dir(now, w))
             diff = self._patch_phase(tree, w, it, cmd, guard)
             if diff is None:
+                if it.rollout_helper:  # no patch accepted: the helper must not leak into the next item's tree
+                    try:
+                        os.remove(os.path.join(tree, it.rollout_helper))
+                    except OSError:
+                        pass
                 return
             if self._helper_modified(tree, it):
                 return
@@ -543,7 +548,11 @@ class Orchestrator:
             tp = inferred.value
             it.to("TESTS_PROPOSED", ", ".join(f["path"] for f in tp["files"]))
             if not all(tp["covers"].values()):
-                feedback = "The tests must cover equivalence, tamper rejection and classical-only rejection."
+                feedback = ("The tests must cover equivalence, tamper rejection and classical-only rejection."
+                            if not it.rollout_helper else
+                            "The tests must cover, for every mode (set with monkeypatch.setenv of "
+                            "AEGIS_PQC_SIGNATURE_MODE): equivalence, tamper rejection, and classical-only "
+                            "rejection, which is required in hybrid-only mode.")
                 it.to("RETRY", feedback); continue
             errs = self._check_test_files(tree, w, tp["files"])
             if errs:
