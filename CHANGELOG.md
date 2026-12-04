@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **License: Aegis-PQC is now fully open source under Apache-2.0.** The Business Source
+  License 1.1 no longer applies to new releases, there is no commercial license and no
+  contributor license agreement, and the whole project (engine, verifier and attestation
+  spec) is under the one license. Free to use, fork, embed, host and build commercial
+  products on. Earlier BSL-1.1 versions remain governed by the license they shipped with.
+
 ### Added
 - **Scanner: multi-rule lines.** When the binding pass resolves a different rule on a line that already has a
   finding, it adds a finding (`multi_rule: true`), e.g. `Signature.getInstance("SHA1withRSA")` is RSA and SHA-1.

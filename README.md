@@ -5,8 +5,7 @@
 **Find quantum-vulnerable cryptography, migrate it to hybrid post-quantum, and prove the fix.**
 
 [![CI](https://github.com/exocognosis/aegis-pqc/actions/workflows/ci.yml/badge.svg)](https://github.com/exocognosis/aegis-pqc/actions/workflows/ci.yml)
-[![License: BSL 1.1](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
-[![Verifier: Apache-2.0](https://img.shields.io/badge/verifier%20%26%20spec-Apache--2.0-blue.svg)](LICENSE-APACHE-2.0)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
 [![NIST FIPS 203 · 204 · 205](https://img.shields.io/badge/NIST-FIPS%20203%20%C2%B7%20204%20%C2%B7%20205-6f42c1.svg)](#which-standard-goes-where)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#project-status)
@@ -24,6 +23,8 @@ Most post-quantum tools stop at a scan and leave you with a backlog. Aegis-PQC g
 3. ✅ **Prove.** Ship only when a **mutation gate** shows the tests catch the fix being removed. Every run produces an ML-DSA-65-signed attestation bundle that anyone can verify against a pinned key.
 
 > **Why now?** [NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final) deprecates quantum-vulnerable public-key crypto after **2030** and disallows it after **2035**. Traffic recorded today can be decrypted later, and signatures trusted today can be forged later. Long-lived systems need to move first.
+
+**Open source, given away on purpose.** Aegis-PQC is free software under the Apache License 2.0. Use it, fork it, embed it, host it, sell products built on it, and contribute back if you want to. No commercial license, no contributor license agreement, and no permission needed. Credibility comes first: the transition to post-quantum cryptography is public infrastructure work, and this tool is public infrastructure.
 
 ## Quickstart
 
@@ -198,17 +199,16 @@ tests/                 unit + adversarial trust-model tests
 
 ## Contributing
 
-New detection rules, migration patterns and real-world false-positive reports are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md); code contributions require signing a Contributor License Agreement. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+New detection rules, migration patterns and real-world false-positive reports are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). No contributor license agreement is required: by contributing, you license your contribution under Apache-2.0. Questions and ideas belong in [GitHub Discussions](https://github.com/exocognosis/aegis-pqc/discussions), bugs and false positives in [Issues](https://github.com/exocognosis/aegis-pqc/issues), and code in pull requests. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-Aegis-PQC is **source-available** under the [Business Source License 1.1](LICENSE):
+Aegis-PQC is **open source** under the [Apache License 2.0](LICENSE).
 
-- ✅ Free to read, modify and run, including in production to scan, migrate and attest your own organization's software.
-- ❌ Not allowed without a commercial license: offering Aegis-PQC, or a product built on it, to third parties as a competing paid product or hosted service.
-- 🔓 Each version becomes Apache-2.0 four years after release.
-- 🔓 The verifier ([`tools/aegis-verify.py`](tools/aegis-verify.py)) and the [attestation format spec](docs/ATTESTATION-FORMAT.md) are Apache-2.0 today, so anyone can check Aegis evidence.
+- Free to use, copy, modify and distribute, including in production and for commercial purposes.
+- Free to fork, embed and host, including offering products and services built on it to third parties.
+- The license includes an explicit patent grant from contributors, which matters for cryptography software.
+- No commercial license and no contributor license agreement are required.
+- The whole project is covered, including the engine, the standalone verifier ([`tools/aegis-verify.py`](tools/aegis-verify.py)) and the [attestation format spec](docs/ATTESTATION-FORMAT.md), so anyone can check Aegis evidence and build their own tooling on it.
 
-**Free for internal production use on your own organization's software. Commercial offerings, hosted use, and competing paid services require a separate license.**
-
-For commercial licensing, contact the maintainers via [GitHub](https://github.com/exocognosis).
+Earlier versions were published under the Business Source License 1.1. From this change forward, Aegis-PQC is Apache-2.0. That earlier license still governs copies of those earlier versions as originally published, and it does not restrict this or later Apache-2.0 releases.
