@@ -3,8 +3,7 @@
 Status: draft for approval, 2026-12-04. Gap A4 ("running across many repositories"), and layers 1 and 2 of the
 target architecture: the risk and dependency graph, and the planner/coordinator.
 
-**Stacked on #55** (staged wire-compatibility rollout), which this design builds on. This branch becomes a pull
-request only after #55 merges, or after a rebase onto it.
+Builds on #55 (staged wire-compatibility rollout, merged).
 
 ## Why
 
