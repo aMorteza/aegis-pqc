@@ -38,6 +38,15 @@ def test_pr_section_lists_steps_and_size_risk():
     assert "3.4 KB" in s and "AEGIS_PQC_SIGNATURE_MODE" in s
     assert all(step in s for step in r["steps"]) and all(m in s for m in r["modes"])
     assert "cutover" in rr.pr_section(rr.record("cutover", None)).lower()
+    assert rr.KNOWN_LIMIT in s and "Known limit:" in s
+    assert rr.KNOWN_LIMIT not in rr.pr_section(rr.record("cutover", None))
+    assert all(rr.KNOWN_LIMIT not in str(v) for v in r.values())   # PR text only, never in the signed record
+
+
+def test_record_uses_helper_constants():
+    r = rr.record("staged", "x/aegis_pqc_rollout.py")
+    assert r["setting"] == aegis_pqc_rollout.SETTING and r["modes"] == list(aegis_pqc_rollout.MODES)
+    assert r["default"] == aegis_pqc_rollout.DEFAULT
 
 
 def _verifier():

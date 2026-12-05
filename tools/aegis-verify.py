@@ -43,7 +43,7 @@ Relying-party policy (bundles; checked over signed fields, all optional): --min-
 (killed / (total - equivalent), 0..1), --max-equivalent N, --min-mutants N (judged mutants),
 --base-commit SHA (subject.base.git_commit prefix, at least 7 hex chars). A bundle without a mutation
 gate fails any mutation policy. --require-rollout staged|cutover|any (format 1.3 signed rollout.strategy;
-"any" needs a rollout field, a bundle older than 1.3 fails only this check).
+"any" needs rollout.strategy staged or cutover; a bundle older than 1.3 fails only this check).
 Exit code 0 = verified, 1 = failed, 2 = usage."""
 import base64
 import datetime
@@ -148,7 +148,7 @@ def _policy(b, policy, checks):
         want, ro = policy["require_rollout"], b.get("rollout")
         ver = b.get("bundle_version")
         has = ver in KNOWN_VERSIONS and KNOWN_VERSIONS.index(ver) >= KNOWN_VERSIONS.index("1.3") and isinstance(ro, dict)
-        checks["policy_rollout"] = has and (want == "any" or ro.get("strategy") == want)
+        checks["policy_rollout"] = has and ro.get("strategy") in (("staged", "cutover") if want == "any" else (want,))
     return all(v is True for k, v in checks.items() if k.startswith("policy_"))
 
 

@@ -83,6 +83,13 @@ def test_require_rollout(record, flag):
     assert checks["policy_rollout"] is expected and ok is expected
 
 
+@pytest.mark.parametrize("rollout", [{}, {"strategy": "canary"}, {"strategy": None}, {"strategy": ["staged"]}])
+def test_require_rollout_any_needs_a_known_strategy(rollout):
+    checks = {}
+    assert not _verifier()._policy(_rollout_bundle("1.3", rollout), {"require_rollout": "any"}, checks)
+    assert checks == {"policy_rollout": False}
+
+
 def test_require_rollout_older_bundle_fails_only_that_check():
     v = _verifier()
     checks = {}
