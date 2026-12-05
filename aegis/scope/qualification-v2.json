@@ -1,0 +1,62 @@
+{
+  "scope": "aegis-qualification",
+  "version": "2",
+  "title": "Aegis-PQC model qualification scope, version 2",
+  "summary": "Used only by `aegis qualify` to measure a model's capability across every supported policy, language and pattern, with companion findings allowed. v2: v1 plus the staged rollout for the Ed25519 signature policy (Python), so qualification measures the staged patch shape the pilot ships. It is never a customer pilot scope; qualification reports record its hash so the two cannot be confused.",
+  "policies": [
+    {
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "languages": [
+        "Go",
+        "Python",
+        "Rust"
+      ],
+      "patterns": [
+        "PY-ED25519-001",
+        "GO-ED25519-001",
+        "RS-ED25519-001"
+      ],
+      "rollout": "staged"
+    },
+    {
+      "policy": "X25519 -> HYBRID-X25519-MLKEM768",
+      "languages": [
+        "Python"
+      ],
+      "patterns": [
+        "PY-X25519-001"
+      ]
+    }
+  ],
+  "eligibility_evidence": [
+    "code"
+  ],
+  "exclude_paths": [
+    "vendor/*",
+    "*/vendor/*",
+    "third_party/*",
+    "*/third_party/*",
+    "node_modules/*",
+    "*/node_modules/*",
+    "*_pb2.py",
+    "*_pb2_grpc.py",
+    "*/generated/*",
+    "generated/*",
+    "*/migrations/*",
+    "migrations/*",
+    "setup.py",
+    "conftest.py",
+    "*/conftest.py"
+  ],
+  "max_files_per_item": 8,
+  "verification": [
+    "Run `aegis qualify --out <dir>` with the candidate model; the qualification report records this scope's id, version and hash next to the score."
+  ],
+  "out_of_scope": [
+    "RSA, ECDSA, DSA/DH, JWT RS256/ES256, TLS configuration, X.509 certificates, SHA-1/MD5 and AES-ECB: inventoried and ranked only.",
+    "Items with no anchor (no code finding matching a supported pattern), or with files that cannot be parsed: the item HOLDs.",
+    "Test files, vendored, generated and migration code: inventoried, never targeted.",
+    "Any use as a customer pilot scope."
+  ],
+  "companions": true
+}

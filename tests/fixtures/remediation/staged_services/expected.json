@@ -1,0 +1,4 @@
+{"family": "Staged rollout across two services", "difficulty": "medium", "outcome": "SHIP", "work_items": 2,
+ "reference_tests": {"signer": ["reference_tests_signer.py", "tests/test_pqc_signer.py"],
+                     "verifier": ["reference_tests_verifier.py", "tests/test_pqc_verifier.py"]},
+ "why": "A signer service and a separate verifier service in one repository, one work item each. Either may deploy first: at the default mode the patched verifier accepts the unpatched signer and the unpatched verifier accepts the patched signer. Advancing the modes in the documented order (deploy, publish the ML-DSA key via AEGIS_PQC_PEER_KEYS, sign-hybrid, hybrid-only) never breaks verification, and hybrid-only refuses classical signatures."}

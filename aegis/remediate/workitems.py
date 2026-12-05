@@ -116,9 +116,10 @@ def policy_by_id(pid: str) -> Policy | None:
     return next((p for p in POLICIES if p.id == pid), None)
 
 
-def policy_definition(p: Policy, language: str) -> dict:
+def policy_definition(p: Policy, language: str, rollout: str = "cutover") -> dict:
     """Everything that decides eligibility or shapes a patch for one language. Its hash is signed (format 1.2).
-    Per language, so editing the Go example does not change the hash of the Python policy."""
+    Per language, so editing the Go example does not change the hash of the Python policy.
+    The rollout strategy is always part of it (staged and cutover are different policies)."""
     return {
         "id": p.id,
         "language": language,
@@ -136,11 +137,12 @@ def policy_definition(p: Policy, language: str) -> dict:
                      "sha3": hashlib.sha3_256(p.examples[language][1].encode()).hexdigest()}
                     if language in p.examples else None),
         "allowed_dependencies": list(ALLOWED_DEPS.get(language, ())),
+        "rollout": rollout,
     }
 
 
-def policy_sha3(p: Policy, language: str) -> str:
-    return hashlib.sha3_256(json.dumps(policy_definition(p, language), sort_keys=True, separators=(",", ":"),
+def policy_sha3(p: Policy, language: str, rollout: str = "cutover") -> str:
+    return hashlib.sha3_256(json.dumps(policy_definition(p, language, rollout), sort_keys=True, separators=(",", ":"),
                                        ensure_ascii=False).encode()).hexdigest()
 
 

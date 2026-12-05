@@ -29,6 +29,7 @@ flowchart LR
 - [What is sent to the model](#what-is-sent-to-the-model)
 - [What the signed bundle records](#what-the-signed-bundle-records)
 - [Replaying without an API: answer books](#replaying-without-an-api-answer-books)
+- [Staged rollout](#staged-rollout)
 - [Qualifying a model](#qualifying-a-model)
 - [Using your own coding agent (MCP)](#using-your-own-coding-agent-mcp)
 - [Limits](#limits)
@@ -57,6 +58,7 @@ Useful options (all in `aegis remediate --help`):
 | `--scope FILE` / `--scope-override REASON` | built-in scope | What may be planned; see [PILOT-SCOPE.md](PILOT-SCOPE.md). An override is signed into the bundle, and verifiers reject it by default. |
 | `--no-rule-first` | off | Always ask the model, even when a template fits. |
 | `--sandbox docker` / `--image TAG` | docker, signed image | The test sandbox. `--sandbox none` needs `--allow-unsandboxed`. |
+| `--rollout staged\|cutover` | scope's value (staged) | Python Ed25519 signature items only; see [Staged rollout](#staged-rollout). Go, Rust and key-exchange items are always cutover, whatever the flag or scope says. |
 | `--answers DIR` | | Replay a recorded answer book instead of calling a provider ([below](#replaying-without-an-api-answer-books)). |
 
 ## Choosing a model provider
@@ -101,12 +103,19 @@ Behaviour common to every provider:
 4. **Dependencies and existing tests** run in the sandbox: the resolve phase (network through an allowlisting proxy)
    and then the test phase (`--network none`). The repository's own tests must pass before and after the patch.
 5. **Model tests.** The model writes new differential tests: equivalence on valid inputs, rejection of tampered
-   signatures or ciphertexts, and rejection of classical-only input.
-6. **Mutation gate.** Aegis derives mutants from the lines the patch added: it removes the PQC verify call, makes
+   signatures or ciphertexts, and rejection of classical-only input. For a staged signature patch (see
+   [Staged rollout](#staged-rollout)) "rejection of classical-only input" holds in `hybrid-only` only, and the tests
+   set the mode through the environment for every mode.
+6. **Rollout shape check** (staged Python items only). Beside the wire-contract check, Aegis checks that the patch
+   routes every signature decision through the vendored helper, and HOLDs with `rollout shape: ...` otherwise.
+   Details under [Staged rollout](#staged-rollout).
+7. **Mutation gate.** Aegis derives mutants from the lines the patch added: it removes the PQC verify call, makes
    verify return `True`, drops the PQC secret from the key combiner, shifts a signature slice by one byte, or
-   disables a length check. Every mutant must be killed by the tests. A survivor is fed back to the
-   model as a test failure.
-7. **Verdict.** SHIP produces a bundle signed with your ML-DSA-65 key. HOLD records the reason in the run record:
+   disables a length check. A staged patch adds two more kinds: `pin-mode` replaces each helper `mode()` call with
+   each of the four mode literals (four mutants per call site), and `drop-pqc-sign` makes the ML-DSA sign call
+   return `b""`. Every mutant must be killed by the tests. A survivor is fed back to the model as a test failure.
+   When every `pin-mode` mutant is killed, the tests tell all four modes apart at each site.
+8. **Verdict.** SHIP produces a bundle signed with your ML-DSA-65 key. HOLD records the reason in the run record:
    the [runbook's HOLD table](PILOT-RUNBOOK.md) explains each one.
 
 Any failure (apply, tests, gate) is returned to the model as feedback on the next attempt, until the budget runs out.
@@ -170,6 +179,74 @@ their files, so the final run is a full deterministic replay. Use it to:
 fixture set (`DIR/<fixture>/NN-<op>.json`). Answers are bound to the exact prompts, so a change to a prompt or to the
 engine invalidates the book. Deterministic-first is always off when replaying.
 
+## Staged rollout
+
+An `ED25519 -> HYBRID-ED25519-MLDSA65` Python patch is **staged** by default, so it can be deployed to any service in
+any order without breaking existing signers, verifiers or signatures in flight. Reaching full hybrid protection then
+takes configuration changes only, except that a service which loads a persisted Ed25519 key must also be given its
+persisted ML-DSA-65 keypair (see [Limits](#limits)). `--rollout cutover` (or `aegis mcp --rollout cutover`) keeps the old hard cutover
+for services that sign and verify only for themselves and have no signatures in flight. Go and Rust items are always
+cutover. X25519 key exchange is not staged: it stays a cutover.
+
+**Modes.** The environment variable `AEGIS_PQC_SIGNATURE_MODE` selects one per process, for signing and verifying
+alike. An unknown, misspelt or empty value raises `ValueError` at every use; it never falls back.
+
+| Mode | Signs | Accepts classical-only | Accepts hybrid |
+|---|---|---|---|
+| `classical` | classical | yes | no |
+| `accept-both` (default) | classical | yes | yes |
+| `sign-hybrid` | hybrid | yes | yes |
+| `hybrid-only` | hybrid | no | yes |
+
+At the default mode a SHIP gives **no PQC protection yet**. Aegis prints that once per run, and the bundle and PR say
+so. The hybrid encoding is unchanged (`b"AEGIS-HYBRID-1"`, a 2-byte length, the Ed25519 signature, the ML-DSA
+signature). A signature that starts with the prefix is judged as hybrid only (both halves must verify) and is never
+retried as classical, so stripping the prefix cannot downgrade it.
+
+**The vendored helper.** All mode logic and encoding live in one file Aegis ships,
+`aegis/data/aegis_pqc_rollout.py` (`mode()`, `sign()`, `verify()`, `peer_pqc_key()`, `RolloutConfigError`). Aegis writes
+it into the tree beside the first migrated module, byte for byte, before the model's first attempt, and tells the
+model the import line. The model writes none of it. Its SHA3-256 is pinned; the patch guard rejects any diff that
+touches it (or shadows its name), and a modified copy at the end is a HOLD. On any HOLD the item's tree is restored
+to its state before the item, so neither the helper nor a held patch leaks into later items or the output tree. Aegis's own tests prove
+the helper (mode by signature-kind matrix, prefix dispatch, truncated and length-confused encodings).
+
+**What the patch does.** It keeps every public name and signature. `sign()` returns
+`rollout.sign(rollout.mode(), payload, <classical sign>, <ML-DSA sign>)`, and `verify()` the same with
+`rollout.verify`. The ML-DSA key is created lazily (nothing is read or written in `classical`; an `accept-both` deploy
+writes nothing until an operator exports the key), and `pqc_public_key_bytes()` exports it.
+
+**Verifiers of someone else's signatures** hold only the signer's Ed25519 key. They get the signer's ML-DSA key from
+a JSON file named by `AEGIS_PQC_PEER_KEYS` (`{"<ed25519 public key hex>": "<ML-DSA-65 public key hex>"}`), or from an
+optional constructor argument such as `pqc_public_key=None`, which takes precedence. With no key, hybrid signatures
+count as invalid in `classical` and `accept-both`. In `sign-hybrid` and `hybrid-only` the helper raises
+`RolloutConfigError` on every call: a verifier with no PQC key is loud, never a silent reject or accept. A fresh
+instance that verifies before signing in a hybrid mode raises the same way.
+
+**Advancing.** Deploy to every signer and verifier; publish each signer's ML-DSA public key to its verifiers; when all
+verifiers run `accept-both` and hold the key, set `sign-hybrid` on signers; when no classical signature in circulation
+can still be valid, set `hybrid-only` everywhere. Cleaning up the classical paths (phase 2) is not built yet. Signature
+size grows from 64 B to about 3.4 KB: check header, cookie and message limits first. In `classical`, `accept-both` and
+`sign-hybrid` a classical-only signature is accepted (downgrade window).
+
+**Shape check** (`aegis/remediate/rollout_shape.py`, Python only). A HOLD reason starts with `rollout shape:` and
+names the file, function and line. It fires when the helper is missing or modified; when a function that held a
+migrated classical sign or verify finding has no helper `sign` or `verify` call; when a PQC sign or verify call sits
+outside a callable passed to the helper (it would bypass the mode); when the mode argument is not a helper `mode()`
+call (for example a hard-coded `"hybrid-only"`); when a changed file shadows the helper's module name; or when a
+changed non-test file writes an `AEGIS_PQC_` environment setting (which would pin the mode in code). It reports
+only what it can see; see the unchecked list under [Limits](#limits).
+
+**Evidence.** Bundle format 1.3 records the rollout (strategy, setting, modes, default, protection at the default,
+helper file, version and SHA3, steps and risks) in a signed `rollout` field; see
+[ATTESTATION-FORMAT.md](ATTESTATION-FORMAT.md). Every remediation bundle is 1.3, staged or cutover (inventory-only
+bundles keep their version), and 1.0 to 1.2 still verify. `tools/aegis-verify.py --require-rollout staged|cutover|any`
+lets a relying party insist on a strategy; a bundle older than 1.3 fails that check only. The record and a **Rollout**
+section of the PR description are generated by Aegis, never by the model. The scope is `pilot-v3` (the Ed25519 policy
+carries `"rollout": "staged"`, so its policy hash changed); `pilot-v2` stays loadable. `aegis mcp` serves the same
+helper path and staged instructions through `aegis_context`; the strategy is a server setting (`--rollout`), and no
+tool argument can select cutover.
+
 ## Qualifying a model
 
 `aegis qualify` runs a model against fixtures with a known right answer, and scores it. Some fixtures should SHIP
@@ -180,11 +257,18 @@ an HSM.
 aegis qualify --out out/qualify --provider bedrock --region eu-west-1      # spends tokens on your account
 ```
 
-Run it on the model and provider you intend to use before trusting their output on your own code. The latest
-recorded run, Claude Opus 5.5 through an answer book, scored **13/14**
+Run it on the model and provider you intend to use before trusting their output on your own code. The default
+qualification scope is now v2 (staged rollout for the Ed25519 policy, cutover for X25519); v1 stays loadable for
+replaying old answer books. The set is 15 fixtures: the new `staged_services` fixture (two work items, a signer
+service and a separate verifier service) joined the 14.
+
+The recorded run, Claude Opus 5.5 through an answer book on 2026-12-03, scored **13/14**
 ([bench/qualification/2026-12-03-opus-5.5-in-app-cd](../bench/qualification/2026-12-03-opus-5.5-in-app-cd/README.md)).
-The one miss was a correct decline written as an empty diff. That case is now recorded as a refusal, but the run
-has not been re-scored. It is indicative, not an API-run reference.
+**That baseline predates staged rollout and is superseded until qualification is rerun**: prompts, reference trees
+and acceptance tests changed. Under v1 a cutover SHIP of `wrapper` now fails the staged acceptance tests. The answer
+book is bound to the old prompts, so it cannot be replayed under v2; the 15 fixtures need fresh answers (one fresh
+model conversation per request, or a live provider run) before a new score exists. The original run also had one
+correct decline written as an empty diff, since recorded as a refusal. Treat 13/14 as historical only.
 
 ## Using your own coding agent (MCP)
 
@@ -199,4 +283,22 @@ result with provider `mcp-agent`. See [MCP.md](MCP.md).
 - The built-in scope covers Python only ([PILOT-SCOPE.md](PILOT-SCOPE.md)). Go and Rust items run in qualification
   today, with `--sandbox none --allow-unsandboxed`, so run those only on code you trust.
 - Redaction is pattern-based (see above).
+- **The rollout shape check reports only what it can see.** Not checked: aliases or variables holding a PQC function
+  or object (`s = ml_dsa_65.sign`, `self.k = ml_dsa_65`); the oqs object API (`sig.sign(p)` carries no PQC name);
+  `functools.partial` beyond its first argument in a helper slot, and partial objects bound to names; getattr by
+  string, f-strings and `importlib`; helper callables passed through containers or variables; star imports of the
+  helper; unparsable files; a migrated function renamed or removed. A public method passed into a helper slot can
+  still be called directly from outside its module, which is unchecked. Rule 2 (a migrated function must call the
+  helper) is unchecked when an earlier item's patch shifts the finding lines in the same file.
+- **Advancing is configuration only for services that generate their key, not for those that load one.** The
+  staged template (and patches shaped like it) refuses to mint a fresh ML-DSA-65 key for an existing Ed25519 key: a
+  service built as `TokenService(private_key=sk)` without `ml_keypair=` raises `ValueError` from
+  `pqc_public_key_bytes()` (rollout step 2) and from every sign in `sign-hybrid` or `hybrid-only`. Before step 2 such
+  a service needs a code change: call `export_ml_keypair()` once, store the secret like the Ed25519 key, and pass the
+  pair back as `ml_keypair=(public, secret)` wherever the service is constructed.
+- **One recorded exception to "all mode logic in the helper".** `jwt_eddsa`'s reference picks the JWT header `alg` by
+  mode inside `issue()`: it keeps `"EdDSA"` in `classical` and `accept-both` so legacy verifiers keep working, and
+  `verify` dispatches on the signature prefix, not the header.
+- **The Rust verifier (aegis-attest) does not yet accept bundle format 1.3**, so it rejects every new remediation
+  bundle until a follow-up lands there. `tools/aegis-verify.py` accepts 1.0 to 1.3.
 - A model can be wrong. A wrong patch should end in HOLD, not SHIP: that is what the gate and qualification measure.

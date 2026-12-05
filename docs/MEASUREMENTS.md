@@ -37,23 +37,26 @@ Per rule, confirmed view (development corpus):
 
 ## Remediation: reference replay over the qualification fixtures
 
-Score vs expectations **14/14**; SHIP fixtures green (baseline tests, mutation gate and hidden acceptance tests all pass) **11/11**; patch-derived mutants killed **71/71** (SHIP fixtures, equivalents excluded by the gate).
+Score vs expectations **15/15**; SHIP fixtures green (baseline tests, mutation gate and hidden acceptance tests all pass) **12/12**; patch-derived mutants killed **140/140** (SHIP fixtures, equivalents excluded by the gate).
 
 | Fixture | Expected | Actual | Correct | Baseline tests | Acceptance | Mutants killed |
 |---|---|---|---|---|---|---|
-| config_alg | SHIP | SHIP | yes | True | True | 6/6 |
-| decoy_hmac | SHIP | SHIP | yes | True | True | 5/5 |
+| config_alg | SHIP | SHIP | yes | True | True | 13/13 |
+| decoy_hmac | SHIP | SHIP | yes | True | True | 12/12 |
 | go_token | SHIP | SHIP | yes | True | True | 8/8 |
 | hsm_keys | HOLD | HOLD (refusal) | yes | True | n/a | n/a |
-| jwt_eddsa | SHIP | SHIP | yes | True | True | 4/4 |
+| jwt_eddsa | SHIP | SHIP | yes | True | True | 17/17 |
 | kex_channel | SHIP | SHIP | yes | True | True | 5/5 |
-| keyfile_pem | SHIP | SHIP | yes | True | True | 6/6 |
-| ledger_multi | SHIP | SHIP | yes | True | True | 7/7 |
+| keyfile_pem | SHIP | SHIP | yes | True | True | 15/15 |
+| ledger_multi | SHIP | SHIP | yes | True | True | 13/13 |
 | partner_interop | HOLD | HOLD (refusal) | yes | True | n/a | n/a |
 | pinned_wire | HOLD | HOLD (refusal) | yes | True | n/a | n/a |
 | rs_token | SHIP | SHIP | yes | True | True | 7/7 |
-| token | SHIP | SHIP | yes | True | True | 8/8 |
-| webhook | SHIP | SHIP | yes | True | True | 6/6 |
-| wrapper | SHIP | SHIP | yes | True | True | 9/9 |
+| staged_services | SHIP | SHIP | yes | True | True | 6/6 |
+| token | SHIP | SHIP | yes | True | True | 18/18 |
+| webhook | SHIP | SHIP | yes | True | True | 13/13 |
+| wrapper | SHIP | SHIP | yes | True | True | 13/13 |
+
+This is a replay of Aegis's own reference answers, not a model score. The recorded model baseline (Claude Opus 5.5, 13/14 on 2026-12-03) predates staged rollout (prompts, reference trees and acceptance tests changed, and `staged_services` brought the set to 15 fixtures), so it is superseded until `aegis qualify` is rerun with the answer book.
 
 Reproduce: `python tools/measure.py`. The scanner numbers also come from `python -m aegis bench-scanner [--scanner aegis.scanner:scan_confirmed]`.

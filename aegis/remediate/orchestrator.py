@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, field
 
 from .. import attest
 from .. import deps as depres
+from .. import rollout_helper
 from .. import scope as scopes
 from ..inference import PatchRequest, PRRequest, TestRequest, call_or_hold
 from ..inference.port import CodeFile
@@ -40,6 +41,8 @@ from . import mutants as mutgen
 from . import patch as patcher
 from . import rescan
 from . import rule_first
+from . import rollout_record
+from . import rollout_shape
 from . import wire_contract
 from .context import ContextTooLarge, build_context
 from .workitems import ALLOWED_DEPS, WorkItem, is_test_path, policy_definition
@@ -85,11 +88,14 @@ class ItemRun:
     gate: dict | None = None
     bundle: dict | None = None
     pr: dict | None = None
+    rollout: dict | None = None  # signed rollout record (bundle 1.3); see rollout_record.py
     findings: list = field(default_factory=list)
     eligibility: dict | None = None
     dependency_change: dict | None = None
     findings_left: list = field(default_factory=list)
+    rollout_helper: str | None = None  # tree-relative path of the installed rollout helper (staged Python items)
     wire_contract: dict | None = None  # side-channel hybrid check (Python); see wire_contract.py
+    rollout_shape: dict | None = None  # staged items: helper routing check (Python); see rollout_shape.py
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
 
     def to(self, state: str, note: str = ""):
@@ -149,10 +155,11 @@ class Orchestrator:
                  scope: scopes.Scope | None = None, scope_override: str | None = None,
                  deps_max_resolve_bytes: int = depres.DEFAULT_RESOLVE_MAX_BYTES,
                  deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=(),
-                 rule_first: bool = False):
+                 rule_first: bool = False, rollout: str | None = None):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
-        scope: pilot allow-list (default: aegis/scope/pilot-v2.json). scope_override: a non-empty reason lets
+        scope: pilot allow-list (default: aegis/scope/pilot-v3.json). rollout: "staged" or "cutover" for Python Ed25519
+        signature items (None: from the scope; other policies and languages are always cutover, see Scope.strategy). scope_override: a non-empty reason lets
         out-of-scope items proceed (never failed policy preconditions); it is logged and signed.
         rule_first: try the matching deterministic template patch before the model (aegis/remediate/rule_first.py).
         Off by default here so qualification and recorded answer books keep their call order; `aegis remediate`
@@ -161,6 +168,9 @@ class Orchestrator:
             raise ValueError("a scope override needs a non-empty reason")
         self.scope = scope or scopes.load()
         self.scope_override = (scope_override or "").strip()
+        if rollout is not None and rollout not in scopes.ROLLOUTS:
+            raise ValueError(f"rollout must be one of {list(scopes.ROLLOUTS)}")
+        self.rollout = rollout
         self.port, self.sandbox = port, sandbox
         self.equivalent = dict(equivalent_mutants or {})
         self.budgets = budgets or Budgets()
@@ -171,6 +181,10 @@ class Orchestrator:
         self.egress_hosts = tuple(egress_hosts)
         self.rule_first = rule_first
         self.deps: depres.ResolvedDeps | None = None
+
+    def _strategy(self, w: WorkItem) -> str:
+        """"staged" or "cutover" for one work item: only Python Ed25519 signature items can be staged."""
+        return self.scope.strategy(w.policy.id, w.language, self.rollout)
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
     def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
@@ -223,7 +237,8 @@ class Orchestrator:
                   "finding_ids": sorted(f["id"] for f in inv["findings"]), "unplanned": unplanned}
         # Eligibility before anything else: an ineligible item never reaches a model.
         for it in items:
-            it.eligibility = elig.check(works[it.id], inv, self.scope, bool(self.scope_override))
+            it.eligibility = elig.check(works[it.id], inv, self.scope, bool(self.scope_override),
+                                       self._strategy(works[it.id]))
             if not it.eligibility["eligible"]:
                 it.to("HOLD", it.eligibility["verdict"]); it.verdict = it.eligibility["verdict"]
             elif it.eligibility["scope_overridden"]:
@@ -260,41 +275,58 @@ class Orchestrator:
             self.deps.release()  # the cache entry may be evicted again once this run is over
         record["finished_utc"] = _now()
         record["items"] = [asdict(i) for i in items]
+        if any(i.rollout and i.rollout.get("strategy") == "staged" and i.verdict == "SHIP" for i in items):
+            print(rollout_record.NOTICE)
         with open(os.path.join(out_dir, "remediation-run.json"), "w") as f:
             json.dump(record, f, indent=2)
         return record
 
     def _run_item(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict):
+        """Run one item against the shared tree. On any HOLD the tree is restored to the pristine copy taken before
+        the item started (helper install and promoted patch included), so `out/tree` only ever holds SHIPped changes
+        and every later item starts from them."""
         with tempfile.TemporaryDirectory() as keep:
             pre = os.path.join(keep, "pre")
             shutil.copytree(tree, pre)
-            base_tree = tree_sha3(pre)
-            now = scan_path(tree)
-            guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
-            diff = self._patch_phase(tree, w, it, cmd, guard)
-            if diff is None:
-                return
-            # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
-            left = rescan.uncovered(pre, now, tree, scan_path(tree), w.files)
-            if left:
-                reason = rescan.hold_reason(left)
-                it.findings_left = [asdict(s) for s in left]
-                it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
-                return
-            if self._side_channel_hold(pre, tree, w, it):
-                return
-            muts = mutgen.generate(tree, diff)
-            it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
-                           "line": m.line, "description": m.description} for m in muts]
-            if not muts:
-                it.to("HOLD", "no mutants derivable from the patch")
-                it.verdict = "HOLD - no mutants: the gate cannot judge this patch"
-                return
-            it.to("MUTANTS_GENERATED", f"{len(muts)} mutants")
-            gate = self._test_phase(tree, pre, w, it, cmd, diff, muts)
-        if gate is None:
+            try:
+                self._run_item_in(tree, pre, w, it, cmd, inv)
+            finally:
+                if it.state == "HOLD":
+                    shutil.rmtree(tree); shutil.copytree(pre, tree)
+
+    def _run_item_in(self, tree: str, pre: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict):
+        base_tree = tree_sha3(pre)
+        now = scan_path(tree)
+        guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
+        if self._strategy(w) == "staged":
+            it.rollout_helper = rollout_helper.install(tree, _helper_dir(now, w))
+        diff = self._patch_phase(tree, w, it, cmd, guard)
+        if diff is None or self._helper_modified(tree, it):
+            return
+        # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
+        left = rescan.uncovered(pre, now, tree, scan_path(tree), w.files)
+        if left:
+            reason = rescan.hold_reason(left)
+            it.findings_left = [asdict(s) for s in left]
+            it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
+            return
+        if self._side_channel_hold(pre, tree, w, it):
+            return
+        if self._rollout_shape_hold(pre, tree, w, it, now):
+            return
+        muts = mutgen.generate(tree, diff)
+        it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
+                       "line": m.line, "description": m.description} for m in muts]
+        if not muts:
+            it.to("HOLD", "no mutants derivable from the patch")
+            it.verdict = "HOLD - no mutants: the gate cannot judge this patch"
+            return
+        it.to("MUTANTS_GENERATED", f"{len(muts)} mutants")
+        gate = self._test_phase(tree, pre, w, it, cmd, diff, muts)
+        if gate is None or self._helper_modified(tree, it):
             return
         it.gate = gate
+        it.rollout = rollout_record.record(self._strategy(w), it.rollout_helper)
         self._describe(tree, w, it, diff, gate)
         item_inv = _item_inventory(inv, w)
         item_plan = make_plan(item_inv)
@@ -305,13 +337,14 @@ class Orchestrator:
                        "scope": self.scope.ref(it.eligibility["scope_overridden"], self.scope_override)}
         if self.deps is not None:
             subject["dependencies"] = self.deps.subject()
-        b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject, eligibility=eligibility)
+        b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject, eligibility=eligibility,
+                          rollout=it.rollout)
         it.bundle = b
         it.verdict = b["verdict"]
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
         # Verifiable run record (bundle + everything needed to recompute it), shipped inside the PR.
         record = {"inventory": item_inv, "plan": item_plan, "inference": it.inference,
-                  "policy_definition": policy_definition(w.policy, w.language), "scope_document": self.scope.document, "bundle": b}
+                  "policy_definition": policy_definition(w.policy, w.language, self._strategy(w)), "scope_document": self.scope.document, "bundle": b}
         if self.deps is not None:
             record["dependencies"] = self.deps.record()
         if it.dependency_change is not None:
@@ -320,6 +353,20 @@ class Orchestrator:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as fh:
             json.dump(record, fh, indent=2)
+
+    def _helper_modified(self, tree: str, it: ItemRun) -> bool:
+        """HOLD when the installed rollout helper no longer matches the shipped source (staged items only)."""
+        if it.rollout_helper is None or rollout_helper.intact(tree, it.rollout_helper):
+            return False
+        it.to("HOLD", "rollout shape: helper file modified")
+        it.verdict = "HOLD - rollout shape: helper file modified"
+        return True
+
+    def _rollout_info(self, tree: str, w: WorkItem, it: ItemRun) -> dict | None:
+        """What the model is told about the installed helper; None for cutover items."""
+        if it.rollout_helper is None:
+            return None
+        return {"strategy": "staged", "helper_path": it.rollout_helper, "import_line": _import_line(tree, it.rollout_helper)}
 
     def _side_channel_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> bool:
         """HOLD when the patch leaves the original signature field classical-only and adds the PQC signature in a
@@ -335,17 +382,37 @@ class Orchestrator:
         it.verdict = "HOLD - " + wire_contract.hold_reason(found)
         return True
 
+    def _rollout_shape_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun, inventory: dict | None = None) -> bool:
+        """Staged items: HOLD when the patch does not route its signatures through the rollout helper (spec 4).
+        Python only; other languages are recorded unchecked. Cutover items are not checked. inventory: the scan of
+        the pristine tree that planned the item (rescanned from `pre` when absent)."""
+        if it.rollout_helper is None:
+            return False
+        if w.language != "Python":
+            it.rollout_shape = {"checked": False, "reason": f"not implemented for {w.language}"}
+            return False
+        problems = rollout_shape.check(pre, tree, it.rollout_helper, _migrated(pre, w, inventory))
+        it.rollout_shape = {"checked": True, "problems": [asdict(p) for p in problems]}
+        if not problems:
+            return False
+        it.to("HOLD", f"rollout shape: {len(problems)} problem(s)")
+        it.verdict = "HOLD - " + rollout_shape.hold_reason(problems)
+        return True
+
     def _describe(self, tree, w, it, diff, gate):
         """PR author: informative only. Failure never changes the verdict."""
         tests_diff = "".join(_new_file_diff(tree, p) for p in gate["new_tests"])
         summary = (f"Mutation gate: {gate['killed']}/{gate['total_mutants'] - len(gate['equivalent_mutants'])} killed, "
                    f"{len(gate['equivalent_mutants'])} marked equivalent. New tests: {', '.join(gate['new_tests'])}.")
         inferred, hold = call_or_hold(self.port.describe_change, PRRequest(w.id, diff + tests_diff, summary))
+        section = rollout_record.pr_section(it.rollout)  # generated by Aegis, appended after the model's text
         if hold:
-            it.pr = {"error": hold}
+            it.pr = {"error": hold, "summary": section, "rollout_section": section}
             return
         it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
-        it.pr = inferred.value
+        body = inferred.value
+        text = (body.get("summary") or "").rstrip()
+        it.pr = {**body, "summary": (text + "\n\n" if text else "") + section, "rollout_section": section}
 
     def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard=(frozenset(), {})) -> str | None:
         if self.rule_first:
@@ -363,7 +430,8 @@ class Orchestrator:
             it.to("CONTEXT_BUILT", f"{len(files)} files")
             req = PatchRequest(work_item=w.id, task=w.policy.task, policy=w.policy.id, files=files,
                                allowed_paths=w.allowed_paths, allowed_dependencies=ALLOWED_DEPS.get(w.language, ()),
-                               feedback=feedback, examples=(CodeFile(ex_path, ex_src),))
+                               feedback=feedback, examples=(CodeFile(ex_path, ex_src),),
+                               rollout=self._rollout_info(tree, w, it))
             inferred, hold = call_or_hold(self.port.propose_patch, req)
             if hold:
                 it.to("HOLD", hold); it.verdict = hold; return None
@@ -382,7 +450,7 @@ class Orchestrator:
     def _rule_attempt(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard) -> str | None:
         """Deterministic first (aegis/remediate/rule_first.py): a template candidate through the same guards as a
         model patch. Never HOLDs: any failure falls back to the model with its full budget."""
-        cand = rule_first.candidate(tree, w, it.eligibility)
+        cand = rule_first.candidate(tree, w, it.eligibility, staged=self._strategy(w) == "staged")
         if cand is None:
             return None
         diff = rule_first.unified_diff(tree, cand.files)
@@ -484,7 +552,9 @@ class Orchestrator:
         errs = []
         for f in files:
             p, base = f["path"], os.path.basename(f["path"])
-            if base in FORBIDDEN_TEST_FILES:
+            if patcher._shadows_helper(p):
+                errs.append(f"{p}: the rollout helper is provided by Aegis and may not be changed")
+            elif base in FORBIDDEN_TEST_FILES:
                 errs.append(f"{p}: test configuration files may not be added")
             elif not is_test_path(p) or not p.endswith(TEST_EXT.get(w.language, ())):
                 errs.append(f"{p}: not a {w.language} test file path")
@@ -504,7 +574,8 @@ class Orchestrator:
             except ContextTooLarge as e:
                 it.to("HOLD", str(e)); it.verdict = f"HOLD - context too large: {e}"; return None
             req = TestRequest(work_item=w.id, task=w.policy.task, diff=diff, files=files,
-                              test_command=" ".join(cmd), feedback=feedback)
+                              test_command=" ".join(cmd), feedback=feedback,
+                              rollout=self._rollout_info(tree, w, it))
             inferred, hold = call_or_hold(self.port.propose_tests, req)
             if hold:
                 it.to("HOLD", hold); it.verdict = hold; return None
@@ -512,7 +583,11 @@ class Orchestrator:
             tp = inferred.value
             it.to("TESTS_PROPOSED", ", ".join(f["path"] for f in tp["files"]))
             if not all(tp["covers"].values()):
-                feedback = "The tests must cover equivalence, tamper rejection and classical-only rejection."
+                feedback = ("The tests must cover equivalence, tamper rejection and classical-only rejection."
+                            if not it.rollout_helper else
+                            "The tests must cover, for every mode (set with monkeypatch.setenv of "
+                            "AEGIS_PQC_SIGNATURE_MODE): equivalence, tamper rejection, and classical-only "
+                            "rejection, which is required in hybrid-only mode.")
                 it.to("RETRY", feedback); continue
             errs = self._check_test_files(tree, w, tp["files"])
             if errs:
@@ -587,6 +662,44 @@ def _track(it: ItemRun, meta) -> None:
     u["latency_ms"] += meta.latency_ms
     u["input_tokens"] += int(meta.usage.get("input_tokens", meta.usage.get("prompt_tokens", 0)) or 0)
     u["output_tokens"] += int(meta.usage.get("output_tokens", meta.usage.get("completion_tokens", 0)) or 0)
+
+
+def _helper_dir(inventory: dict, w: WorkItem) -> str:
+    """Tree-relative directory for the helper: the directory of the work item's first migrated finding's file
+    (sorted paths), else of its first file, else its directory."""
+    ids = set(w.findings)
+    paths = sorted(f["file"] for f in inventory["findings"] if f["id"] in ids) or sorted(w.files)
+    d = os.path.dirname(paths[0]) if paths else w.directory
+    return d.replace("\\", "/")
+
+
+def _migrated(pre: str, w: WorkItem, inventory: dict | None = None) -> dict[str, set[str]]:
+    """File -> qualnames of the pristine functions that hold one of the work item's findings (module-level findings
+    are skipped). Lines come from `inventory`, the scan that planned the item over a tree byte-identical to `pre`,
+    or from a fresh scan of `pre`."""
+    lines: dict[str, set[int]] = {}
+    ids = set(w.findings)
+    for f in (inventory if inventory is not None else scan_path(pre))["findings"]:
+        if f["id"] in ids and f["file"].endswith(".py"):
+            lines.setdefault(f["file"], set()).add(f["line"])
+    out = {}
+    for rel, lns in lines.items():
+        try:
+            with open(os.path.join(pre, rel), encoding="utf-8") as fh:
+                names = rollout_shape.functions_at(fh.read(), lns)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if names:
+            out[rel] = names
+    return out
+
+
+def _import_line(tree: str, helper_rel: str) -> str:
+    """Package style when the helper's directory has __init__.py, flat otherwise."""
+    name = os.path.splitext(os.path.basename(helper_rel))[0]
+    if os.path.isfile(os.path.join(tree, os.path.dirname(helper_rel), "__init__.py")):
+        return f"from . import {name} as rollout"
+    return f"import {name} as rollout"
 
 
 def tree_sha3(root: str) -> str:

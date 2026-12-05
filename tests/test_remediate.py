@@ -322,10 +322,10 @@ def make_test_proposal(work_item, content, path="tests/test_pqc_hybrid.py", cove
             "rationale": "behavioural tests"}
 
 
-def run(tmp_path, name, script, attempts=4, equivalent=None, out="out", scope=None):
+def run(tmp_path, name, script, attempts=4, equivalent=None, out="out", scope=None, rollout=None):
     port = RecordedPort(script)
     o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=attempts, test_attempts=3),
-                     allow_unsandboxed=True, equivalent_mutants=equivalent, scope=scope)
+                     allow_unsandboxed=True, equivalent_mutants=equivalent, scope=scope, rollout=rollout)
     rec = o.run(os.path.join(FIX, name, "before"), str(tmp_path / out))
     return rec, port
 
@@ -339,7 +339,7 @@ def good_script(name):
 def test_wrapper_ships_end_to_end_with_signed_bundle(tmp_path, aegis_home):
     from aegis.signing import verify_bundle
     w, p = good_script("wrapper")
-    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG)])
+    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG)], rollout="cutover")
     (it,) = rec["items"]
     assert rec["baseline_tests_pass"] and it["state"] == "ATTESTED" and it["verdict"] == "SHIP", it["transitions"]
     g = it["gate"]
@@ -356,7 +356,7 @@ def test_patch_retry_then_ship(tmp_path):
     broken = json.loads(json.dumps(good))
     broken["diff"] = good["diff"].replace("+    if n != 64:", "+    if n != 63:")
     assert broken["diff"] != good["diff"]
-    rec, port = run(tmp_path, "wrapper", [broken, good, make_test_proposal(w.id, WRAPPER_STRONG)])
+    rec, port = run(tmp_path, "wrapper", [broken, good, make_test_proposal(w.id, WRAPPER_STRONG)], rollout="cutover")
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP" and it["attempts"] == 2
     assert "Existing tests failed after applying your patch" in port.calls[1]["user"]
@@ -365,7 +365,7 @@ def test_patch_retry_then_ship(tmp_path):
 
 def test_surviving_mutants_are_fed_back_then_killed(tmp_path):
     w, p = good_script("wrapper")
-    rec, port = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_WEAK), make_test_proposal(w.id, WRAPPER_STRONG)])
+    rec, port = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_WEAK), make_test_proposal(w.id, WRAPPER_STRONG)], rollout="cutover")
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP" and it["test_attempts"] == 2 and it["survivors"] == []
     fb = port.calls[2]["user"]
@@ -375,16 +375,19 @@ def test_surviving_mutants_are_fed_back_then_killed(tmp_path):
 def test_survivors_after_budget_hold_for_human_review(tmp_path):
     w, p = good_script("wrapper")
     weak = make_test_proposal(w.id, WRAPPER_WEAK)
-    rec, _ = run(tmp_path, "wrapper", [p, weak, weak, weak])
+    rec, _ = run(tmp_path, "wrapper", [p, weak, weak, weak], rollout="cutover")
     (it,) = rec["items"]
     assert it["state"] == "HOLD" and "surviving mutant" in it["verdict"] and "human review" in it["verdict"]
     assert it["survivors"] and all("fingerprint" in s for s in it["survivors"])
     assert it["bundle"] is None
+    # the patch was promoted before the mutation gate; the HOLD restores the pristine tree
+    from aegis.remediate.orchestrator import tree_sha3
+    assert tree_sha3(str(tmp_path / "out" / "tree")) == tree_sha3(os.path.join(FIX, "wrapper", "before"))
 
 
 def test_tests_that_pass_on_classical_code_are_rejected(tmp_path):
     w, p = good_script("wrapper")
-    rec, port = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_UNDETECTING), make_test_proposal(w.id, WRAPPER_STRONG)])
+    rec, port = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_UNDETECTING), make_test_proposal(w.id, WRAPPER_STRONG)], rollout="cutover")
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP" and "also pass on the original classical code" in port.calls[2]["user"]
 
@@ -398,7 +401,7 @@ def test_tests_that_pass_on_classical_code_are_rejected(tmp_path):
 ])
 def test_bad_test_proposals_are_rejected(tmp_path, bad, expect):
     w, p = good_script("wrapper")
-    rec, port = run(tmp_path, "wrapper", [p, bad(w.id), make_test_proposal(w.id, WRAPPER_STRONG)])
+    rec, port = run(tmp_path, "wrapper", [p, bad(w.id), make_test_proposal(w.id, WRAPPER_STRONG)], rollout="cutover")
     assert rec["items"][0]["verdict"] == "SHIP" and expect in port.calls[2]["user"]
 
 
@@ -428,14 +431,15 @@ def test_comment_only_patch_holds_at_rescan(tmp_path):
 def test_token_equivalent_mutants_need_human_justification(tmp_path, aegis_home):
     from aegis.signing import verify_bundle
     w, p = good_script("token")
-    first, _ = run(tmp_path, "token", [p] + [make_test_proposal(w.id, TOKEN_TESTS, path="tests/test_pqc_token.py")] * 3)
+    first, _ = run(tmp_path, "token", [p] + [make_test_proposal(w.id, TOKEN_TESTS, path="tests/test_pqc_token.py")] * 3,
+                   rollout="cutover")
     (it,) = first["items"]
     assert it["state"] == "HOLD" and it["survivors"], "expected redundant-guard mutants to survive"
     assert {s["description"].split("`")[1][:10] for s in it["survivors"]}  # human-readable descriptions
     justification = {s["fingerprint"]: "redundant guard: signature checks reject these inputs anyway"
                      for s in it["survivors"]}
     second, _ = run(tmp_path, "token", [p, make_test_proposal(w.id, TOKEN_TESTS, path="tests/test_pqc_token.py")],
-                    equivalent=justification, out="out2")
+                    equivalent=justification, out="out2", rollout="cutover")
     (it2,) = second["items"]
     assert it2["verdict"] == "SHIP"
     eq = it2["gate"]["equivalent_mutants"]
@@ -488,10 +492,10 @@ def test_bundle_v11_binds_subject_and_inference_and_verifies_standalone(tmp_path
     spec = importlib.util.spec_from_file_location("aegis_verify", Path(__file__).parent.parent / "tools" / "aegis-verify.py")
     verifier = importlib.util.module_from_spec(spec); spec.loader.exec_module(verifier)
     w, p = good_script("wrapper")
-    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG), PR_DESC])
+    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG), PR_DESC], rollout="cutover")
     (it,) = rec["items"]
     b = it["bundle"]
-    assert it["verdict"] == "SHIP" and b["bundle_version"] == "1.2"
+    assert it["verdict"] == "SHIP" and b["bundle_version"] == "1.3"
     assert it["pr"]["title"].startswith("Migrate request signing")
     assert [i["op"] for i in it["inference"]] == ["propose_patch", "propose_tests", "describe_change"]
     assert b["inference_leaf_count"] == 3
@@ -511,7 +515,7 @@ def test_bundle_v11_binds_subject_and_inference_and_verifies_standalone(tmp_path
 
 def test_pr_author_failure_never_blocks_ship(tmp_path):
     w, p = good_script("wrapper")
-    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG), {"__stop__": "refusal"}])
+    rec, _ = run(tmp_path, "wrapper", [p, make_test_proposal(w.id, WRAPPER_STRONG), {"__stop__": "refusal"}], rollout="cutover")
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP" and it["pr"]["error"].startswith("HOLD - refusal")
     assert it["bundle"]["inference_leaf_count"] == 2

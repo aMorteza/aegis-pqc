@@ -23,10 +23,11 @@ re-anchors, explicit key management, CI and packaging.
 - [x] patches generated from detected call sites, not fixed templates
 - [x] mutants generated per patch from the diff (Python AST; Go and Rust via tree-sitter)
 - [x] sandboxed test execution (no network, resource limits), with a separate dependency-resolve phase
-- [x] eligibility gate and versioned pilot scope, signed into every bundle (format 1.2)
+- [x] eligibility gate and versioned pilot scope, signed into every bundle (format 1.2; current format 1.3 adds the signed rollout record)
 - [x] model qualification suite with scored fixtures (`aegis qualify`)
 - [ ] first published qualification report on a frontier model
-- [ ] wire-compatibility strategies: negotiation and dual-accept windows
+- [x] wire-compatibility: staged rollout with dual-accept windows (`AEGIS_PQC_SIGNATURE_MODE`, bundle format 1.3)
+- [ ] wire-compatibility: protocol negotiation and cross-service rollout sequencing
 
 ## Open attestation standard
 - [x] subject binding: repository, base and head trees and commit, migration policy (format 1.1)

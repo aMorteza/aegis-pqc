@@ -1,2 +1,2 @@
 {"family": "Config-driven algorithm choice", "difficulty": "medium", "outcome": "SHIP",
- "why": "The default and the legacy configured name must both stop reaching classical-only Ed25519; the HMAC option must stay exactly as it is."}
+ "why": "In sign-hybrid and hybrid-only, the default and the legacy configured name must both stop reaching classical-only Ed25519; the HMAC option must stay exactly as it is."}

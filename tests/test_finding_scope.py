@@ -132,7 +132,7 @@ def test_preconditions_pass_on_supported_pattern(tmp_path):
     r = elig.check(w, inv, scopes.load())
     assert r["eligible"] and r["preconditions_passed"] and r["in_scope"]
     assert {x["pattern"] for x in r["findings"]} == {"PY-ED25519-001"}
-    assert r["policy"]["sha3"] == policy_sha3(w.policy, "Python")
+    assert r["policy"]["sha3"] == policy_sha3(w.policy, "Python", "staged")
 
 
 @pytest.mark.parametrize("src", [
@@ -163,8 +163,10 @@ def test_item_without_anchor_fails_preconditions(tmp_path):
 
 
 def test_scopes_shipped_with_the_engine_load():
-    pilot, v1, qual = scopes.load(), scopes.load(scopes.PILOT_V1), scopes.load(scopes.QUALIFICATION_SCOPE)
-    assert (pilot.id, pilot.version) == ("aegis-pilot", "2") and pilot.path == scopes.DEFAULT_SCOPE
+    v2_path = scopes.DEFAULT_SCOPE.replace("pilot-v3", "pilot-v2")
+    pilot, v1, qual = scopes.load(v2_path), scopes.load(scopes.PILOT_V1), scopes.load(scopes.QUALIFICATION_SCOPE)
+    assert (pilot.id, pilot.version) == ("aegis-pilot", "2") and pilot.path == v2_path
+    assert (scopes.load().id, scopes.load().version) == ("aegis-pilot", "3")
     assert pilot.companions and qual.companions and not v1.companions
     assert len({pilot.sha3, v1.sha3, qual.sha3}) == 3
     assert "companions" not in v1.document  # absent key: the v1 scope hash predates companions
@@ -185,7 +187,7 @@ def test_unsupported_language_is_planned_and_held_out_of_scope(tmp_path):
     assert w.language == "Go"
     r = elig.check(w, inv, scopes.load())
     assert r["preconditions_passed"], r["failures"]
-    assert not r["eligible"] and "out of pilot scope aegis-pilot@2" in r["verdict"] and "Go not in scope" in r["verdict"]
+    assert not r["eligible"] and "out of pilot scope aegis-pilot@3" in r["verdict"] and "Go not in scope" in r["verdict"]
     assert elig.check(w, inv, scopes.load(), override=True)["scope_overridden"]
 
 
@@ -313,7 +315,7 @@ def test_patch_touching_other_findings_is_rejected(tmp_path, aegis_home):
     bdiff, btouch = make_diff(str(base), str(bad))
     gdiff, gtouch = make_diff(str(base), str(good))
     o, port = _orch([proposal(w.id, bdiff, btouch, ["pqcrypto"]), proposal(w.id, gdiff, gtouch, ["pqcrypto"]),
-                     make_test_proposal(w.id, WRAPPER_STRONG)], attempts=2)
+                     make_test_proposal(w.id, WRAPPER_STRONG)], attempts=2, rollout="cutover")
     rec = o.run(str(base), str(tmp_path / "out"))
     (it,) = rec["items"]
     notes = [t["note"] for t in it["transitions"] if t["state"] == "RETRY"]
@@ -359,12 +361,47 @@ def test_lost_findings_unit(tmp_path):
 def _ship(tmp_path, scope=None, override=None):
     from test_remediate import WRAPPER_STRONG, good_script, make_test_proposal
     w, p = good_script("wrapper")
-    o, _ = _orch([p, make_test_proposal(w.id, WRAPPER_STRONG)], attempts=4, scope=scope, scope_override=override)
+    o, _ = _orch([p, make_test_proposal(w.id, WRAPPER_STRONG)], attempts=4, scope=scope, scope_override=override,
+                 rollout="cutover")  # cutover-shaped fixture: staged bundles are covered by Task 10 fixtures
     rec = o.run(str(FIX / "wrapper" / "before"), str(tmp_path / "out"))
     (it,) = rec["items"]
     assert it["verdict"] == "SHIP", it["transitions"]
     path = tmp_path / "out" / "tree" / ".aegis" / "attestations" / f"{w.id}.json"
     return it, json.loads(path.read_text())
+
+
+def test_run_record_policy_hash_equals_bundle_eligibility_hash(tmp_path, aegis_home):
+    """Python item (pinned to cutover: the wrapper fixture is cutover-shaped): the hash of the run record's
+    policy_definition, which the verifier recomputes, is the hash the bundle's eligibility signs."""
+    import hashlib
+    _, record = _ship(tmp_path)
+    assert record["policy_definition"]["rollout"] == "cutover"
+    assert hashlib.sha3_256(scopes.canonical_json(record["policy_definition"])).hexdigest() == \
+        record["bundle"]["eligibility"]["policy"]["sha3"]
+
+
+def test_staged_python_ship_binds_the_staged_policy_hash(tmp_path, aegis_home):
+    """End to end under the default pilot scope (staged): the wrapper fixture's staged reference answers reach SHIP,
+    and the 1.3 bundle signs the staged policy definition and a staged rollout record."""
+    pytest.importorskip("jsonschema")
+    import hashlib
+
+    from _qualify_helpers import reference_script
+    (w,) = plan(scan_path(str(FIX / "wrapper" / "before")))[0]
+    o, _ = _orch(reference_script("wrapper"), attempts=2)
+    (it,) = o.run(str(FIX / "wrapper" / "before"), str(tmp_path / "out"))["items"]
+    assert it["verdict"] == "SHIP", it["transitions"]
+    record = json.loads((tmp_path / "out" / "tree" / ".aegis" / "attestations" / f"{w.id}.json").read_text())
+    b = record["bundle"]
+    assert b["bundle_version"] == "1.3" and b["eligibility"]["scope"] == scopes.load().ref()
+    staged = policy_sha3(workitems.POLICIES[0], "Python", "staged")
+    assert staged != policy_sha3(workitems.POLICIES[0], "Python", "cutover")
+    assert b["eligibility"]["policy"]["sha3"] == staged
+    assert record["policy_definition"]["rollout"] == "staged"
+    assert hashlib.sha3_256(scopes.canonical_json(record["policy_definition"])).hexdigest() == staged
+    assert b["rollout"]["strategy"] == "staged" and b["rollout"]["helper"]["file"] == "auth/aegis_pqc_rollout.py"
+    ok, checks = _verifier().verify_bundle(record, {aegis_home["bundle"]}, policy={"require_rollout": "staged"})
+    assert ok, checks
 
 
 def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
@@ -373,11 +410,11 @@ def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     trust = {aegis_home["bundle"]}
     it, record = _ship(tmp_path)
     b = record["bundle"]
-    assert b["bundle_version"] == "1.2"
+    assert b["bundle_version"] == "1.3"
     el = b["eligibility"]
     assert [x["id"] for x in el["findings"]] == sorted(it["findings"])
     assert el["policy"] == {"id": b["subject"]["policy"], "language": "Python",
-                            "sha3": policy_sha3(workitems.POLICIES[0], "Python")}
+                            "sha3": policy_sha3(workitems.POLICIES[0], "Python", "cutover")}
     assert el["scope"] == scopes.load().ref()
     ok, checks = v.verify_bundle(record, trust)
     assert ok, checks
@@ -399,7 +436,7 @@ def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     ok, c = tampered(lambda r: r["bundle"]["eligibility"]["findings"].append(
         {"id": "F1-" + "0" * 32, "rule": "ED25519", "pattern": "PY-ED25519-001"}))
     assert not ok and c["ml_dsa_65_signature_over_bundle"] is False and c["eligibility_findings_in_inventory"] is False
-    ok, c = tampered(lambda r: r["bundle"].update(bundle_version="1.3"))
+    ok, c = tampered(lambda r: r["bundle"].update(bundle_version="1.9"))
     assert not ok and c["known_bundle_version"] is False
 
 
@@ -412,7 +449,7 @@ def test_overridden_scope_is_signed_and_rejected_by_default(tmp_path, aegis_home
     narrow = scopes.load(str(p))
     it, record = _ship(tmp_path, scope=narrow, override="partner approved auth/ for week 2")
     sc = record["bundle"]["eligibility"]["scope"]
-    assert sc == {"id": "aegis-pilot", "version": "2", "sha3": narrow.sha3, "override": True,
+    assert sc == {"id": "aegis-pilot", "version": "3", "sha3": narrow.sha3, "override": True,
                   "override_reason": "partner approved auth/ for week 2"}
     ok, c = v.verify_bundle(record, {aegis_home["bundle"]})
     assert not ok and c["scope_override"] is True and c["scope_hash_matches"] is True

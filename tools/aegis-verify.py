@@ -42,7 +42,8 @@ because the token is unsigned and could be stripped to fall back to the signer's
 Relying-party policy (bundles; checked over signed fields, all optional): --min-mutation-score F
 (killed / (total - equivalent), 0..1), --max-equivalent N, --min-mutants N (judged mutants),
 --base-commit SHA (subject.base.git_commit prefix, at least 7 hex chars). A bundle without a mutation
-gate fails any mutation policy.
+gate fails any mutation policy. --require-rollout staged|cutover|any (format 1.3 signed rollout.strategy;
+"any" needs rollout.strategy staged or cutover; a bundle older than 1.3 fails only this check).
 Exit code 0 = verified, 1 = failed, 2 = usage."""
 import base64
 import datetime
@@ -52,7 +53,7 @@ import os
 import sys
 
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
-KNOWN_VERSIONS = ("1.0", "1.1", "1.2")
+KNOWN_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
 
 
 def _h(b): return hashlib.sha3_256(b).digest()
@@ -143,6 +144,11 @@ def _policy(b, policy, checks):
         got = str(_obj(_obj(b.get("subject")).get("base")).get("git_commit") or "").lower()
         want = policy["base_commit"].lower()
         checks["policy_base_commit"] = len(want) >= 7 and got.startswith(want)
+    if policy.get("require_rollout"):
+        want, ro = policy["require_rollout"], b.get("rollout")
+        ver = b.get("bundle_version")
+        has = ver in KNOWN_VERSIONS and KNOWN_VERSIONS.index(ver) >= KNOWN_VERSIONS.index("1.3") and isinstance(ro, dict)
+        checks["policy_rollout"] = has and ro.get("strategy") in (("staged", "cutover") if want == "any" else (want,))
     return all(v is True for k, v in checks.items() if k.startswith("policy_"))
 
 
@@ -178,20 +184,20 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
         fs, st = _obj(inv).get("findings"), _obj(pl).get("steps")
         fs, st = (fs if isinstance(fs, list) else []), (st if isinstance(st, list) else [])
         leaves = [canonical_json(f) for f in fs] + [canonical_json(x) for x in st]
-        if version in ("1.1", "1.2"):
+        if version in ("1.1", "1.2", "1.3"):
             inf = run.get("inference", [])
             inf = inf if isinstance(inf, list) else []
             checks["inference_leaf_count_matches"] = len(inf) == b.get("inference_leaf_count")
             leaves += [canonical_json(i) for i in inf]
         checks["merkle_root_recomputed_matches"] = merkle_root(leaves) == b.get("merkle_root")
-    overridden = _check_eligibility(run, b, checks) if version == "1.2" else False
+    overridden = _check_eligibility(run, b, checks) if version in ("1.2", "1.3") else False
     authentic = all(v is True for v in checks.values())
     checks["verdict"] = b.get("verdict")
     if require_scope:
-        checks["required_scope_matches"] = (version == "1.2" and str(
+        checks["required_scope_matches"] = (version in ("1.2", "1.3") and str(
             _obj(_obj(b.get("eligibility")).get("scope")).get("sha3", "")).lower() == require_scope.lower())
     authentic = authentic and checks.get("required_scope_matches", True)
-    if version == "1.2":
+    if version in ("1.2", "1.3"):
         checks["scope_override"] = overridden
     policy_ok = _policy(b, policy or {}, checks)
     ok = authentic and policy_ok and (any_verdict or str(b.get("verdict", "")).startswith("SHIP")) \
@@ -795,6 +801,13 @@ def main(argv):
                 print(f"{argv[i]} must not be negative"); return 2
             if key == "base_commit" and not _is_hex(policy[key], 7, 64):
                 print("--base-commit must be 7-64 hex characters"); return 2
+            i += 2; continue
+        if argv[i] == "--require-rollout":
+            if i + 1 >= len(argv):
+                print("--require-rollout needs a value"); return 2
+            if argv[i + 1] not in ("staged", "cutover", "any"):
+                print("--require-rollout must be staged, cutover or any"); return 2
+            policy["require_rollout"] = argv[i + 1]
             i += 2; continue
         if argv[i] in ("--trust", "--classical-trust", "--tsa-trust", "--anchored-not-after", "--require-scope"):
             if i + 1 >= len(argv):

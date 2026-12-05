@@ -54,7 +54,7 @@ def main() -> int:
         for m in [m for m in list(sys.modules) if m == "aegis" or m.startswith("aegis.")]:
             del sys.modules[m]  # fresh key paths for the second signer
         other, other_fp = signed_run(h2)
-    assert good["bundle"]["verdict"] == "SHIP" and good["bundle"]["bundle_version"] == "1.2"
+    assert good["bundle"]["verdict"] == "SHIP" and good["bundle"]["bundle_version"] == "1.3"
     if os.path.isdir(OUT):
         for sub in ("good", "bad"):
             shutil.rmtree(os.path.join(OUT, sub), ignore_errors=True)

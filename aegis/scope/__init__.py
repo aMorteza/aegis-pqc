@@ -1,6 +1,6 @@
 """Versioned pilot scope (allow-list) contract.
 
-The engine loads `pilot-v2.json` by default (`pilot-v1.json` stays loadable with `--scope`, unchanged) for `aegis remediate` (and anything else that builds an Orchestrator).
+The engine loads `pilot-v3.json` by default (`pilot-v1.json` and `pilot-v2.json` stay loadable with `--scope`, unchanged) for `aegis remediate` (and anything else that builds an Orchestrator).
 Loading is strict and fails closed: unknown keys, unknown policies, patterns or evidence names, or a missing file
 are errors, never "allow everything". The scope hash is SHA3-256 over the canonical JSON of the parsed document,
 and every key is meaningful, so the scope cannot change without its signed hash changing (bundle format 1.2)."""
@@ -15,14 +15,20 @@ from dataclasses import dataclass
 from ..findings import EVIDENCE
 
 # v2: companions allowed (wire identifiers and already-hybrid code are policy preconditions now), `_vendor/` excluded.
-DEFAULT_SCOPE = os.path.join(os.path.dirname(__file__), "pilot-v2.json")
+# v3: v2 plus a per-policy rollout strategy ("staged" for the pilot policy).
+DEFAULT_SCOPE = os.path.join(os.path.dirname(__file__), "pilot-v3.json")
 PILOT_V1 = os.path.join(os.path.dirname(__file__), "pilot-v1.json")
 # Model qualification measures capability, not the pilot allow-list: every policy, language and pattern, companions on.
-QUALIFICATION_SCOPE = os.path.join(os.path.dirname(__file__), "qualification-v1.json")
+# v2 adds the staged rollout for the Ed25519 policy; v1 (cutover everywhere) stays loadable for replaying old books.
+QUALIFICATION_SCOPE = os.path.join(os.path.dirname(__file__), "qualification-v2.json")
+QUALIFICATION_SCOPE_V1 = os.path.join(os.path.dirname(__file__), "qualification-v1.json")
 _KEYS = {"scope", "version", "title", "summary", "policies", "eligibility_evidence", "exclude_paths",
          "max_files_per_item", "verification", "out_of_scope"}
 _OPTIONAL_KEYS = {"companions"}  # absent means false, so older scope files keep their hash
 _POLICY_KEYS = {"policy", "languages", "patterns"}
+_POLICY_OPTIONAL = {"rollout"}  # absent means "cutover", so v1/v2 scope files keep their hash
+ROLLOUTS = ("staged", "cutover")
+STAGED_POLICY = "ED25519 -> HYBRID-ED25519-MLDSA65"  # the only policy with a staged rollout (Python signatures)
 
 
 class ScopeError(ValueError):
@@ -54,6 +60,19 @@ class Scope:
 
     def entry(self, policy_id: str) -> dict | None:
         return next((e for e in self.document["policies"] if e["policy"] == policy_id), None)
+
+    def rollout(self, policy_id: str) -> str:
+        """Rollout strategy for a policy: "staged" or "cutover" (the default when the entry has no key)."""
+        e = self.entry(policy_id)
+        return (e or {}).get("rollout", "cutover")
+
+    def strategy(self, policy_id: str, language: str, override: str | None = None) -> str:
+        """The rollout strategy that governs one (policy, language): the Python Ed25519 signature policy
+        (STAGED_POLICY) takes the override or the scope's value; every other policy and language is always
+        "cutover", whatever the override. The single home of this rule."""
+        if language != "Python" or policy_id != STAGED_POLICY:
+            return "cutover"
+        return override or self.rollout(policy_id)
 
     def excluded(self, path: str) -> str | None:
         p = path.replace("\\", "/")
@@ -87,9 +106,13 @@ def validate(doc: dict) -> None:
     _req(isinstance(doc["policies"], list) and doc["policies"], "policies must be a non-empty list")
     seen = set()
     for e in doc["policies"]:
-        _req(isinstance(e, dict) and set(e) == _POLICY_KEYS, f"policy entry keys must be exactly {sorted(_POLICY_KEYS)}")
+        _req(isinstance(e, dict) and _POLICY_KEYS <= set(e) <= _POLICY_KEYS | _POLICY_OPTIONAL,
+             f"policy entry keys must be {sorted(_POLICY_KEYS)} plus optionally {sorted(_POLICY_OPTIONAL)}")
+        _req(e.get("rollout", "cutover") in ROLLOUTS, f"rollout must be one of {list(ROLLOUTS)}, got {e.get('rollout')!r}")
         pol = policy_by_id(e["policy"])
         _req(pol is not None, f"unknown policy {e['policy']!r}")
+        _req("rollout" not in e or e["policy"] == STAGED_POLICY,
+             f"{e['policy']}: only {STAGED_POLICY} may set a rollout strategy")
         _req(e["policy"] not in seen, f"duplicate policy {e['policy']!r}"); seen.add(e["policy"])
         _req(isinstance(e["languages"], list) and e["languages"], f"{e['policy']}: languages must be a non-empty list")
         _req(isinstance(e["patterns"], list) and e["patterns"], f"{e['policy']}: patterns must be a non-empty list")
@@ -131,7 +154,7 @@ def render_markdown(scope: Scope | None = None) -> str:
         for pid in e["patterns"]:
             p = next(x for x in pol.patterns if x.id == pid)
             deps = ", ".join(f"`{x}`" for x in ALLOWED_DEPS.get(p.language, ()))
-            out.append(f"| {pol.id} (`{policy_sha3(pol, p.language)[:16]}`) | {p.language} | `{p.id}`: {p.description} | "
+            out.append(f"| {pol.id} (`{policy_sha3(pol, p.language, sc.strategy(pol.id, p.language))[:16]}`) | {p.language} | `{p.id}`: {p.description} | "
                        f"`{p.match.replace('|', chr(92) + '|')}` | {deps} |")
     out += ["", "## Eligibility evidence", "",
             "A work item reaches a model only if it passes all of these. Otherwise the item is `HOLD` with the "

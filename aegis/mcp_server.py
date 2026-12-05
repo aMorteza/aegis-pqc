@@ -158,7 +158,13 @@ def _touches(diff: str) -> list[str]:
 # ------------------------------------------------------------------ tool implementations (plain functions, testable)
 class AegisTools:
     def __init__(self, workspace: str, sandbox: str = "docker", image: str | None = None, max_attempts: int = 4,
-                 allow_unsandboxed: bool = False):
+                 allow_unsandboxed: bool = False, rollout: str | None = None):
+        """rollout: server configuration ("staged" or "cutover"); None takes the scope's value. Tools never accept
+        it as an argument."""
+        from .scope import ROLLOUTS
+        if rollout is not None and rollout not in ROLLOUTS:
+            raise ValueError(f"rollout must be one of {list(ROLLOUTS)}")
+        self.rollout = rollout
         self.ws = Workspace(workspace)
         self.sandbox_backend, self.image = sandbox, image
         self.allow_unsandboxed = allow_unsandboxed
@@ -200,7 +206,7 @@ class AegisTools:
         items, unplanned = plan_items(inv)
         rows = []
         for w in items:
-            e = elig.check(w, inv, scope, False)
+            e = elig.check(w, inv, scope, False, scope.strategy(w.policy.id, w.language, self.rollout))
             rows.append({"work_item": w.id, "policy": w.policy.id, "language": w.language,
                          "directory": w.directory or ".", "files": list(w.files), "findings": list(w.findings),
                          "eligible": e["eligible"], "verdict": e["verdict"] or "ELIGIBLE",
@@ -233,7 +239,26 @@ class AegisTools:
                                  "secret must be rejected, so downgrade mutants are killed.",
                                  "Tests must pass on the migrated code, fail on the original, and kill every "
                                  "patch-derived mutant (equivalence, tamper rejection, classical rejection)."],
-                "attempts_used": self.budget.used(repo, w.id), "attempts_max": self.budget.max}
+                "attempts_used": self.budget.used(repo, w.id), "attempts_max": self.budget.max,
+                **self._rollout_context(repo, w)}
+
+    def _rollout_context(self, repo: str, w) -> dict:
+        """Staged items only: the rollout information and staged instructions the orchestrator gives a model
+        (PatchRequest.rollout and the staged system prompts). Cutover items get nothing extra."""
+        from types import SimpleNamespace
+        from . import rollout_helper
+        from .inference.port import SYSTEM_PROMPTS_STAGED, system_prompt
+        from .remediate.orchestrator import _helper_dir, _import_line
+        from .scanner import scan_path
+        from .scope import load as load_scope
+        if load_scope().strategy(w.policy.id, w.language, self.rollout) != "staged":
+            return {}
+        helper = os.path.join(_helper_dir(scan_path(repo), w), rollout_helper.FILENAME).replace("\\", "/")
+        helper = helper.lstrip("/")
+        info = {"strategy": "staged", "helper_path": helper, "import_line": _import_line(repo, helper)}
+        req = SimpleNamespace(rollout=info)
+        return {"rollout": info,
+                "instructions": {op: system_prompt(op, req) for op in SYSTEM_PROMPTS_STAGED}}
 
     # -- qualification and signing
     def qualify_patch(self, path: str, work_item: str, diff: str, test_files: list, rationale: str,
@@ -266,7 +291,8 @@ class AegisTools:
         port = AgentPort(str(agent)[:100] or "unknown-agent", patch, tests, pr)
         out = os.path.join(self.out_root, "runs", f"{w.id}-{attempt:02d}")
         o = Orchestrator(port, self._runner(),
-                         Budgets(patch_attempts=2, test_attempts=2), allow_unsandboxed=self.allow_unsandboxed)
+                         Budgets(patch_attempts=2, test_attempts=2), allow_unsandboxed=self.allow_unsandboxed,
+                         rollout=self.rollout)
         rec = o.run(repo, out, only={w.id})
         it = next(i for i in rec["items"] if i["id"] == w.id)
         verdict = it["verdict"] or it["state"]
@@ -317,7 +343,7 @@ class AegisTools:
             try:
                 checks["inventory_hash_matches"] = hashlib.sha3_256(canonical_json(inv)).hexdigest() == b.get("inventory_hash")
                 checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
-                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2") else ())
+                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2", "1.3") else ())
                 checks["merkle_root_matches"] = merkle_root(leaves) == b.get("merkle_root")
             except (KeyError, TypeError, ValueError):
                 checks["record_well_formed"] = False
@@ -359,7 +385,8 @@ class AegisTools:
         from .remediate import eligibility as elig
         from .scanner import scan_path
         from .scope import load as load_scope
-        e = elig.check(w, scan_path(repo), load_scope(), False)
+        scope = load_scope()
+        e = elig.check(w, scan_path(repo), scope, False, scope.strategy(w.policy.id, w.language, self.rollout))
         if not e["eligible"]:
             return e["verdict"]
         try:
@@ -479,6 +506,9 @@ def main(argv=None) -> int:
     ap.add_argument("--image", default=None, help="sandbox image (default: the engine default)")
     ap.add_argument("--max-attempts", type=int, default=4, help="patch attempts per work item across calls")
     ap.add_argument("--reset-budgets", action="store_true", help="reset attempt budgets and exit")
+    ap.add_argument("--rollout", default=None, choices=["staged", "cutover"],
+                    help="rollout strategy for Python items (default: from scope, staged in pilot-v3); server "
+                         "configuration only, never a tool argument")
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="aegis-mcp %(levelname)s %(message)s")
     if a.reset_budgets:
@@ -488,7 +518,7 @@ def main(argv=None) -> int:
     if a.sandbox == "none" and not a.allow_unsandboxed:
         print("--sandbox none needs --allow-unsandboxed (operator opt-in)", file=sys.stderr)
         return 2
-    tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed)
+    tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed, rollout=a.rollout)
     log.info("workspace %s, sandbox %s", tools.ws.root, a.sandbox)
     build_server(tools).run(a.transport)
     return 0

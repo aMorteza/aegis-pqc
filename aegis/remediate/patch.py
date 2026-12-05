@@ -23,6 +23,7 @@ import tempfile
 import tomllib
 from dataclasses import dataclass, field
 
+from .. import rollout_helper
 from .workitems import ALLOWED_DEPS, WorkItem, is_test_path
 
 FORBIDDEN_PREFIXES = (".github/", ".gitlab-ci", ".circleci/", ".git/")
@@ -45,6 +46,15 @@ class ApplyResult:
 
 def _strip(p: str) -> str:
     return p[2:] if p.startswith(("a/", "b/")) else p
+
+
+_HELPER_STEM = os.path.splitext(rollout_helper.FILENAME)[0].lower()
+
+
+def _shadows_helper(path: str) -> bool:
+    """True when any path segment's stem is the helper's name, case-insensitively: the file itself, a package
+    directory of that name (which beats the module), a .pyi stub, or any other case or extension."""
+    return any(os.path.splitext(seg)[0].lower() == _HELPER_STEM for seg in path.replace("\\", "/").split("/"))
 
 
 def diff_paths(diff: str) -> tuple[list[tuple[str, str]], list[str]]:
@@ -73,6 +83,10 @@ def check(diff: str, item: WorkItem, proposal: dict, tree: str) -> ApplyResult:
     pairs, errors = diff_paths(diff)
     paths = []
     for old, new in pairs:
+        touched = [_strip(x) for x in (old, new) if x != "/dev/null"]
+        helper = next((x for x in touched if _shadows_helper(x)), None)
+        if helper is not None:
+            errors.append(f"the rollout helper is provided by Aegis and may not be changed: {helper}"); continue
         if new == "/dev/null":
             errors.append(f"deleting files is not allowed: {_strip(old)}"); continue
         p = _strip(new)

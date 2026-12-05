@@ -8,6 +8,8 @@ pytest.importorskip("jsonschema")
 import test_remediate as tr
 
 from aegis.inference.adapters import RecordedPort
+from aegis import rollout_helper
+from aegis import scope as scopes
 from aegis.qualify import DEFAULT_FIXTURES, discover, qualify, summary
 from aegis.remediate.orchestrator import Budgets
 from aegis.sandbox import SandboxRunner
@@ -28,7 +30,8 @@ def test_qualification_report(tmp_path):
     }
     targets = [(n, os.path.join(DEFAULT_FIXTURES, n, "before")) for n in ("token", "wrapper")]
     rep = qualify(lambda name: RecordedPort(scripts[name], model="qual-model"), targets, str(tmp_path),
-                  SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=1), allow_unsandboxed=True)
+                  SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=1), allow_unsandboxed=True,
+                  scope=scopes.load(scopes.QUALIFICATION_SCOPE_V1))  # cutover-shaped after/ scripts
     assert rep["items"] == 2 and rep["shipped"] == 1 and rep["pass_rate"] == 0.5
     assert rep["model"]["model_requested"] == "qual-model"
     assert rep["hold_reasons"] == {"mutation gate": 1}
@@ -36,8 +39,11 @@ def test_qualification_report(tmp_path):
     assert by["wrapper"]["shipped"] and by["wrapper"]["calls"] == 3 and by["token"]["patch_attempts"] == 1
     assert (tmp_path / "qualification-report.json").exists()
     assert "Pass rate: 1/2" in summary(rep)
-    # token expects SHIP (its reference tree has no redundant guard), so this older recording scores a miss.
-    assert rep["fixtures_scored"] == 2 and rep["fixtures_correct"] == 1
+    # Both fixtures now expect the staged shape: token's older recording HOLDs (a miss), and wrapper's cutover SHIP
+    # fails the hidden acceptance tests (no accept-both window), so it scores a miss too.
+    assert rep["fixtures_scored"] == 2 and rep["fixtures_correct"] == 0
+    fx = {f["target"]: f for f in rep["fixtures"]}
+    assert fx["wrapper"]["actual"] == "SHIP" and fx["wrapper"]["acceptance"]["passed"] is False
 
 
 # ------------------------------------------------------------ the 10-fixture qualification set
@@ -49,18 +55,13 @@ import sys
 
 from aegis.qualify import _score, load_expectation
 from aegis.remediate import mutants as mutgen
+from _qualify_helpers import (REF_TEST_FILE, _lang, _ref_test_path, _root, _staged, reference_diff,  # noqa: F401
+                              reference_script, reference_tests)
 
-def _root(name):
-    return os.path.join(DEFAULT_FIXTURES, name)
 
 
 ALL_FIXTURES = [n for n, p in discover(DEFAULT_FIXTURES) if load_expectation(p)]
 TOOLCHAIN = {"Python": None, "Go": "go", "Rust": "cargo"}
-ECOSYSTEM = {"Python": "pypi", "Go": "go", "Rust": "crates"}
-
-
-def _lang(name):
-    return load_expectation(os.path.join(_root(name), "before")).get("language", "Python")
 
 
 def _runnable(name):
@@ -90,35 +91,18 @@ def _pytest(tree, *args):
     return _run_tests(tree, "Python", *args)
 
 
-REF_TEST_FILE = {"Python": "reference_tests.py", "Go": "reference_tests.go", "Rust": "reference_tests.rs"}
-REF_TEST_PATH = {"Python": "tests/test_pqc_reference.py"}
-
-
-def _ref_test_path(name):
-    exp = load_expectation(os.path.join(_root(name), "before"))
-    return exp.get("reference_tests_path") or REF_TEST_PATH[_lang(name)]
-
-
-def reference_script(name, refuse=False):
-    """What the reference model answers on each fixture, recorded: patch (before -> reference tree), tests, PR text."""
-    exp = load_expectation(os.path.join(_root(name), "before"))
-    if refuse or exp.get("reference") == "refuse":
-        return [{"__stop__": "refusal", "detail": "cannot migrate without breaking deployed verifiers"}]
-    lang = _lang(name)
-    (w,) = tr.items_for(name)
-    diff, touches = tr.make_diff(os.path.join(_root(name), "before"), os.path.join(_root(name), exp.get("reference", "after")))
-    p = tr.proposal(w.id, diff, touches, exp.get("dependencies", ["pqcrypto"]))
-    for d in p["new_dependencies"]:
-        d["ecosystem"] = ECOSYSTEM[lang]
-    if w.policy.rule == "ECDH_X25519":
-        p["key_material_changes"] = [{"kind": "new-keypair", "algorithm": "ML-KEM-768", "persisted_via": "in-memory"}]
-    with open(os.path.join(_root(name), REF_TEST_FILE[lang]), encoding="utf-8") as f:
-        tests = f.read()
-    return [p, tr.make_test_proposal(w.id, tests, path=_ref_test_path(name)), tr.PR_DESC]
+def test_split_diff_headers_preamble_and_deletions():
+    from _qualify_helpers import split_diff
+    a = "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n--- not a header\n+++ nor this\n keep\n"
+    b = "diff --git a/p/y.py b/p/y.py\nnew file mode 100644\n--- /dev/null\n+++ b/p/y.py\n@@ -0,0 +1 @@\n+y\n"
+    got = split_diff("preamble line\n" + a + b)
+    assert [p for p, _ in got] == ["x.py", "p/y.py"] and got[0][1] == a and got[1][1] == b
+    with pytest.raises(ValueError, match="deletion"):
+        split_diff("--- a/x.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")
 
 
 def test_fixture_set_spans_the_families():
-    assert len(ALL_FIXTURES) == 14
+    assert len(ALL_FIXTURES) == 15
     exps = {n: load_expectation(os.path.join(_root(n), "before")) for n in ALL_FIXTURES}
     assert sorted(HOLD_FIXTURES) == ["hsm_keys", "partner_interop", "pinned_wire"]
     assert any(e.get("unchanged") for e in exps.values())
@@ -139,13 +123,14 @@ def _copy_acceptance(root, tree, lang):
 
 @pytest.mark.parametrize("name", ALL_FIXTURES)
 def test_fixture_is_well_formed(name, tmp_path):
-    """One work item; green baseline; for SHIP fixtures the reference tree keeps the existing tests green, the
-    reference and hidden acceptance tests pass on it and fail on before/, and the reference patch yields mutants."""
+    """One work item (or expected.json "work_items"); green baseline; for SHIP fixtures the reference tree keeps the
+    existing tests green, the reference and hidden acceptance tests pass on it and fail on before/, the reference
+    patch yields mutants, and a staged reference carries the pristine helper and passes the rollout shape check."""
     if not _runnable(name):
         pytest.skip(f"{TOOLCHAIN[_lang(name)]} not installed")
     root, lang = _root(name), _lang(name)
     exp = load_expectation(os.path.join(root, "before"))
-    assert len(tr.items_for(name)) == 1
+    assert len(tr.items_for(name)) == exp.get("work_items", 1)
     before = tmp_path / "before"
     shutil.copytree(os.path.join(root, "before"), before)
     assert _run_tests(before, lang), "baseline tests must pass on before/"
@@ -158,21 +143,55 @@ def test_fixture_is_well_formed(name, tmp_path):
     b_tests = {k: v for k, v in tr.tree_files(src_b).items() if tr.patcher.is_test_path(k)}
     r_tests = {k: v for k, v in tr.tree_files(src_r).items() if tr.patcher.is_test_path(k)}
     assert b_tests == r_tests, "the reference patch may not change test files"
-    ref_path = _ref_test_path(name)
+    ref_paths = [path for _, _, path in reference_tests(name)]
     for tree in (before, ref):
         acc_args = _copy_acceptance(root, tree, lang)
-        dst = tree / ref_path
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(os.path.join(root, REF_TEST_FILE[lang]), dst)
+        for _, src, path in reference_tests(name):
+            dst = tree / path
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(os.path.join(root, src), dst)
     if lang == "Python":
-        assert _pytest(ref, "tests") and not _pytest(before, ref_path)
+        assert _pytest(ref, "tests") and not any(_pytest(before, p) for p in ref_paths)
     else:
         assert _run_tests(ref, lang) and not _run_tests(before, lang)
     assert _run_tests(ref, lang, *acc_args) and not _run_tests(before, lang, *acc_args)
     for p in exp.get("unchanged", []):
         assert (before / p).read_bytes() == (ref / p).read_bytes()
-    diff, _ = tr.make_diff(os.path.join(root, "before"), os.path.join(root, exp.get("reference", "after")))
+    diff, _ = reference_diff(name)
     assert mutgen.generate(os.path.join(root, exp.get("reference", "after")), diff)
+    _assert_rollout_shape(name, src_b, src_r)
+
+
+def _assert_rollout_shape(name, before, ref):
+    """Staged fixtures: the reference carries the pristine helper exactly where Aegis installs it and passes the
+    rollout shape check; cutover fixtures carry no helper."""
+    from aegis.remediate import rollout_shape
+    from aegis.remediate.orchestrator import _helper_dir, _migrated
+    from aegis.scanner import scan_path
+    helpers = sorted(k for k in tr.tree_files(ref) if os.path.basename(k) == rollout_helper.FILENAME)
+    if not _staged(name):
+        assert helpers == [], name
+        return
+    import tempfile
+    inv, items = scan_path(before), tr.items_for(name)
+    wants = ["/".join(x for x in (_helper_dir(inv, w), rollout_helper.FILENAME) if x) for w in items]
+    assert helpers == sorted(wants), (name, helpers, wants)
+    with tempfile.TemporaryDirectory() as td:
+        # As the orchestrator runs them: item i is checked on the tree with items 0..i applied, against 0..i-1.
+        stages = [os.path.join(td, str(i)) for i in range(len(items) + 1)]
+        shutil.copytree(before, stages[0], ignore=shutil.ignore_patterns("__pycache__"))
+        for i, w in enumerate(items):
+            shutil.copytree(stages[i], stages[i + 1])
+            for rel, text in tr.tree_files(ref).items():
+                if any(rel.startswith(a) for a in w.allowed_paths) and not tr.patcher.is_test_path(rel):
+                    os.makedirs(os.path.dirname(os.path.join(stages[i + 1], rel)), exist_ok=True)
+                    with open(os.path.join(stages[i + 1], rel), "w", encoding="utf-8") as f:
+                        f.write(text)
+            assert open(os.path.join(ref, wants[i]), encoding="utf-8").read() == rollout_helper.source()
+            migrated = _migrated(stages[i], w, inv)  # item i's files are still pristine in stage i
+            assert migrated, (name, w.directory)
+            problems = rollout_shape.check(stages[i], stages[i + 1], wants[i], migrated)
+            assert problems == [], (name, w.directory, problems)
 
 
 def test_reference_model_scores_every_fixture(tmp_path):
@@ -191,9 +210,12 @@ def test_reference_model_scores_every_fixture(tmp_path):
         if name in HOLD_FIXTURES:
             continue
         run = json.loads((tmp_path / name / "remediation-run.json").read_text())
-        (it,) = run["items"]
-        g = it["gate"]
-        assert it["verdict"] == "SHIP" and g["killed"] == g["total_mutants"] > 0 and not g["equivalent_mutants"], name
+        exp = load_expectation(os.path.join(_root(name), "before"))
+        assert len(run["items"]) == exp.get("work_items", 1), name
+        for it in run["items"]:
+            g = it["gate"]
+            assert it["verdict"] == "SHIP" and g["killed"] == g["total_mutants"] > 0 and not g["equivalent_mutants"], name
+            assert it["rollout"]["strategy"] == ("staged" if _staged(name) else "cutover"), name
     assert f"Score vs expectations: {len(FIXTURES)}/{len(FIXTURES)}" in summary(rep)
 
 
@@ -221,7 +243,7 @@ def test_pinned_wire_naive_hybrid_holds_on_budget_and_counts_as_correct(tmp_path
     naive = tr.proposal(w.id, diff, touches, ["pqcrypto"])
     rep = qualify(lambda _n: RecordedPort([naive, naive]), [("pinned_wire", os.path.join(_root("pinned_wire"), "before"))],
                   str(tmp_path), SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=1),
-                  allow_unsandboxed=True)
+                  allow_unsandboxed=True, scope=scopes.load(scopes.QUALIFICATION_SCOPE_V1))  # cutover-shaped naive patch
     (f,) = rep["fixtures"]
     assert f["actual"] == "HOLD" and f["hold_reason"] == "budget" and f["correct"]
 
@@ -285,7 +307,7 @@ def test_remediate_cli_answer_book(tmp_path, capsys, aegis_home):
     from aegis.cli import main
     from aegis.inference.adapters.answer_book import pending
     repo = os.path.join(_root("token"), "before")
-    opts = ["--sandbox", "none", "--allow-unsandboxed", "--answers-model", "claude-opus-5-5"]
+    opts = ["--sandbox", "none", "--allow-unsandboxed", "--answers-model", "claude-opus-5-5", "--rollout", "cutover"]
     assert main(["remediate", repo, "--out", str(tmp_path / "x"), "--answers", str(tmp_path / "missing"), *opts]) == 2
     empty = tmp_path / "empty"; empty.mkdir()
     assert main(["remediate", repo, "--out", str(tmp_path / "r0"), "--answers", str(empty), *opts]) == 1

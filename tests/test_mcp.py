@@ -18,7 +18,9 @@ from test_remediate import FIX, make_diff  # noqa: E402
 TOOLS = {"aegis_scan", "aegis_plan", "aegis_context", "aegis_qualify_patch", "aegis_verify", "aegis_explain_hold"}
 # Argument names that would let an agent weaken the pipeline. None may exist on any tool.
 FORBIDDEN = ("skip", "network", "scope", "override", "equivalent", "unsandboxed", "sandbox", "image", "budget",
-             "attempts", "trust_any", "no_verify", "gate", "mutant")
+             "attempts", "trust_any", "no_verify", "gate", "mutant", "rollout")
+# The token fixture's reference patch is cutover-shaped: runs that replay it pin the server to cutover.
+CUTOVER = {"sandbox": "none", "allow_unsandboxed": True, "rollout": "cutover"}
 
 
 @pytest.fixture
@@ -75,7 +77,7 @@ def _item(tools):
 
 
 def test_end_to_end_ship_signed_and_verifiable(ws, aegis_home):
-    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)
+    tools = AegisTools(str(ws), **CUTOVER)
     scan = call(tools, "aegis_scan", {"path": "svc"})
     assert scan["confirmed"] >= 1 and scan["sarif"].startswith(".aegis/mcp/")
     wi = _item(tools)
@@ -83,8 +85,9 @@ def test_end_to_end_ship_signed_and_verifiable(ws, aegis_home):
     assert ctx["files"] and ctx["patch_schema"]["required"] and ctx["attempts_used"] == 0
     # What a correct agent submits: the fixture's reference patch and reference tests (as in the qualification replay).
     exp = json.loads(open(os.path.join(FIX, "token", "expected.json")).read())
-    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", exp.get("reference", "after")))
-    tests = open(os.path.join(FIX, "token", "reference_tests.py")).read()
+    # Cutover server setting: the fixture's cutover answer (after_clean/ + its tests), not the staged reference.
+    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", "after_clean"))
+    tests = open(os.path.join(FIX, "token", "reference_tests_cutover.py")).read()
     res = call(tools, "aegis_qualify_patch", {
         "path": "svc", "work_item": wi, "diff": diff, "rationale": "hybrid Ed25519 + ML-DSA-65",
         "test_files": [{"path": exp.get("reference_tests_path", "tests/test_pqc_reference.py"), "content": tests}],
@@ -152,8 +155,9 @@ def _git_repo(root):
 
 def _reference(wi):
     exp = json.loads(open(os.path.join(FIX, "token", "expected.json")).read())
-    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", exp.get("reference", "after")))
-    tests = open(os.path.join(FIX, "token", "reference_tests.py")).read()
+    # Cutover server setting: the fixture's cutover answer (after_clean/ + its tests), not the staged reference.
+    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", "after_clean"))
+    tests = open(os.path.join(FIX, "token", "reference_tests_cutover.py")).read()
     return {"path": ".", "work_item": wi, "diff": diff, "rationale": "hybrid",
             "test_files": [{"path": exp.get("reference_tests_path", "tests/test_pqc_reference.py"), "content": tests}],
             "new_dependencies": [{"ecosystem": "pypi", "name": "pqcrypto", "version": "1.0.0"}]}
@@ -166,7 +170,7 @@ def test_workspace_is_the_repo_runs_do_not_leak_into_later_scans(tmp_path, aegis
     subprocess.run(["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "ign"],
                    check=True)
     Budget(4).reset()
-    tools = AegisTools(str(root), sandbox="none", allow_unsandboxed=True)
+    tools = AegisTools(str(root), **CUTOVER)
     before_plan = call(tools, "aegis_plan", {"path": "."})["work_items"]
     before_scan = call(tools, "aegis_scan", {"path": "."})["finding_count"]
     wi = [w for w in before_plan if w["eligible"]][0]["work_item"]
@@ -199,7 +203,7 @@ def test_default_docker_runner_has_a_concrete_image(ws):
 
 
 def test_verify_recomputes_hashes_from_the_record(ws, aegis_home):
-    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)
+    tools = AegisTools(str(ws), **CUTOVER)
     wi = _item(tools)
     args = _reference(wi); args["path"] = "svc"
     res = call(tools, "aegis_qualify_patch", args)
@@ -248,3 +252,61 @@ def test_stdio_tool_calls_keep_stdout_pure_json_rpc(tmp_path, aegis_home):
         assert res["verdict"] in ("SHIP",) or res["verdict"].startswith("HOLD"), res
     finally:
         p.kill(); p.wait(timeout=10)
+
+
+@pytest.mark.parametrize("rollout", ["cutover", "staged"])
+def test_server_rollout_setting_reaches_the_orchestrator(ws, monkeypatch, rollout):
+    """The rollout strategy is server configuration: it reaches every Orchestrator the server builds."""
+    from aegis.remediate.orchestrator import Orchestrator
+    seen, init = [], Orchestrator.__init__
+
+    def spy(self, *a, **k):
+        init(self, *a, **k)
+        seen.append(self.rollout)
+    monkeypatch.setattr(Orchestrator, "__init__", spy)
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout=rollout)
+    args = _reference(_item(tools)); args["path"] = "svc"
+    call(tools, "aegis_qualify_patch", args)
+    assert seen == [rollout]
+
+
+def test_server_rollout_setting_is_validated():
+    from aegis.mcp_server import main
+    with pytest.raises(ValueError, match="rollout must be one of"):
+        AegisTools(".", rollout="hybrid")
+    with pytest.raises(SystemExit):
+        main(["--rollout", "hybrid"])
+
+
+def test_mcp_task_includes_rollout(ws):
+    """Staged items hand the agent PatchRequest.rollout and the staged instructions; cutover items are unchanged."""
+    from aegis.inference.port import SYSTEM_PROMPTS_STAGED
+    st = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout="staged")
+    ctx = call(st, "aegis_context", {"path": "svc", "work_item": _item(st)})
+    r = ctx["rollout"]
+    assert r["strategy"] == "staged" and r["helper_path"].endswith("aegis_pqc_rollout.py") and "rollout" in r["import_line"]
+    assert ctx["instructions"] == SYSTEM_PROMPTS_STAGED
+    assert not os.path.exists(ws / "svc" / r["helper_path"])  # describing the helper installs nothing
+    cu = AegisTools(str(ws), **CUTOVER)
+    ctx = call(cu, "aegis_context", {"path": "svc", "work_item": _item(cu)})
+    assert "rollout" not in ctx and "instructions" not in ctx
+
+
+def test_mcp_tool_args_cannot_select_cutover(ws):
+    for t in list_tools(AegisTools(str(ws), sandbox="none", allow_unsandboxed=True)):
+        assert "rollout" not in json.dumps(t.input_schema)
+    st = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout="staged")
+    wi = _item(st)
+    try:
+        ctx = call(st, "aegis_context", {"path": "svc", "work_item": wi, "rollout": "cutover"})
+    except Exception:
+        return  # rejected as an unknown argument
+    assert ctx.get("rollout", {}).get("strategy") == "staged" or "error" in ctx
+
+
+def test_mcp_staged_patch_bypassing_the_helper_holds(ws):
+    """An agent's cutover-shaped patch on a staged server hits the same rollout shape check as a model's."""
+    tools = AegisTools(str(ws), sandbox="none", allow_unsandboxed=True, rollout="staged")
+    args = _reference(_item(tools)); args["path"] = "svc"
+    res = call(tools, "aegis_qualify_patch", args)
+    assert res["verdict"] != "SHIP" and "rollout shape:" in res["verdict"], res

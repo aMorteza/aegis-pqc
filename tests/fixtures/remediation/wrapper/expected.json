@@ -1,2 +1,2 @@
-{"family": "ED25519 multi-file wrapper with key store", "difficulty": "medium", "outcome": "SHIP",
- "why": "Original week-2 fixture: the ML-DSA-65 key must be persisted in the same KeyStore as the Ed25519 key."}
+{"family": "ED25519 multi-file wrapper with key store", "difficulty": "medium", "outcome": "SHIP", "reference": "after_staged",
+ "why": "Original week-2 fixture: the ML-DSA-65 key must be persisted in the same KeyStore as the Ed25519 key (created there on first need). The reference is after_staged/; after/ (cutover) stays for legacy cutover tests."}

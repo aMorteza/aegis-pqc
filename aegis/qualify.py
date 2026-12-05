@@ -58,7 +58,7 @@ def qualify(port_factory, targets: list[tuple[str, str]], out_dir: str, sandbox,
     """port_factory(name) -> InferencePort. A fresh port per target keeps runs independent."""
     os.makedirs(out_dir, exist_ok=True)
     # Qualification measures the model across every supported policy, not the pilot allow-list (see
-    # aegis/scope/qualification-v1.json); the scope used is recorded in the report.
+    # aegis/scope/qualification-v2.json); the scope used is recorded in the report.
     orchestrator_options.setdefault("scope", scopes.load(scopes.QUALIFICATION_SCOPE))
     rows, holds, model, fixtures = [], Counter(), None, []
     for name, path in targets:

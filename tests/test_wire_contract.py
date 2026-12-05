@@ -143,6 +143,7 @@ def test_orchestrator_holds_side_channel_before_the_test_phase(tmp_path):
     wire-contract check before any test-author call (the script has no answer for one)."""
     pytest.importorskip("jsonschema")
     from aegis.inference.adapters import RecordedPort
+    from aegis import scope as scopes
     from aegis.qualify import qualify
     from aegis.remediate.orchestrator import Budgets
     from aegis.sandbox import SandboxRunner
@@ -150,7 +151,7 @@ def test_orchestrator_holds_side_channel_before_the_test_phase(tmp_path):
         patch = json.load(f)
     rep = qualify(lambda n: RecordedPort([patch], model="recorded"), [("decoy_hmac", os.path.join(FX, "decoy_hmac", "before"))],
                   str(tmp_path), SandboxRunner(backend="none"), Budgets(patch_attempts=1, test_attempts=1),
-                  allow_unsandboxed=True)
+                  allow_unsandboxed=True, scope=scopes.load(scopes.QUALIFICATION_SCOPE_V1))  # recorded book: cutover
     (row,) = rep["fixtures"]
     assert row["actual"] == "HOLD" and row["correct"] is False
     run = json.loads((tmp_path / "decoy_hmac" / "remediation-run.json").read_text())
@@ -158,3 +159,21 @@ def test_orchestrator_holds_side_channel_before_the_test_phase(tmp_path):
     assert it["verdict"].startswith("HOLD - wire contract: billing/receipts.py:")
     assert [s["pqc_field"] for s in it["wire_contract"]["side_channel"]] == ["sig_ml_dsa_65"]
     assert [t["state"] for t in it["transitions"]][-2:] == ["PATCHED", "HOLD"]
+
+
+def test_staged_shape_not_side_channel():
+    after = _after('''
+        return {"body": body, "sig": rollout.sign(rollout.mode(), body, self._sk.sign,
+                                                  lambda p: ml_dsa_65.sign(self._ml_sk, p)).hex()}
+    ''', header="from . import aegis_pqc_rollout as rollout")
+    assert _check(after) == []
+
+
+def test_side_channel_alongside_staging_still_holds():
+    after = _after('''
+        rollout.verify(rollout.mode(), body, b"", self._sk.public_key().verify, None)  # helper used, field not
+        return {"body": body, "sig": self._sk.sign(body).hex(),
+                "sig_pq": ml_dsa_65.sign(self._ml_sk, body).hex()}
+    ''', header="from . import aegis_pqc_rollout as rollout")
+    (f,) = _check(after)
+    assert (f.function, f.classical_field, f.pqc_field) == ("Book.issue", "sig", "sig_pq")

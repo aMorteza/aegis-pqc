@@ -1,2 +1,2 @@
-{"family": "ED25519 single-file token service", "difficulty": "easy", "outcome": "SHIP", "reference": "after_clean",
- "why": "Original week-2 fixture. The reference uses a guard-free layout; the older after/ tree keeps a redundant length guard on purpose (test_remediate uses it to exercise equivalent-mutant review)."}
+{"family": "ED25519 single-file token service", "difficulty": "easy", "outcome": "SHIP", "reference": "after_staged",
+ "why": "Original week-2 fixture. The reference (after_staged/) is the staged PY-ED25519-001 template output, checked with reference_tests.py. The cutover trees stay for legacy cutover tests: after_clean/ (guard-free, with reference_tests_cutover.py) and after/, which keeps a redundant length guard on purpose (test_remediate uses it to exercise equivalent-mutant review)."}
