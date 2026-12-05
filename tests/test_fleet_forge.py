@@ -4,7 +4,7 @@ import subprocess
 import pytest
 
 from aegis.fleet import forge as forge_mod
-from aegis.fleet.forge import FakeForge, GhCliForge
+from aegis.fleet.forge import FakeForge, ForgeConflict, ForgeError, GhCliForge
 
 BR = "aegis/svc-a/pqc-staged"
 
@@ -44,11 +44,12 @@ def test_fake_push_reaches_bare_repo_and_is_repeatable(tmp_path, repo):
     bare, co = repo
     f = FakeForge(str(tmp_path / "forge"))
     (co / "b.txt").write_text("new\n")
-    f.push_branch(str(co), BR, "msg")
+    sha = f.push_branch(str(co), BR, "msg", ["b.txt"], None)
+    assert sha == _git("rev-parse", BR, cwd=bare).strip()
     assert BR in _git("branch", "--list", cwd=bare)
     assert "b.txt" in _git("ls-tree", "-r", "--name-only", BR, cwd=bare)
     (co / "b.txt").write_text("newer\n")
-    f.push_branch(str(co), BR, "msg2")
+    f.push_branch(str(co), BR, "msg2", ["b.txt"], sha)
     assert _git("show", f"{BR}:b.txt", cwd=bare) == "newer\n"
 
 
@@ -56,7 +57,7 @@ def test_fake_push_reaches_bare_repo_and_is_repeatable(tmp_path, repo):
                                  "--upload-pack=x", "aegis/A/pqc-staged", "aegis/a/pqc-mode-evil"])
 def test_bad_branch_refused(tmp_path, bad):
     with pytest.raises(ValueError):
-        FakeForge(str(tmp_path)).push_branch(str(tmp_path), bad, "m")
+        FakeForge(str(tmp_path)).push_branch(str(tmp_path), bad, "m", [], None)
     with pytest.raises(ValueError):
         GhCliForge().find_pr("o/r", bad)
 
@@ -79,3 +80,73 @@ def test_gh_calls_are_argument_lists(monkeypatch):
     create = calls[1][0]
     assert "--body-file" in create and "B" not in create
     assert calls[0][0][:3] == ["gh", "pr", "list"] and "--head" in calls[0][0]
+
+
+def test_reviewer_commit_survives_stale_lease(tmp_path, repo):
+    bare, co = repo
+    f = FakeForge(str(tmp_path / "forge"))
+    (co / "b.txt").write_text("1\n")
+    sha1 = f.push_branch(str(co), BR, "m", ["b.txt"], None)
+    rv = tmp_path / "rv"
+    _git("clone", "-b", BR, str(bare), str(rv), cwd=tmp_path)
+    for k, v in (("user.name", "R"), ("user.email", "r@example.com"), ("commit.gpgsign", "false")):
+        _git("config", k, v, cwd=rv)
+    (rv / "r.txt").write_text("review\n")
+    _git("add", "-A", cwd=rv)
+    _git("commit", "-m", "review", cwd=rv)
+    _git("push", "origin", BR, cwd=rv)
+    reviewer_sha = _git("rev-parse", "HEAD", cwd=rv).strip()
+    (co / "b.txt").write_text("2\n")
+    with pytest.raises(ForgeConflict):
+        f.push_branch(str(co), BR, "m2", ["b.txt"], sha1)
+    assert _git("rev-parse", BR, cwd=bare).strip() == reviewer_sha
+    with pytest.raises(ForgeConflict):  # branch exists remotely but caller expects none
+        f.push_branch(str(co), BR, "m3", ["b.txt"], None)
+
+
+def test_only_listed_paths_committed_and_hooks_not_run(tmp_path, repo):
+    bare, co = repo
+    hook = co / ".git" / "hooks" / "pre-commit"
+    hook.write_text(f"#!/bin/sh\ntouch {tmp_path}/hook-ran\nexit 1\n")
+    hook.chmod(0o755)
+    (co / "ok.txt").write_text("ok\n")
+    (co / "secret.key").write_text("s3cret\n")
+    FakeForge(str(tmp_path / "forge")).push_branch(str(co), BR, "m", ["ok.txt"], None)
+    files = _git("ls-tree", "-r", "--name-only", BR, cwd=bare)
+    assert "ok.txt" in files and "secret.key" not in files
+    assert not (tmp_path / "hook-ran").exists()
+
+
+def test_bad_paths_refused(tmp_path, repo):
+    bare, co = repo
+    f = FakeForge(str(tmp_path / "forge"))
+    (tmp_path / "outside.txt").write_text("x")
+    (co / "ln").symlink_to(tmp_path / "outside.txt")
+    for bad in ["../outside.txt", "/etc/passwd", "ln", "--all"]:
+        with pytest.raises(ValueError):
+            f.push_branch(str(co), BR, "m", [bad], None)
+
+
+def _gh(monkeypatch, out):
+    monkeypatch.setattr(forge_mod.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, ""))
+
+
+def test_find_pr_drops_cross_repo_and_rejects_ambiguity(monkeypatch):
+    one = {"url": "https://x/1", "state": "OPEN", "isCrossRepository": False, "headRepositoryOwner": {"login": "o"}}
+    fork = {"url": "https://x/2", "state": "OPEN", "isCrossRepository": True, "headRepositoryOwner": {"login": "evil"}}
+    _gh(monkeypatch, json.dumps([fork, one]))
+    assert GhCliForge().find_pr("o/r", BR) == {"url": "https://x/1", "state": "open"}
+    _gh(monkeypatch, json.dumps([fork]))
+    assert GhCliForge().find_pr("o/r", BR) is None
+    _gh(monkeypatch, json.dumps([one, dict(one, url="https://x/3")]))
+    with pytest.raises(ForgeError):
+        GhCliForge().find_pr("o/r", BR)
+
+
+def test_create_pr_empty_output_and_pr_state_url(monkeypatch):
+    _gh(monkeypatch, "\n")
+    with pytest.raises(ForgeError):
+        GhCliForge().create_pr("o/r", BR, "main", "T", "B")
+    with pytest.raises(ValueError):
+        GhCliForge().pr_state("--repo=evil")

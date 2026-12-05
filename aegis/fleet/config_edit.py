@@ -34,7 +34,7 @@ def _scalar_value(raw: str) -> str | None:
 def _edit_env(lines: list[str], key: str, value: str) -> list[str] | None:
     if not _ENV_KEY.match(key):
         return None
-    pat = re.compile(r"^(?P<head>\s*(?:export\s+)?" + re.escape(key) + r"=)(?P<val>.*)$")
+    pat = re.compile(r"^(?P<head>\s*(?:export\s+)?" + re.escape(key) + r"=)(?P<val>.*?)(?P<tail>[ \t]+#.*)?$")
     hits = [(i, pat.match(_split_eol(ln)[0])) for i, ln in enumerate(lines)]
     hits = [(i, m) for i, m in hits if m]
     if len(hits) != 1:
@@ -42,7 +42,7 @@ def _edit_env(lines: list[str], key: str, value: str) -> list[str] | None:
     i, m = hits[0]
     eol = _split_eol(lines[i])[1]
     out = list(lines)
-    out[i] = m.group("head") + value + eol
+    out[i] = m.group("head") + value + (m.group("tail") or "") + eol
     return out
 
 
@@ -55,22 +55,29 @@ def _edit_toml(lines: list[str], dotted: str, value: str) -> list[str] | None:
     kv = re.compile(r"^(?P<head>\s*" + re.escape(key) + r"\s*=\s*)(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^#\n]*?)" + _COMMENT_END + r"$")
     current = ""
     hits: list[tuple[int, re.Match]] = []
-    in_multiline = False
+    delim: str | None = None  # open multi-line string delimiter carried across lines
     for i, ln in enumerate(lines):
         body = _split_eol(ln)[0]
-        if in_multiline:
-            if '"""' in body or "'''" in body:
-                in_multiline = False
-            continue
-        if body.count('"""') % 2 == 1 or body.count("'''") % 2 == 1:
-            in_multiline = True
+        was_open = delim is not None
+        # advance multi-line string state over this line
+        pos = 0
+        while pos < len(body):
+            if delim is None:
+                cands = [(body.find(d, pos), d) for d in ('"""', "'''") if body.find(d, pos) >= 0]
+                if not cands:
+                    break
+                at, d = min(cands)
+                delim, pos = d, at + 3
+            else:
+                at = body.find(delim, pos)
+                if at < 0:
+                    break
+                delim, pos = None, at + 3
+        if was_open:
             continue
         h = header.match(body)
         if h:
-            if h.group(1) == "[[":
-                current = "\0array:" + h.group(2)
-            else:
-                current = h.group(2)
+            current = ("\0array:" if h.group(1) == "[[" else "") + h.group(2)
             continue
         if current == table:
             m = kv.match(body)
@@ -119,16 +126,21 @@ def _edit_yaml(lines: list[str], dotted: str, value: str) -> list[str] | None:
         if len(matches) != 1:
             return None
         j = matches[0]
+        m = pat.match(bodies[j])
+        rest = m.group("rest") if m.group("head") else ""
         if last:
-            m = pat.match(bodies[j])
-            rest = m.group("rest") if m.group("head") else ""
-            cm = re.match(r"^(?P<val>\"[^\"\n]*\"|'[^'\n]*'|(?:[^#\s]|\s(?!#))*?)" + _COMMENT_END + r"$", rest)
+            cm = re.match(r"^(?P<val>\"[^\"\n]*\"|'[^'\n]*'|(?:[^#\s\"']|\s(?!#))(?:[^#]|(?<!\s)#)*?)" + _COMMENT_END + r"$", rest)
             if not cm or _scalar_value(cm.group("val")) is None:
                 return None
+            nxt = next((k for k in range(j + 1, len(lines)) if significant(bodies[k])), None)
+            if nxt is not None and indent(bodies[nxt]) > child_indent:
+                return None  # multi-line scalar continuation
             out = list(lines)
             eol = _split_eol(lines[j])[1]
             out[j] = f'{m.group("head")}"{value}"{cm.group("tail")}{eol}'
             return out
+        if rest.strip() and not rest.strip().startswith("#"):
+            return None  # parent must be a bare mapping key
         # descend: block of j = following lines more indented than child_indent
         k = j + 1
         while k < end and (not significant(bodies[k]) or indent(bodies[k]) > child_indent):
@@ -162,7 +174,7 @@ def set_key(path: str, dotted_key: str, value: str) -> bool:
     if not isinstance(value, str) or _has_bad_chars(value) or not dotted_key:
         return False
     real = os.path.realpath(path)
-    if not os.path.isfile(real):
+    if real != os.path.abspath(path) or os.path.islink(path) or not os.path.isfile(real):
         return False
     name = os.path.basename(real).lower()
     ext = os.path.splitext(name)[1]

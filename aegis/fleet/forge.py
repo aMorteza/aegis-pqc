@@ -24,9 +24,14 @@ class ForgeError(RuntimeError):
     pass
 
 
+class ForgeConflict(ForgeError):
+    """The remote branch moved since the caller last saw it; nothing was pushed."""
+
+
 class ForgeClient(Protocol):
     def find_pr(self, repo: str, branch: str) -> dict | None: ...
-    def push_branch(self, checkout: str, branch: str, message: str) -> None: ...
+    def push_branch(self, checkout: str, branch: str, message: str, paths: list[str],
+                    expected_remote_sha: str | None) -> str: ...
     def create_pr(self, repo: str, branch: str, base: str, title: str, body: str) -> str: ...
     def pr_state(self, url: str) -> str: ...
 
@@ -47,33 +52,72 @@ def _run(argv: list[str], cwd: str | None = None) -> str:
     return p.stdout
 
 
-def _git_push_branch(checkout: str, branch: str, message: str) -> None:
-    """Create/reset `branch` at the checkout's HEAD, commit all changes, force-with-lease push to origin."""
+# Never execute repository-controlled code (hooks, fsmonitor) while handling an untrusted checkout.
+_GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+
+
+def _validate_paths(checkout: str, paths: list[str]) -> list[str]:
+    root = os.path.realpath(checkout)
+    out = []
+    for rel in paths:
+        if not isinstance(rel, str) or not rel or rel.startswith(("-", "/")) or "\0" in rel:
+            raise ValueError(f"bad path: {rel!r}")
+        full = os.path.join(root, rel)
+        if os.path.commonpath([root, os.path.abspath(full)]) != root or os.path.abspath(full) == root:
+            raise ValueError(f"path escapes checkout: {rel!r}")
+        if os.path.islink(full) or os.path.realpath(full) != os.path.abspath(full):
+            raise ValueError(f"symlink path refused: {rel!r}")
+        if os.path.isdir(full):
+            for dp, dns, fns in os.walk(full):
+                if any(os.path.islink(os.path.join(dp, n)) for n in dns + fns):
+                    raise ValueError(f"symlink inside directory refused: {rel!r}")
+        out.append(rel)
+    return out
+
+
+def _git_push_branch(checkout: str, branch: str, message: str, paths: list[str],
+                     expected_remote_sha: str | None) -> str:
+    """Create/reset `branch` at HEAD, commit only `paths`, lease-push to origin; return the pushed commit sha."""
     validate_branch(branch)
-    git = ["git", "-C", checkout]
+    if expected_remote_sha and not re.fullmatch(r"[0-9a-f]{40,64}", expected_remote_sha):
+        raise ValueError("bad expected_remote_sha")
+    paths = _validate_paths(checkout, paths)
+    git = ["git", "-C", checkout] + _GIT_SAFE
     _run(git + ["switch", "-C", branch])
-    _run(git + ["add", "-A"])
+    if paths:
+        _run(git + ["add", "--"] + paths)
     staged = subprocess.run(git + ["diff", "--cached", "--quiet"], shell=False, check=False,
                             capture_output=True, timeout=TIMEOUT)
     if staged.returncode == 1:
-        _run(git + ["commit", "-m", message])
+        _run(git + ["commit", "--no-verify", "-m", message])
     elif staged.returncode != 0:
         raise ForgeError("git diff failed")
-    _run(git + ["push", "--force-with-lease", "origin", f"refs/heads/{branch}:refs/heads/{branch}"])
+    sha = _run(git + ["rev-parse", "HEAD"]).strip()
+    lease = f"--force-with-lease=refs/heads/{branch}:{expected_remote_sha or ''}"
+    try:
+        _run(git + ["push", "--no-verify", lease, "origin", f"refs/heads/{branch}:refs/heads/{branch}"])
+    except ForgeError as e:
+        if "stale info" in str(e) or "rejected" in str(e):
+            raise ForgeConflict(f"remote branch {branch} moved; nothing pushed") from e
+        raise
+    return sha
 
 
 class GhCliForge:
     def find_pr(self, repo: str, branch: str) -> dict | None:
         validate_branch(branch)
         out = _run(["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "open",
-                    "--json", "url,state"])
-        items = json.loads(out or "[]")
+                    "--json", "url,state,isCrossRepository,headRepositoryOwner"])
+        items = [i for i in json.loads(out or "[]") if not i.get("isCrossRepository")]
+        if len(items) > 1:
+            raise ForgeError(f"ambiguous: {len(items)} open pull requests for {branch}")
         if not items:
             return None
         return {"url": items[0]["url"], "state": str(items[0]["state"]).lower()}
 
-    def push_branch(self, checkout: str, branch: str, message: str) -> None:
-        _git_push_branch(checkout, branch, message)
+    def push_branch(self, checkout: str, branch: str, message: str, paths: list[str],
+                    expected_remote_sha: str | None) -> str:
+        return _git_push_branch(checkout, branch, message, paths, expected_remote_sha)
 
     def create_pr(self, repo: str, branch: str, base: str, title: str, body: str) -> str:
         validate_branch(branch)
@@ -89,10 +133,14 @@ class GhCliForge:
         finally:
             os.unlink(tmp)
         lines = out.strip().splitlines()
-        return lines[-1].strip() if lines else ""
+        if not lines or not lines[-1].strip().startswith("https://"):
+            raise ForgeError("gh pr create returned no pull request URL")
+        return lines[-1].strip()
 
     def pr_state(self, url: str) -> str:
-        out = _run(["gh", "pr", "view", url, "--json", "state"])
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValueError("pull request url must be https://")
+        out = _run(["gh", "pr", "view", "--json", "state", "--", url])
         return str(json.loads(out)["state"]).lower()
 
 
@@ -109,8 +157,8 @@ class FakeForge:
             return json.load(f)
 
     def _save(self, prs: list[dict]) -> None:
-        tmp = self._path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        fd, tmp = tempfile.mkstemp(dir=self.root, prefix=".prs-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(prs, f, indent=2)
         os.replace(tmp, self._path)
 
@@ -121,8 +169,9 @@ class FakeForge:
                 return {"url": p["url"], "state": p["state"]}
         return None
 
-    def push_branch(self, checkout: str, branch: str, message: str) -> None:
-        _git_push_branch(checkout, branch, message)
+    def push_branch(self, checkout: str, branch: str, message: str, paths: list[str],
+                    expected_remote_sha: str | None) -> str:
+        return _git_push_branch(checkout, branch, message, paths, expected_remote_sha)
 
     def create_pr(self, repo: str, branch: str, base: str, title: str, body: str) -> str:
         validate_branch(branch)

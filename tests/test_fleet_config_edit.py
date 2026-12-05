@@ -70,3 +70,35 @@ def test_unsupported_ext_and_mode_preserved(tmp_path):
     assert set_key(p, "k", "b")
     assert open(p).read() == 'k = "b"'
     assert stat.S_IMODE(os.stat(p).st_mode) == 0o640
+
+
+def test_yaml_block_scalar_and_parent_remainder(tmp_path):
+    for t in ("a: |\n  mode: x\n", "a: foo\n  mode: x\n", "a:\n  mode: |\n    x\n",
+              'a:\n  mode: "x\n    y"\n', "a:\n  mode: x\n    y\n"):
+        p = w(tmp_path, "c.yaml", t)
+        assert not set_key(p, "a.mode", "z"), t
+        assert open(p).read() == t
+
+
+def test_toml_multiline_delimiters(tmp_path):
+    t = 'doc = """\nx \'\'\'\n[pqc]\nmode = "fake"\n"""\n[pqc]\nmode = "real"\n'
+    p = w(tmp_path, "c.toml", t)
+    assert set_key(p, "pqc.mode", "z")
+    assert open(p).read() == t.replace('"real"', '"z"')
+
+
+def test_symlinks_refused(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "c.json").write_text('{"a": "x"}\n')
+    (tmp_path / "lnk").symlink_to(real)
+    (tmp_path / "f.json").symlink_to(real / "c.json")
+    assert not set_key(str(tmp_path / "lnk" / "c.json"), "a", "z")
+    assert not set_key(str(tmp_path / "f.json"), "a", "z")
+    assert json.loads((real / "c.json").read_text()) == {"a": "x"}
+
+
+def test_env_inline_comment_kept(tmp_path):
+    p = w(tmp_path, ".env", "A=1 # why\n")
+    assert set_key(p, "A", "2")
+    assert open(p).read() == "A=2 # why\n"
