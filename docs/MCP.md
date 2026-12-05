@@ -36,7 +36,7 @@ Remediation runs tests in the Docker sandbox, so Docker must be available. The s
 | `aegis_plan(path)` | Work items and their eligibility under the pilot scope, attempts used, and why other findings are not planned |
 | `aegis_context(path, work_item)` | The task, files, allowed paths and dependencies, a seed example, the patch and tests JSON schemas, and the requirements the gate enforces |
 | `aegis_qualify_patch(path, work_item, diff, test_files, rationale, ...)` | Applies the agent's unified diff with the guarded applier, runs the existing and new tests in the sandbox and the mutation gate, and signs. Returns SHIP with the attestation path, or HOLD with deterministic feedback to revise |
-| `aegis_verify(record, trusted)` | Verifies a signed record or bundle against pinned signer fingerprints (required): the signature and pin, plus the inventory, plan and Merkle hashes recomputed from a run record. Eligibility and policy flags: the standalone `tools/aegis-verify.py` |
+| `aegis_verify(record, trusted, max_baseline_failures=0)` | Verifies a signed record or bundle against pinned signer fingerprints (required): the signature and pin, plus the inventory, plan and Merkle hashes recomputed from a run record. A format 1.4 bundle (tests that already failed before the patch, tolerated and signed) fails unless `max_baseline_failures` is at least their count; the default 0 rejects it. Eligibility and other policy flags: the standalone `tools/aegis-verify.py` |
 | `aegis_explain_hold(verdict)` | What a HOLD verdict means and what to do |
 
 A typical loop: `aegis_scan` → `aegis_plan` → `aegis_context` → write the diff and tests → `aegis_qualify_patch` → on

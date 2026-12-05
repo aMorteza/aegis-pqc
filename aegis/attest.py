@@ -89,6 +89,28 @@ def baseline_failures(known) -> dict | None:
     return {"count": len(tests), "tests": tests, "sha3": hashlib.sha3_256(canonical_json(tests)).hexdigest()}
 
 
+def baseline_failures_rejection(bundle, max_baseline_failures: int = 0) -> str | None:
+    """The one relying-party decision on tolerated baseline failures, shared by every Aegis verifier path
+    (`verify-bundle`, `verify-dsse`, MCP `aegis_verify`): None when accepted, else why not. A format 1.4 bundle is
+    rejected unless its signed baseline_failures list is well formed and its count is at most
+    max_baseline_failures (default 0: the relying party must opt in). Older bundles count as 0."""
+    if type(max_baseline_failures) is not int or max_baseline_failures < 0:
+        raise ValueError("max_baseline_failures must be a non-negative integer")
+    if not isinstance(bundle, dict) or bundle.get("bundle_version") != BUNDLE_VERSION_BASELINE:
+        return None
+    bf = bundle.get("baseline_failures")
+    tests = bf.get("tests") if isinstance(bf, dict) else None
+    count = bf.get("count") if isinstance(bf, dict) else None
+    if not (isinstance(tests, list) and all(isinstance(t, str) for t in tests) and tests == sorted(set(tests))
+            and type(count) is int and count == len(tests) > 0
+            and bf.get("sha3") == hashlib.sha3_256(canonical_json(tests)).hexdigest()):
+        return "bundle format 1.4 has a malformed baseline_failures field"
+    if count > max_baseline_failures:
+        return (f"bundle format 1.4: {count} test(s) already failed before the patch and were tolerated; accept "
+                f"only with --max-baseline-failures {count} or more (max_baseline_failures={max_baseline_failures})")
+    return None
+
+
 def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, eligibility=None, rollout=None,
            baseline_failures=None):
     """Build and sign a bundle. mutation_result=None means no migration ran

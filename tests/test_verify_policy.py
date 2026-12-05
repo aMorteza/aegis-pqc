@@ -104,11 +104,8 @@ def test_rollout_not_evaluated_without_flag():
     assert _verifier()._policy(_rollout_bundle("1.2", None), {}, checks) and checks == {}
 
 
-@pytest.mark.parametrize("flag", ["cutover", "any", "staged"])
-def test_require_rollout_cli(tmp_path, flag):  # the example records the qualification scope's strategy (staged)
-    strategy = json.loads(GOOD.read_text())["bundle"]["rollout"]["strategy"]
-    assert strategy in ("staged", "cutover")
-    passes = flag in (strategy, "any")
+@pytest.mark.parametrize("flag, passes", [("cutover", True), ("any", True), ("staged", False)])
+def test_require_rollout_cli(tmp_path, flag, passes):  # the example bundle records cutover
     code, checks, _ = _run(tmp_path, GOOD, "--trust", FP, "--require-rollout", flag)
     assert checks["policy_rollout"] is passes and (code == 0) is passes
 
@@ -128,7 +125,9 @@ def test_12_bundle_still_verifies_without_flag(tmp_path):
 
 
 # ---- format 1.4: tests already failing before the patch (opt-in on both sides)
-GOOD_14 = EX / "good" / "baseline-failures-1.4.json"  # 1.4 SHIP signed with one tolerated baseline failure
+GOOD_14 = EX / "good" / "baseline-failures-1.4.json"  # 1.4 SHIP with one tolerated baseline failure, own signer
+FP14 = (EX / "good" / "baseline-failures-1.4.trusted-signer.txt").read_text().strip()
+SCOPE14 = (EX / "good" / "baseline-failures-1.4.scope-sha3.txt").read_text().strip()
 
 
 def _count_14():
@@ -136,7 +135,7 @@ def _count_14():
 
 
 def test_verify_1_4_rejected_by_default(tmp_path):
-    code, checks, out = _run(tmp_path, GOOD_14, "--trust", FP)
+    code, checks, out = _run(tmp_path, GOOD_14, "--trust", FP14, "--require-scope", SCOPE14)
     assert code == 1 and out.rstrip().endswith("FAILED"), out
     assert checks["policy_baseline_failures"] is False
     # Authentic in every other respect: only the relying party's policy refuses it.
@@ -145,18 +144,24 @@ def test_verify_1_4_rejected_by_default(tmp_path):
 
 
 def test_verify_1_4_accepted_with_flag_at_count(tmp_path):
-    code, checks, out = _run(tmp_path, GOOD_14, "--trust", FP, "--max-baseline-failures", str(_count_14()))
+    code, checks, out = _run(tmp_path, GOOD_14, "--trust", FP14, "--require-scope", SCOPE14,
+                             "--max-baseline-failures", str(_count_14()))
     assert code == 0 and out.rstrip().endswith("VERIFIED"), out
     assert checks["policy_baseline_failures"] is True and checks["verdict"] == "SHIP"
     # 1.4 extends 1.3: inference, eligibility and scope checks still run.
     for k in ("inference_leaf_count_matches", "merkle_root_recomputed_matches", "scope_hash_matches",
-              "policy_hash_matches", "eligibility_findings_in_inventory"):
+              "policy_hash_matches", "eligibility_findings_in_inventory", "required_scope_matches"):
         assert checks[k] is True, k
 
 
 def test_verify_1_4_rejected_below_count(tmp_path):
-    code, checks, _ = _run(tmp_path, GOOD_14, "--trust", FP, "--max-baseline-failures", str(_count_14() - 1))
+    code, checks, _ = _run(tmp_path, GOOD_14, "--trust", FP14, "--max-baseline-failures", str(_count_14() - 1))
     assert code == 1 and checks["policy_baseline_failures"] is False
+
+
+def test_verify_1_4_rejected_under_the_other_example_pin(tmp_path):
+    code, checks, _ = _run(tmp_path, GOOD_14, "--trust", FP, "--max-baseline-failures", "100")
+    assert code == 1 and checks["signer_pinned"] is False
 
 
 def test_verify_1_3_counts_as_zero(tmp_path):
@@ -170,7 +175,7 @@ def test_verify_unknown_1_5_still_fails(tmp_path):
     rec = json.loads(GOOD_14.read_text())
     rec["bundle"]["bundle_version"] = "1.5"
     p = tmp_path / "v15.json"; p.write_text(json.dumps(rec))
-    code, checks, _ = _run(tmp_path, p, "--trust", FP, "--max-baseline-failures", "100")
+    code, checks, _ = _run(tmp_path, p, "--trust", FP14, "--max-baseline-failures", "100")
     assert code == 1 and checks["known_bundle_version"] is False
 
 
@@ -178,21 +183,23 @@ def test_verify_1_4_edited_list_fails_signature(tmp_path):
     rec = json.loads(GOOD_14.read_text())
     rec["bundle"]["baseline_failures"] = {"count": 0, "tests": [], "sha3": rec["bundle"]["baseline_failures"]["sha3"]}
     p = tmp_path / "e.json"; p.write_text(json.dumps(rec))
-    code, checks, _ = _run(tmp_path, p, "--trust", FP, "--max-baseline-failures", "100")
+    code, checks, _ = _run(tmp_path, p, "--trust", FP14, "--max-baseline-failures", "100")
     assert code == 1 and checks["ml_dsa_65_signature_over_bundle"] is False
 
 
-@pytest.mark.parametrize("field", [None, [], "x", {"count": True, "tests": ["a"], "sha3": None},
-                                   {"count": 2, "tests": ["a"]}, {"count": 1, "tests": [1]},
-                                   {"count": 2, "tests": ["b", "a"]}, {"count": 2, "tests": ["a", "a"]},
-                                   {"count": 0, "tests": []}, {"count": 1, "tests": ["a"], "sha3": "0" * 64}])
+MALFORMED_14 = [None, [], "x", {"count": True, "tests": ["a"], "sha3": None}, {"count": 2, "tests": ["a"]},
+                {"count": 1, "tests": [1]}, {"count": 2, "tests": ["b", "a"]}, {"count": 2, "tests": ["a", "a"]},
+                {"count": 0, "tests": []}, {"count": 1, "tests": ["a"], "sha3": "0" * 64}]
+
+
+@pytest.mark.parametrize("field", MALFORMED_14)
 def test_malformed_1_4_field_fails_and_never_raises(field):
     v = _verifier()
     b = {"bundle_version": "1.4"}
     if field is not None:
-        b["baseline_failures"] = field
-    if isinstance(field, dict) and "sha3" not in field:
-        field["sha3"] = v._sha3_json(field["tests"])
+        b["baseline_failures"] = dict(field) if isinstance(field, dict) else field
+        if isinstance(field, dict) and "sha3" not in field:
+            b["baseline_failures"]["sha3"] = v._sha3_json(field["tests"])
     checks = {}
     assert v._baseline_failures_ok(b) is False
     assert not v._policy(b, {"max_baseline_failures": 100}, checks) and checks["policy_baseline_failures"] is False
@@ -213,3 +220,9 @@ def test_well_formed_1_4_field_policy_logic():
 def test_bad_baseline_values_are_usage_errors(tmp_path, args):
     code, _, _ = _run(tmp_path, GOOD, "--trust", FP, *args)
     assert code == 2
+
+
+def test_readme_documents_the_1_4_example():
+    text = (EX / "README.md").read_text()
+    assert "`good/baseline-failures-1.4.json`" in text and "`policy_baseline_failures`" in text
+    assert FP14 in text and SCOPE14 in text and "--only baseline-failures-1.4" in text

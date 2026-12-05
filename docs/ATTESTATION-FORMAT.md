@@ -201,7 +201,10 @@ baseline_failures = {"count": k,                     # 0 < k <= N
   strings, `count == len(tests) > 0`, hash matches), and fails `policy_baseline_failures` when `count` exceeds
   `--max-baseline-failures` (default 0). A 1.4 bundle therefore verifies only when the relying party opts in; an
   older bundle counts as 0.
-- `aegis verify-bundle` and the MCP `verify` tool check the signature and hashes only, not this policy.
+- Every Aegis verifier path applies the same rule through one function (`aegis.attest.baseline_failures_rejection`):
+  `aegis verify-bundle` and `aegis verify-dsse` take `--max-baseline-failures N`, the MCP `aegis_verify` tool takes
+  `max_baseline_failures`, all defaulting to 0.
+- The Rust verifier (aegis-attest) rejects 1.4 as an unknown version until a follow-up adds it.
 
 ## Re-anchor record (format 2)
 
