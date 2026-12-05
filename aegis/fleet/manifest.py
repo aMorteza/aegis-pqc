@@ -235,6 +235,11 @@ def load(path):
                  trust=tuple(trust), ledger=ledger)
 
 
-def ledger_table_sha3(fleet):
-    table = {k: sorted(v) for k, v in fleet.ledger.items()}
+def ledger_sha3_of(writers, operators):
+    """SHA3-256 of the [ledger] table; shared with the ledger so both hash it the same way."""
+    table = {"writers": sorted(writers), "operators": sorted(operators)}
     return hashlib.sha3_256(canonical_json(table)).hexdigest()
+
+
+def ledger_table_sha3(fleet):
+    return ledger_sha3_of(fleet.ledger["writers"], fleet.ledger["operators"])

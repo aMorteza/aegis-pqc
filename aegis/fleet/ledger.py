@@ -14,13 +14,21 @@ the latest recorded one, so a hand-edited manifest is refused until an existing 
 Writes take an exclusive `fcntl.flock` on `<fleet-dir>/fleet-state.lock`, verify the whole ledger, then replace the
 file atomically. An operator append holds the lock across its passphrase prompt: seq and prev_sha3 are inside the
 signed hash, so they cannot be chosen before the lock is held.
+
+Head anchor: a valid prefix of a valid chain is itself valid, so tail truncation (dropping operator facts, or rolling
+back a trust_update that revoked a key) would otherwise verify. After every successful verify(), append() and
+init_genesis(), the head `{"seq", "entry_sha3"}` is written to `AEGIS_HOME/fleet-anchors/<genesis entry_sha3>.json`
+(0600, atomic, only ever moved forward), and verify_chain() refuses a ledger that is shorter than the anchor or that
+differs at the anchored seq. A missing anchor is first sight and is accepted. Limits: the anchor is per machine and
+per AEGIS_HOME, so someone who can rewrite both the fleet dir and that anchor file can still roll back; a ledger
+with a different genesis is a different ledger (its own anchor), which still needs an operator key in its manifest.
 """
-import binascii, fcntl, getpass, hashlib, json, os, tempfile
+import binascii, fcntl, getpass, hashlib, json, math, os, tempfile
 from contextlib import contextmanager
 from .. import keystore, signing
 from ..attest import canonical_json
 from . import operator_key
-from .manifest import ledger_table_sha3
+from .manifest import ledger_sha3_of, ledger_table_sha3
 
 OPERATOR_KINDS = frozenset({"genesis", "trust_update", "edge_confirmed", "edge_rejected", "key_collected",
                             "mode_confirmed", "override"})
@@ -30,6 +38,7 @@ LEDGER_FILE = "fleet-state.json"
 LOCK_FILE = "fleet-state.lock"
 GENESIS_PREV = "0" * 64
 CHANNELS = ("cli", "mcp")
+ANCHOR_DIR = "fleet-anchors"
 
 _TRUST_KINDS = frozenset({"genesis", "trust_update"})
 _STR_FIELDS = ("at_utc", "actor", "kind", "prev_sha3", "signer_fp", "public_key_b64", "entry_sha3", "signature_b64")
@@ -77,10 +86,11 @@ def _check_trust_data(data: dict, kind: str, where: str) -> dict:
         v = data[k]
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or v != sorted(set(v)):
             raise LedgerError(f"{where}: {kind} {k} must be a sorted list of distinct fingerprints")
+    if not data["operators"]:
+        raise LedgerError(f"{where}: {kind} operators must not be empty")
     if kind == "genesis" and not isinstance(data["fleet"], str):
         raise LedgerError(f"{where}: genesis fleet must be a string")
-    table = {"writers": data["writers"], "operators": data["operators"]}
-    if data["ledger_sha3"] != _sha3(canonical_json(table)):
+    if data["ledger_sha3"] != ledger_sha3_of(data["writers"], data["operators"]):
         raise LedgerError(f"{where}: ledger_sha3 does not match the recorded writers/operators")
     return data
 
@@ -139,7 +149,56 @@ def verify_chain(entries: list) -> dict:
             state = {"fleet": new["fleet"] if kind == "genesis" else state["fleet"], "writers": new["writers"],
                      "operators": new["operators"], "ledger_sha3": new["ledger_sha3"], "trust_seq": i}
         prev = e["entry_sha3"]
+    _check_anchor(entries)
     return state
+
+
+def _anchor_path(entries: list) -> str:
+    # entries[0]["entry_sha3"] has been recomputed by verify_chain, so it is 64 hex characters: a safe file name.
+    return os.path.join(keystore.home(), ANCHOR_DIR, f"{entries[0]['entry_sha3']}.json")
+
+
+def _load_anchor(path: str):
+    try:
+        with open(path, "rb") as f:
+            a = json.loads(f.read())
+    except FileNotFoundError:
+        return None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        a = None
+    if not isinstance(a, dict) or set(a) != {"seq", "entry_sha3"} or type(a["seq"]) is not int or a["seq"] < 0 \
+            or not isinstance(a["entry_sha3"], str):
+        raise LedgerError(f"ledger head anchor is malformed: {path}")
+    return a
+
+
+def _check_anchor(entries: list) -> None:
+    a = _load_anchor(_anchor_path(entries))
+    if a is not None and (len(entries) <= a["seq"] or entries[a["seq"]]["entry_sha3"] != a["entry_sha3"]):
+        raise LedgerError(f"ledger is behind its last-seen head (seq {a['seq']}) — possible truncation or rollback")
+
+
+def _advance_anchor(entries: list) -> None:
+    """Record the verified head. Only moves forward; a concurrent writer that got further wins."""
+    path = _anchor_path(entries)
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    with _locked(path[:-len(".json")] + ".lock"):
+        a = _load_anchor(path)
+        if a is not None and a["seq"] >= len(entries) - 1:
+            return
+        rec = {"seq": len(entries) - 1, "entry_sha3": entries[-1]["entry_sha3"]}
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".anchor.", suffix=".tmp")  # mkstemp creates 0600
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(canonical_json(rec))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
 
 
 def check_manifest(fleet, state: dict) -> None:
@@ -154,6 +213,26 @@ def check_manifest(fleet, state: dict) -> None:
         raise LedgerError(f"manifest fleet name {fleet.name!r} does not match genesis fleet {state['fleet']!r}")
 
 
+def _no_duplicates(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise LedgerError(f"ledger file has a duplicate key {k!r}")
+        d[k] = v
+    return d
+
+
+def _finite(s: str) -> float:
+    f = float(s)
+    if not math.isfinite(f):
+        raise LedgerError(f"ledger file has a non-finite number {s}")
+    return f
+
+
+def _no_constant(s: str):
+    raise LedgerError(f"ledger file has a non-finite number {s}")
+
+
 def _read(path: str) -> list:
     try:
         with open(path, "rb") as f:
@@ -163,7 +242,8 @@ def _read(path: str) -> list:
     if not raw.strip():
         return []
     try:
-        entries = json.loads(raw)
+        entries = json.loads(raw, object_pairs_hook=_no_duplicates, parse_float=_finite,
+                             parse_constant=_no_constant)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise LedgerError(f"ledger file is not valid JSON: {exc}") from None
     if not isinstance(entries, list):
@@ -208,9 +288,12 @@ def _sign_entry(entries: list, kind: str, data: dict, actor: str, state: dict) -
     if not isinstance(actor, str) or not actor:
         raise LedgerError("actor must be a non-empty string")
     try:
-        data = json.loads(canonical_json(data))  # store exactly what is hashed
+        text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as exc:
+        if "Out of range float" in str(exc):
+            raise LedgerError("data has a non-finite number (NaN or Infinity)") from None
         raise LedgerError(f"data is not JSON-serialisable: {exc}") from None
+    data = json.loads(text)  # store exactly what is hashed
     operator = kind in OPERATOR_KINDS
     if operator:
         pk = operator_key.public_key()
@@ -251,7 +334,9 @@ class Ledger:
         return _read(self.path)
 
     def verify(self) -> None:
-        check_manifest(self.fleet, verify_chain(self.entries()))
+        entries = self.entries()
+        check_manifest(self.fleet, verify_chain(entries))
+        _advance_anchor(entries)
 
     def append(self, kind: str, data: dict, actor: str) -> dict:
         """Verify, sign with the operator key (operator kinds; one prompt) or the writer key, write atomically.
@@ -276,6 +361,7 @@ class Ledger:
             candidate = entries + [entry]
             check_manifest(self.fleet, verify_chain(candidate))
             _write(self.path, candidate)
+            _advance_anchor(candidate)
         return entry
 
 
@@ -292,6 +378,7 @@ def init_genesis(fleet_dir: str, fleet, actor: str) -> dict:
         entry = _sign_entry([], "genesis", data, actor, data)
         check_manifest(fleet, verify_chain([entry]))
         _write(led.path, [entry])
+        _advance_anchor([entry])
     return entry
 
 

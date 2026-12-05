@@ -303,3 +303,96 @@ def test_concurrent_append_serialised(env):
     assert len(es) == 41
     assert sorted((e["data"]["proc"], e["data"]["i"]) for e in es[1:]) == sorted(
         (t, i) for t in "ab" for i in range(20))
+
+
+BEHIND = r"ledger is behind its last-seen head \(seq {}\)"
+
+
+@pytest.mark.parametrize("drop", [1, 3])
+def test_tail_truncation_refused(env, drop):
+    led = _genesis(env)
+    for i in range(5):
+        led.append("hold", {"i": i}, ACTOR)
+    led.verify()
+    anchor = env["home"] / L.ANCHOR_DIR / f"{led.entries()[0]['entry_sha3']}.json"
+    assert json.loads(anchor.read_text()) == {"seq": 5, "entry_sha3": led.entries()[5]["entry_sha3"]}
+    assert anchor.stat().st_mode & 0o777 == 0o600
+    _put(env, _raw(env)[:-drop])
+    with pytest.raises(L.LedgerError, match=BEHIND.format(5)):
+        led.verify()
+
+
+def test_rollback_of_trust_update_refused(env):
+    _genesis(env)
+    old = env["fleet"]
+    revoked = _fleet([], [env["op"]])  # revoke the writer key
+    L.trust_update(env["dir"], revoked, ACTOR)
+    L.Ledger(env["dir"], revoked).verify()
+    _put(env, _raw(env)[:1])  # drop the trust_update, revert the manifest
+    with pytest.raises(L.LedgerError, match=BEHIND.format(1)):
+        L.Ledger(env["dir"], old).verify()
+
+
+def test_truncate_then_append_refused_before_writing(env):
+    led = _genesis(env)
+    led.append("hold", {"i": 0}, ACTOR)
+    led.append("edge_confirmed", {"signer": "a", "verifier": "b"}, ACTOR)  # an operator fact
+    _put(env, _raw(env)[:2])
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match=BEHIND.format(2)):
+        led.append("hold", {"i": 1}, ACTOR)
+    assert env["path"].read_bytes() == before
+
+
+def test_anchor_never_moves_backwards_and_fresh_home_accepts(env, tmp_path, monkeypatch):
+    led = _genesis(env)
+    led.append("hold", {"i": 0}, ACTOR)
+    full = _raw(env)
+    _put(env, full[:1])
+    with pytest.raises(L.LedgerError, match=BEHIND.format(1)):
+        led.verify()
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    monkeypatch.setenv("AEGIS_HOME", str(fresh))
+    led.verify()  # no anchor here: first sight, accepted and written
+    assert json.loads((fresh / L.ANCHOR_DIR / f"{full[0]['entry_sha3']}.json").read_text())["seq"] == 0
+    monkeypatch.setenv("AEGIS_HOME", str(env["home"]))
+    _put(env, full)
+    led.verify()
+    anchor = env["home"] / L.ANCHOR_DIR / f"{full[0]['entry_sha3']}.json"
+    assert json.loads(anchor.read_text())["seq"] == 1
+
+
+def test_duplicate_json_keys_rejected(env):
+    led = _genesis(env)
+    text = env["path"].read_text().replace('"actor": ', '"actor": "x", "actor": ', 1)
+    env["path"].write_text(text)
+    with pytest.raises(L.LedgerError, match="duplicate key 'actor'"):
+        led.verify()
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_non_finite_floats_rejected_on_append(env, bad):
+    led = _genesis(env)
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match="non-finite"):
+        led.append("hold", {"x": [bad]}, ACTOR)
+    assert env["path"].read_bytes() == before
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_non_finite_floats_rejected_on_read(env, literal):
+    led = _genesis(env)
+    led.append("hold", {"x": 1}, ACTOR)
+    text = env["path"].read_text().replace('"x": 1', f'"x": {literal}', 1)
+    env["path"].write_text(text)
+    with pytest.raises(L.LedgerError, match="non-finite"):
+        led.verify()
+
+
+def test_trust_data_empty_operators_rejected(env):
+    _genesis(env)
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match="seq 1: trust_update operators must not be empty"):
+        L.trust_update(env["dir"], _fleet([env["writer"]], []), ACTOR)
+    assert env["path"].read_bytes() == before
