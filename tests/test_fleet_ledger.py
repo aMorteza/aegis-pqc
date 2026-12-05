@@ -183,7 +183,7 @@ def test_writer_kind_signed_by_untrusted_key_rejected(env):
     # the writer key itself is refused by append when the manifest does not trust it
     _put(env, es[:1])
     no_writers = _fleet([], [env["op"]])
-    L.trust_update(led, no_writers, ACTOR)
+    L.trust_update(env["dir"], no_writers, ACTOR)
     before = env["path"].read_bytes()
     with pytest.raises(L.LedgerError, match="writer key .* is not in the current writers"):
         L.Ledger(env["dir"], no_writers).append("hold", {}, ACTOR)
@@ -205,15 +205,17 @@ def test_ledger_table_edit_detected(env):
 
 
 def test_trust_update_requires_current_operator(env, tmp_path, monkeypatch):
-    led = _genesis(env)
+    _genesis(env)
     old = env["fleet"]
     pk2, sk2 = ml_dsa_65.keygen()
     fp2 = keystore.fp(pk2)
-    # 1. an existing operator adds a second writer; afterwards only the new manifest verifies
+    # 1. the operator hand-edits the manifest (every command refuses), then a recorded operator signs the update
     new = _fleet([env["writer"], fp2], [env["op"]])
-    e = L.trust_update(led, new, ACTOR)
+    with pytest.raises(L.LedgerError, match=r"manifest \[ledger\] table"):
+        L.Ledger(env["dir"], new).verify()
+    e = L.trust_update(env["dir"], new, ACTOR)
     assert e["kind"] == "trust_update" and e["data"]["ledger_sha3"] == L.ledger_table_sha3(new)
-    assert led.fleet is new
+    assert env["prompts"] == ["Operator passphrase: "] * 2  # genesis + trust update
     L.Ledger(env["dir"], new).verify()
     with pytest.raises(L.LedgerError, match=r"manifest \[ledger\] table"):
         L.Ledger(env["dir"], old).verify()
@@ -229,7 +231,7 @@ def test_trust_update_requires_current_operator(env, tmp_path, monkeypatch):
                                             "operators"):
         L.Ledger(env["dir"], selfgrant).verify()
     _put(env, es)
-    # 3. an operator key outside the current operators is refused before it prompts, and nothing is written
+    # 3. an operator key listed only in the NEW manifest (not the recorded operators) is refused before it prompts
     home2 = tmp_path / "home2"
     home2.mkdir()
     monkeypatch.setenv("AEGIS_HOME", str(home2))
@@ -238,7 +240,16 @@ def test_trust_update_requires_current_operator(env, tmp_path, monkeypatch):
     newer = _fleet([env["writer"], fp2], [env["op"], op2])
     before = env["path"].read_bytes()
     with pytest.raises(L.LedgerError, match="operator key .* is not in the current operators"):
-        L.trust_update(L.Ledger(env["dir"], new), newer, ACTOR)
+        L.trust_update(env["dir"], newer, ACTOR)
+    assert env["prompts"] == [] and env["path"].read_bytes() == before
+    # 4. a trust_update cannot bypass a broken chain, even when signed by a recorded operator
+    monkeypatch.setenv("AEGIS_HOME", str(env["home"]))
+    broken = _raw(env)
+    broken[2]["data"]["service"] = "evil"
+    _put(env, broken)
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match="seq 2: entry_sha3 does not recompute"):
+        L.trust_update(env["dir"], newer, ACTOR)
     assert env["prompts"] == [] and env["path"].read_bytes() == before
 
 

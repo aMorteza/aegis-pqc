@@ -254,23 +254,27 @@ class Ledger:
         check_manifest(self.fleet, verify_chain(self.entries()))
 
     def append(self, kind: str, data: dict, actor: str) -> dict:
-        """Verify, sign with the operator key (operator kinds; one prompt) or the writer key, write atomically."""
+        """Verify, sign with the operator key (operator kinds; one prompt) or the writer key, write atomically.
+
+        An operator append holds the ledger lock while it waits at the passphrase prompt."""
         if kind == "genesis":
             raise LedgerError("genesis is written only by init_genesis()")
         if kind == "trust_update":
             raise LedgerError("trust_update is written only by trust_update()")
         if kind not in OPERATOR_KINDS | WRITER_KINDS:
             raise LedgerError(f"unknown kind {kind!r}")
-        return self._append(kind, data, actor, self.fleet)
+        return self._append(kind, data, actor)
 
-    def _append(self, kind: str, data: dict, actor: str, fleet_after) -> dict:
+    def _append(self, kind: str, data: dict, actor: str, manifest_first: bool = True) -> dict:
+        """manifest_first=False (trust_update only) skips the pre-append manifest match, never the chain check."""
         with _locked(self.lock_path):
             entries = _read(self.path)
             state = verify_chain(entries)
-            check_manifest(self.fleet, state)
+            if manifest_first:
+                check_manifest(self.fleet, state)
             entry = _sign_entry(entries, kind, data, actor, state)
             candidate = entries + [entry]
-            check_manifest(fleet_after, verify_chain(candidate))
+            check_manifest(self.fleet, verify_chain(candidate))
             _write(self.path, candidate)
         return entry
 
@@ -291,14 +295,14 @@ def init_genesis(fleet_dir: str, fleet, actor: str) -> dict:
     return entry
 
 
-def trust_update(ledger: Ledger, new_fleet, actor: str) -> dict:
+def trust_update(fleet_dir: str, new_fleet, actor: str) -> dict:
     """Record new_fleet's [ledger] table as the trust sets in force for later entries.
 
-    Sequence: `ledger` must be built with the manifest the ledger currently agrees with (the OLD one); the ledger is
-    verified against it, an operator key in the current operators signs (one prompt), and the result must verify
-    against `new_fleet`. On success `ledger.fleet` becomes `new_fleet`, and from then on only `new_fleet` verifies:
-    callers construct `Ledger(fleet_dir, new_fleet)`.
+    The real flow: the operator hand-edits aegis-fleet.toml (every command now refuses: the manifest no longer
+    matches), then runs `aegis fleet trust update` with the edited manifest as `new_fleet`. Under the lock this checks
+    the chain with verify_chain() only (hash chain, signatures, trust class per entry; NOT the manifest match),
+    requires the operator key to be in the operators recorded by the latest genesis/trust_update (a key listed only in
+    the new manifest is refused before prompting), signs (one prompt), and appends. Afterwards
+    `Ledger(fleet_dir, new_fleet).verify()` passes. A broken chain is never bypassed.
     """
-    entry = ledger._append("trust_update", _trust_data(new_fleet), actor, new_fleet)
-    ledger.fleet = new_fleet
-    return entry
+    return Ledger(fleet_dir, new_fleet)._append("trust_update", _trust_data(new_fleet), actor, manifest_first=False)
