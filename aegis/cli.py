@@ -47,7 +47,7 @@ def main(argv=None):
     if argv and argv[0] in COMMANDS:
         return _resolve(COMMANDS[argv[0]])(argv[1:])
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -332,6 +332,18 @@ def keygen_cmd(argv):
     which=argv[0] if argv else "all"
     if which=="--show":
         return keygen_show()
+    if which=="operator":
+        # Not part of "all": it needs a person at a terminal to choose the passphrase.
+        from .fleet import operator_key
+        try:
+            fp=operator_key.keygen()
+        except FileExistsError as e:
+            print(f"refusing to overwrite existing key: {e.filename}"); keygen_show(); return 1
+        except operator_key.OperatorKeyError as e:
+            print(f"operator key not created: {e}"); return 1
+        print(f"operator key (ML-DSA-65) fingerprint: {fp}")
+        print(f"sealed under your passphrase in {keystore.home()} (mode 0600). List the fingerprint in aegis-fleet.toml [ledger] operators.")
+        return 0
     try:
         if which in ("bundle","all"):
             print(f"bundle key (ML-DSA-65) fingerprint: {bundle_keygen()}")
@@ -349,7 +361,8 @@ def keygen_show():
     from . import keystore
     found=False
     for name,fields in (("aegis.key.json",[("bundle key (ML-DSA-65)","public_key")]),
-                        ("anchor.key.json",[("anchor key ML-DSA-65","ml_pk"),("anchor key SLH-DSA","slh_pk")])):
+                        ("anchor.key.json",[("anchor key ML-DSA-65","ml_pk"),("anchor key SLH-DSA","slh_pk")]),
+                        ("operator-key.json",[("operator key (ML-DSA-65)","public_key")])):
         try: d=keystore.load(name)
         except keystore.KeyMissing: continue
         found=True
