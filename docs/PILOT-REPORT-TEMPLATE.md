@@ -49,7 +49,7 @@ The top channels from the plan (HNDL and TNFL exposure, horizon), with the work 
 
 | Work item | Bundle version | Merkle root | Signer fingerprint | Verdict | Record path in PR |
 |---|---|---|---|---|---|
-| | 1.2 | | | SHIP | `.aegis/attestations/{{work_item}}.json` |
+| | 1.3 | | | SHIP | `.aegis/attestations/{{work_item}}.json` |
 
 ## 6. Verification results
 
@@ -69,7 +69,7 @@ python3 tools/aegis-verify.py bundle .aegis/attestations/<work_item>.json --trus
 - **HOLD items:** {{count}}, each with its reason and the human action needed.
 - **Equivalent mutants accepted by a human:** {{list with justifications}}.
 - **Hybrid, not pure PQC:** classical halves remain until the repository owners retire them; key rotation and re-signing of existing data are not done by Aegis.
-- **Deployment:** wire-format and size changes (e.g. signatures grow from 64 B to 3,309 B for ML-DSA-65) need rollout planning across every verifier.
+- **Deployment:** wire-format and size changes (e.g. signatures grow from 64 B to 3,309 B for ML-DSA-65) need rollout planning across every verifier. Staged items ship at `accept-both` (no PQC protection yet) and advance through the `AEGIS_PQC_SIGNATURE_MODE` modes (`classical`, `accept-both`, `sign-hybrid`, `hybrid-only`) as the signed rollout record in each bundle lists; record here which mode each service runs and the planned date for each step. Cutover items switch at deploy.
 - **Scanner limits:** detection is per-line pattern matching plus a Python AST pass. Unusual wrappers or indirect use may be missed; see the inventory's unplanned list.
 
 ## 8. Next steps

@@ -255,7 +255,8 @@ Aegis never pushes, merges or opens pull requests. A person does:
 cd "$REPO"
 git switch -c aegis/wi-ff5f53da
 rsync -a --exclude .git --exclude __pycache__ --exclude .pytest_cache "$OUT/tree/" ./   # patch, new tests, bundle
-git status && git diff                      # review: only the work item's files, new tests, .aegis/attestations/
+git status && git diff                      # review: the work item's files, new tests, .aegis/attestations/,
+                                            # and aegis_pqc_rollout.py for a staged item
 git add -A && git commit -m "<PR title from remediation-run.json>"
 git push -u origin aegis/wi-ff5f53da
 ```
@@ -264,13 +265,17 @@ git push -u origin aegis/wi-ff5f53da
 restores the tree to its state before that item (its patch, new tests and rollout helper are all removed), so later
 items start from the shipped changes only. A HOLD's proposed patch stays in `applied_diff` for review. If more than one item shipped, the
 simplest path is one PR with all of them (each keeps its own bundle). To split them, build each branch by hand from
-that item's `applied_diff` (`git apply`), its new test files (`gate.new_tests`) and its
-`.aegis/attestations/<work_item>.json`.
+that item's `applied_diff` (`git apply`), its new test files (`gate.new_tests`), its
+`.aegis/attestations/<work_item>.json` and, for a staged item, the rollout helper copied from
+`$OUT/tree/<items[].rollout_helper>` (`aegis_pqc_rollout.py`). Aegis installs the helper itself, so it is not in
+`applied_diff`, but the patch imports it and the bundle's head tree hash covers it.
 
 Copy the PR title and body from `items[].pr` in `remediation-run.json` (`title`, `summary`, `risk_notes`,
 `touched_files`, `new_dependencies`). Reviewers should check:
 
-- the diff touches only the files listed for the item, plus new test files and `.aegis/attestations/`;
+- the diff touches only the files listed for the item, plus new test files, `.aegis/attestations/` and, for a staged
+  item, the rollout helper `aegis_pqc_rollout.py` at `items[].rollout_helper`. It must match the shipped helper byte
+  for byte: its SHA3-256 is the `helper.sha3` in the PR's rollout section;
 - the existing signature field now carries the hybrid encoding. A separate side-channel field would have been HELD,
   but check anyway;
 - `new_dependencies` (normally `pqcrypto`) is acceptable, and the lockfile change, if any, is what you expect;
@@ -283,7 +288,7 @@ Copy the PR title and body from `items[].pr` in `remediation-run.json` (`title`,
 
 A Python Ed25519 patch is **staged** by default: it deploys to any service in any order and changes nothing until an
 operator moves the mode. Use `--rollout cutover` only for a service that signs and verifies only for itself and has
-no signatures in flight (Go and Rust items are always cutover). Aegis does not map or sequence services: you decide
+no signatures in flight (Go, Rust and key-exchange items are always cutover). Aegis does not map or sequence services: you decide
 which service runs which mode. The setting is the environment variable `AEGIS_PQC_SIGNATURE_MODE`, set per process:
 
 | Mode | Signs | Accepts classical-only | Accepts hybrid |
@@ -293,14 +298,19 @@ which service runs which mode. The setting is the environment variable `AEGIS_PQ
 | `sign-hybrid` | hybrid | yes | yes |
 | `hybrid-only` | hybrid | no | yes |
 
-An unknown or empty value fails closed with an error. Procedure, one configuration change per step:
+An unknown or empty value fails closed with an error. Procedure, one configuration change per step (step 2 also
+needs a code change for signers that load a persisted key):
 
 1. **Deploy** the merged change to every signer and verifier. At the default `accept-both` this gives **no PQC
    protection yet** and no behaviour change for classical signatures.
 2. **Publish keys.** Call `pqc_public_key_bytes()` on each signer (it creates the ML-DSA key on first use) and give
    that key to every verifier of its signatures. A verify-only service takes it from the JSON file named by
    `AEGIS_PQC_PEER_KEYS` (`{"<ed25519 public key hex>": "<ML-DSA-65 public key hex>"}`) or from the constructor
-   argument the patch added.
+   argument the patch added. **This step needs a code change for a signer that loads a persisted Ed25519 key**
+   (for example `TokenService(private_key=sk)`): without its ML-DSA keypair, `pqc_public_key_bytes()` and every sign
+   in `sign-hybrid` raise `ValueError`, because the patch never mints a new ML-DSA key for an existing identity. Call
+   `export_ml_keypair()` once, store the secret like the Ed25519 key, and pass `ml_keypair=(public, secret)` wherever
+   the service is constructed. A service that generates its Ed25519 key needs no change.
 3. **Signers to `sign-hybrid`**, once every verifier runs `accept-both` and holds the key. Check header, cookie and
    message size limits first: a signature grows from 64 B to about 3.4 KB.
 4. **Everyone to `hybrid-only`**, once no classical signature still in circulation can be valid (the longest token or
@@ -334,7 +344,7 @@ The verifier needs Python 3 and `pqcrypto`, and nothing else from Aegis. It prin
 | inventory / plan hashes, Merkle root | The recorded findings or plan were edited after signing. |
 | policy hash, scope hash, `--require-scope` | The run used a different policy or scope document, or is not format 1.2 or later under exactly `aegis-pilot@3`. |
 | scope override | Someone ran with `--scope-override`. Verifiers reject this unless you pass `--allow-scope-override`. |
-| `--require-rollout staged\|cutover\|any` | The bundle has no signed `rollout` record (older than format 1.3), or its strategy differs. Go and Rust items are always `cutover`, so `staged` rejects them. |
+| `--require-rollout staged\|cutover\|any` | The bundle has no signed `rollout` record (older than format 1.3), or its strategy differs (`any`: the strategy is neither `staged` nor `cutover`). Go, Rust and key-exchange items are always `cutover`, so `staged` rejects them. |
 | `--min-mutation-score F` | Fewer than F of the judged mutants were killed. Use 1.0 for an evaluation run. |
 | `--min-mutants N` | The gate judged fewer than N mutants. A patch with almost nothing to mutate proves little. |
 | `--max-equivalent N` | More than N mutants were marked equivalent by a human. |
@@ -387,6 +397,7 @@ A HOLD never changes your repository. The reason is in the console line, in `ite
 | `rollout shape: PQC call outside a helper callable` | An ML-DSA sign or verify call sits outside a callable handed to the helper, so no mode controls it. | As above. |
 | `rollout shape: mode is not a helper mode() call` | The helper's mode argument is not `mode()` (for example a hard-coded `"hybrid-only"`). | As above. |
 | `rollout shape: helper shadowed` | A changed file rebinds the helper's module name or writes its `sys.modules` entry. | As above. |
+| `rollout shape: rollout setting written` | A changed non-test file sets, updates or deletes an `AEGIS_PQC_` environment variable (for example `os.environ.setdefault("AEGIS_PQC_SIGNATURE_MODE", ...)`), which would pin the mode in code. | As above: the mode is set per process by the operator, never by the patch. |
 | `budget: N patch attempts failed`, with `the rollout helper is provided by Aegis and may not be changed: <path>` in `transitions` | The proposed diff touched the helper file, or a path whose name shadows it. The guard rejects each such diff and the model retries. | Raise `--attempts` once. If it still fails, send the run record. |
 | `no mutants: the gate cannot judge this patch` | No mutants could be derived from the patch. | Send the run record. |
 | `mutation gate: N mutant(s) do not build` / `mutation gate: N surviving mutant(s) after 3 test attempts` / `budget: N test attempts failed` | The proposed tests did not kill every mutant, or did not pass on the migrated code and fail on the original. | Look at `survivors` in the run record (each mutant's file, line and description). Raise `--test-attempts` once; if it still fails, send the run record. |

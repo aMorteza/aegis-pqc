@@ -58,7 +58,7 @@ Useful options (all in `aegis remediate --help`):
 | `--scope FILE` / `--scope-override REASON` | built-in scope | What may be planned; see [PILOT-SCOPE.md](PILOT-SCOPE.md). An override is signed into the bundle, and verifiers reject it by default. |
 | `--no-rule-first` | off | Always ask the model, even when a template fits. |
 | `--sandbox docker` / `--image TAG` | docker, signed image | The test sandbox. `--sandbox none` needs `--allow-unsandboxed`. |
-| `--rollout staged\|cutover` | scope's value (staged) | Python signature items only; see [Staged rollout](#staged-rollout). Go and Rust are always cutover. |
+| `--rollout staged\|cutover` | scope's value (staged) | Python Ed25519 signature items only; see [Staged rollout](#staged-rollout). Go, Rust and key-exchange items are always cutover, whatever the flag or scope says. |
 | `--answers DIR` | | Replay a recorded answer book instead of calling a provider ([below](#replaying-without-an-api-answer-books)). |
 
 ## Choosing a model provider
@@ -183,7 +183,8 @@ engine invalidates the book. Deterministic-first is always off when replaying.
 
 An `ED25519 -> HYBRID-ED25519-MLDSA65` Python patch is **staged** by default, so it can be deployed to any service in
 any order without breaking existing signers, verifiers or signatures in flight. Reaching full hybrid protection then
-takes configuration changes only. `--rollout cutover` (or `aegis mcp --rollout cutover`) keeps the old hard cutover
+takes configuration changes only, except that a service which loads a persisted Ed25519 key must also be given its
+persisted ML-DSA-65 keypair (see [Limits](#limits)). `--rollout cutover` (or `aegis mcp --rollout cutover`) keeps the old hard cutover
 for services that sign and verify only for themselves and have no signatures in flight. Go and Rust items are always
 cutover. X25519 key exchange is not staged: it stays a cutover.
 
@@ -206,8 +207,8 @@ retried as classical, so stripping the prefix cannot downgrade it.
 `aegis/data/aegis_pqc_rollout.py` (`mode()`, `sign()`, `verify()`, `peer_pqc_key()`, `RolloutConfigError`). Aegis writes
 it into the tree beside the first migrated module, byte for byte, before the model's first attempt, and tells the
 model the import line. The model writes none of it. Its SHA3-256 is pinned; the patch guard rejects any diff that
-touches it (or shadows its name), and a modified copy at the end is a HOLD. On a HOLD with no accepted patch the
-helper is removed again, and a tampered copy is restored, so it never leaks into later items. Aegis's own tests prove
+touches it (or shadows its name), and a modified copy at the end is a HOLD. On any HOLD the item's tree is restored
+to its state before the item, so neither the helper nor a held patch leaks into later items or the output tree. Aegis's own tests prove
 the helper (mode by signature-kind matrix, prefix dispatch, truncated and length-confused encodings).
 
 **What the patch does.** It keeps every public name and signature. `sign()` returns
@@ -232,7 +233,8 @@ size grows from 64 B to about 3.4 KB: check header, cookie and message limits fi
 names the file, function and line. It fires when the helper is missing or modified; when a function that held a
 migrated classical sign or verify finding has no helper `sign` or `verify` call; when a PQC sign or verify call sits
 outside a callable passed to the helper (it would bypass the mode); when the mode argument is not a helper `mode()`
-call (for example a hard-coded `"hybrid-only"`); or when a changed file shadows the helper's module name. It reports
+call (for example a hard-coded `"hybrid-only"`); when a changed file shadows the helper's module name; or when a
+changed non-test file writes an `AEGIS_PQC_` environment setting (which would pin the mode in code). It reports
 only what it can see; see the unchecked list under [Limits](#limits).
 
 **Evidence.** Bundle format 1.3 records the rollout (strategy, setting, modes, default, protection at the default,
@@ -288,6 +290,12 @@ result with provider `mcp-agent`. See [MCP.md](MCP.md).
   helper; unparsable files; a migrated function renamed or removed. A public method passed into a helper slot can
   still be called directly from outside its module, which is unchecked. Rule 2 (a migrated function must call the
   helper) is unchecked when an earlier item's patch shifts the finding lines in the same file.
+- **Advancing is configuration only for services that generate their key, not for those that load one.** The
+  staged template (and patches shaped like it) refuses to mint a fresh ML-DSA-65 key for an existing Ed25519 key: a
+  service built as `TokenService(private_key=sk)` without `ml_keypair=` raises `ValueError` from
+  `pqc_public_key_bytes()` (rollout step 2) and from every sign in `sign-hybrid` or `hybrid-only`. Before step 2 such
+  a service needs a code change: call `export_ml_keypair()` once, store the secret like the Ed25519 key, and pass the
+  pair back as `ml_keypair=(public, secret)` wherever the service is constructed.
 - **One recorded exception to "all mode logic in the helper".** `jwt_eddsa`'s reference picks the JWT header `alg` by
   mode inside `issue()`: it keeps `"EdDSA"` in `classical` and `accept-both` so legacy verifiers keep working, and
   `verify` dispatches on the signature prefix, not the header.
