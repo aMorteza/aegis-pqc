@@ -295,7 +295,8 @@ class _Ctx:
     def __init__(self, data: dict | None):
         self.data = data
         self.skipped_lines: list[str] = []
-        self._expanded = False
+        self._base_done = False
+        self._extras_done: set[str] = set()
 
     def expand_self(self, target: str, where: str, reqs: list, sources: list):
         """`.`/`-e .[extras]` -> the project's static dependencies plus the named extras' items (pip would build it)."""
@@ -307,21 +308,19 @@ class _Ctx:
             raise ManifestError(f"{where}: self-reference '{target}' but pyproject.toml has no [project] table")
         _refuse_dynamic(proj)
         optional = {normalize(k): v for k, v in (proj.get("optional-dependencies") or {}).items()}
-        items = []
         for e in (x.strip() for x in (m.group(1) or "").split(",")):
-            if not e:
-                continue
-            if normalize(e) in optional:
-                items += optional[normalize(e)]
-            else:  # pip only warns about an unknown extra
+            if e and normalize(e) not in optional:  # pip only warns about an unknown extra
                 self.skipped_lines.append(f"{where}: unknown extra '{e}' in self-reference")
         # a [project] table without `dependencies` (and not dynamic) means zero runtime dependencies
-        if self._expanded:
-            return
-        self._expanded = True
         if "pyproject.toml" not in sources:
             sources.append("pyproject.toml")
-        for r in list(proj.get("dependencies") or ()) + items:
+        todo = [] if self._base_done else list(proj.get("dependencies") or ())
+        self._base_done = True  # the base dependencies are added once; extras are added once per name
+        for e in (x.strip() for x in (m.group(1) or "").split(",")):
+            if e and normalize(e) in optional and normalize(e) not in self._extras_done:
+                self._extras_done.add(normalize(e))
+                todo += optional[normalize(e)]
+        for r in todo:
             reqs.append((_check_requirement(r, f"{where} (pyproject.toml)"), []))
 
 
@@ -470,6 +469,8 @@ def plan_dependencies(root: str) -> DepPlan | None:
             if "pyproject.toml" not in sources:
                 sources.append("pyproject.toml")
             reqs += [(_check_requirement(r, "pyproject.toml"), []) for r in py]
+        reqs = list(dict.fromkeys((r, tuple(h)) for r, h in reqs))  # each requirement once
+        reqs = [(r, list(h)) for r, h in reqs]
         if not reqs:
             return None
         hashed = [bool(h) for _, h in reqs]

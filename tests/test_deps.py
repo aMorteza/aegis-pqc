@@ -230,8 +230,7 @@ def test_self_reference_forms_and_once_only(tmp_path, ref):
     write(tmp_path, "requirements.txt", f"{ref}\n-r requirements-test.txt\n")
     write(tmp_path, "requirements-test.txt", ".\n")
     plan = D.plan_dependencies(str(tmp_path))
-    # pyproject's own dependencies are appended once by the plan itself, once by the (single) self-reference
-    assert plan.requirements.splitlines().count("attrs>=23") == 2
+    assert plan.requirements.splitlines().count("attrs>=23") == 1
 
 
 def test_self_reference_with_extras_expands(tmp_path):
@@ -248,6 +247,23 @@ gpu = ["torch"]
     assert "attrs>=23" in reqs and "openai>=1" in reqs and "torch" not in reqs
     write(tmp_path, "requirements.txt", "-e .[ai]\n")
     assert "openai>=1" in D.plan_dependencies(str(tmp_path)).requirements.splitlines()
+
+
+def test_self_references_in_different_files_keep_every_extra(tmp_path):
+    write(tmp_path, "pyproject.toml", """
+[project]
+name = "x"
+dependencies = ["attrs>=23"]
+[project.optional-dependencies]
+a = ["aa"]
+b = ["bb"]
+""")
+    write(tmp_path, "requirements.txt", "-e .[a]\n")
+    write(tmp_path, "requirements-dev.txt", "-e .[b]\n")
+    reqs = D.plan_dependencies(str(tmp_path)).requirements.splitlines()
+    assert sorted(reqs) == ["aa", "attrs>=23", "bb"]
+    write(tmp_path, "requirements.txt", ".[a]\n.\n.[a,b]\n")  # plain `.` after extras, repeated extras
+    assert sorted(D.plan_dependencies(str(tmp_path)).requirements.splitlines()) == ["aa", "attrs>=23", "bb"]
 
 
 def test_self_reference_dynamic_deps_refused(tmp_path):
