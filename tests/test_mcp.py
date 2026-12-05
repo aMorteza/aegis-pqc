@@ -432,3 +432,47 @@ def test_mcp_cannot_write_operator_kind(fleet_ws):
     for word in ("mode_confirmed", "edge_confirmed", "edge_rejected", "key_collected", "operator_key", "executor.confirm",
                  "executor.override", "edge_accept", "add_key", "trust_update"):
         assert word not in src, word
+
+
+# ------------------------------------------------------------------ fleet review fixes
+@pytest.mark.parametrize("kw", [{"manifest": "/etc/passwd"}, {"manifest": "../aegis-fleet.toml"},
+                                {"fleet_dir": "/tmp/x"}, {"fleet_dir": "../fd"}])
+def test_fleet_paths_must_stay_inside_workspace(fleet_ws, kw):
+    from aegis.mcp_server import WorkspaceError
+    with pytest.raises(WorkspaceError, match="outside the workspace"):
+        _ft(fleet_ws, **kw)
+
+
+def test_fleet_dir_symlink_escape_refused(fleet_ws, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", fleet_ws / "linked")
+    from aegis.mcp_server import WorkspaceError
+    with pytest.raises(WorkspaceError, match="outside the workspace"):
+        _ft(fleet_ws, fleet_dir="linked")
+
+
+def test_main_refuses_escaping_fleet_path(fleet_ws, capsys):
+    from aegis.mcp_server import main
+    assert main(["--workspace", str(fleet_ws), "--sandbox", "none", "--allow-unsandboxed",
+                 "--fleet-dir", "/tmp/x"]) == 2
+    assert "outside the workspace" in capsys.readouterr().err
+
+
+def test_fleet_next_pull_requests_truncated_flag(fleet_ws):
+    out = call(_ft(fleet_ws), "aegis_fleet_next", {})
+    assert out["pull_requests_truncated"] is False
+
+
+def test_provider_flags_reach_port_factory(fleet_ws, monkeypatch):
+    import aegis.cli as ac
+    import aegis.fleet.executor as ex
+    seen = {}
+
+    def fake_execute(fleet, led, forge, actions, *, port, **k):
+        port("sig")
+        return []
+    monkeypatch.setattr(ex, "execute", fake_execute)
+    monkeypatch.setattr(ac, "_make_port", lambda a: seen.update(vars(a)))
+    prov = {"provider": "openai-compat", "model": "m1", "base_url": "http://h", "region": "r", "project": "p"}
+    call(_ft(fleet_ws, fleet_execute=True, provider=prov), "aegis_fleet_next", {})
+    assert {k: seen[k] for k in prov} == prov

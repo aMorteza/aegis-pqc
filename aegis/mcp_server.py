@@ -174,8 +174,8 @@ class AegisTools:
         self.budget = Budget(max_attempts)
         self.out_root = os.path.join(self.ws.root, ".aegis", "mcp")
         self.fleet_execute = bool(fleet_execute)
-        self.manifest_path = os.path.join(self.ws.root, manifest)
-        self.fleet_dir = os.path.join(self.ws.root, fleet_dir)
+        self.manifest_path = self.ws.resolve(manifest, must_exist=False)  # absolute, .. and symlink escapes refused
+        self.fleet_dir = self.ws.resolve(fleet_dir, must_exist=False)
         self.provider = dict(provider or {})
 
     # -- discovery
@@ -507,7 +507,8 @@ class AegisTools:
                 budgets=Budgets(patch_attempts=self.budget.max), orchestrator_options={
                     "allow_unsandboxed": self.allow_unsandboxed, **aegis_cli._deps_opts(a)})
             meta, shown = self._capped(results)
-            return {"dry_run": dry, "pull_requests": refreshed[:FLEET_LIST_CAP], "results": shown, **meta}
+            return {"dry_run": dry, "pull_requests": refreshed[:FLEET_LIST_CAP],
+                    "pull_requests_truncated": len(refreshed) > FLEET_LIST_CAP, "results": shown, **meta}
         return self._fleet(run)
 
     def _runner(self):
@@ -604,7 +605,8 @@ def build_server(tools: AegisTools):
     @guarded
     def aegis_fleet_status() -> dict:
         """Fleet migration status: per-service mode, open code PRs, holds, what blocks the next step, violations and
-        unconfirmed suggested trust edges. Refreshes pull request states from the forge (read-only for the repos)."""
+        unconfirmed suggested trust edges. Refreshes pull request states from the forge and records merged or closed
+        PRs in the fleet ledger (writer-key entries pr_merged / pr_closed)."""
         return tools.fleet_status()
 
     @srv.tool()
@@ -662,11 +664,15 @@ def main(argv=None) -> int:
     if a.sandbox == "none" and not a.allow_unsandboxed:
         print("--sandbox none needs --allow-unsandboxed (operator opt-in)", file=sys.stderr)
         return 2
-    tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed, rollout=a.rollout,
-                       fleet_execute=a.fleet_execute, manifest=a.manifest, fleet_dir=a.fleet_dir,
-                       provider={k: v for k, v in (("provider", a.provider), ("model", a.model),
-                                                   ("base_url", a.base_url), ("region", a.region),
-                                                   ("project", a.project)) if v})
+    try:
+        tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed, rollout=a.rollout,
+                           fleet_execute=a.fleet_execute, manifest=a.manifest, fleet_dir=a.fleet_dir,
+                           provider={k: v for k, v in (("provider", a.provider), ("model", a.model),
+                                                       ("base_url", a.base_url), ("region", a.region),
+                                                       ("project", a.project)) if v})
+    except WorkspaceError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     log.info("workspace %s, sandbox %s", tools.ws.root, a.sandbox)
     build_server(tools).run(a.transport)
     return 0
