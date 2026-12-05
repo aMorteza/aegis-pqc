@@ -462,6 +462,9 @@ class _Checkout:
         return bool(self._git("status", "--porcelain", "--", rel).strip())
 
 
+Checkout = _Checkout  # public name for the CLI (`fleet discover` clones the same way)
+
+
 def _run_bytes(argv):
     try:
         p = subprocess.run(argv, shell=False, check=False, capture_output=True, timeout=120)

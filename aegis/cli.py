@@ -15,6 +15,7 @@ COMMANDS = {
     "bench-scanner": "aegis.scanner_bench:main",
     "dashboard": "_dashboard_cmd",
     "export-dsse": "_export_dsse_cmd",
+    "fleet": "aegis.fleet.cli:main",
     "fuzz": "fuzz_cmd",
     "keygen": "keygen_cmd",
     "kms-check": "_kms_check_cmd",
@@ -110,9 +111,10 @@ def _dashboard_cmd(args):
     from .dashboard import build_dashboard
     target=args[0]; name=args[args.index("--name")+1] if "--name" in args else os.path.basename(os.path.abspath(target))
     out=args[args.index("--out")+1] if "--out" in args else "aegis-dashboard.html"
+    fs=json.load(open(args[args.index("--fleet-status")+1])) if "--fleet-status" in args else None  # from `aegis fleet status --json`
     inv=scan_path(target); cb=build_cbom(inv, name)
     open(out.replace(".html","-cbom.json"),"w").write(json.dumps(cb,indent=2))
-    open(out,"w").write(build_dashboard(inv, plan(inv)["steps"], cb, target, name))
+    open(out,"w").write(build_dashboard(inv, plan(inv)["steps"], cb, target, name, fleet_status=fs))
     print(f"Dashboard: {out} | CBOM: {out.replace('.html','-cbom.json')} | assets={cb['summary']['assets']} progress steps={len(plan(inv)['steps'])}")
     return 0
 

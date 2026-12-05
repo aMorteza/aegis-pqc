@@ -37,7 +37,21 @@ def _rank(step):
     if "HNDL" in axes: return (1,"Recorded traffic is exposed from today: every day classical adds sunk risk that migration cannot recover.")
     if "TNFL" in axes: return (2,"Forgeable after CRQC for any verifier still accepting the classical scheme.")
     return (3,"Defense in depth: below the IR 8547 deprecation horizon but not on a quantum axis.")
-def build_dashboard(inventory, plan_steps, cbom, root, name):
+def _fleet_section(fs):
+    """Small table from `aegis fleet status --json` (violations first)."""
+    e=H.escape
+    rows="".join(f'<tr><td><b>{e(str(v["service"]))}</b></td><td colspan="4" style="color:#f85149">VIOLATION: {e(str(v["reason"]))}</td></tr>'
+                 for v in fs.get("violations", []))
+    for s in fs.get("services", []):
+        blocked="<br>".join(e(r) for r in s.get("blocked_by", []))
+        hold="<br>".join(e(r) for r in (s.get("hold") or []))
+        rows+=(f'<tr><td><b>{e(str(s["id"]))}</b></td><td>{e(str(s["mode"]))}{" (manual)" if s.get("manual") else ""}</td>'
+               f'<td>{e(str(s.get("code_pr") or "none"))}</td><td>{hold}</td><td>{blocked}</td></tr>')
+    return (f'<h2>Fleet rollout - {e(str(fs.get("fleet", "")))}</h2><table><tr><th>Service</th><th>Mode</th><th>Code PR</th>'
+            f'<th>Hold</th><th>Blocked by</th></tr>{rows}</table>')
+
+
+def build_dashboard(inventory, plan_steps, cbom, root, name, fleet_status=None):
     inv=inventory; done=_progress(root, plan_steps)
     total_steps=len(plan_steps); done_steps=sum(1 for s in plan_steps if s["algorithm"] in done)
     pct=int(100*done_steps/total_steps) if total_steps else 0
@@ -59,6 +73,7 @@ def build_dashboard(inventory, plan_steps, cbom, root, name):
     for s in ranked:
         d = 100 if s["algorithm"] in done else 0
         bars+=f'<div class="bar-row"><span>{H.escape(s["algorithm"])}</span><div class="bar"><div style="width:{d}%"></div></div><span>{d}%</span></div>'
+    fleet_html=_fleet_section(fleet_status) if fleet_status else ""
     ts=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Aegis-PQC Client Dashboard - {H.escape(name)}</title>
 <style>body{{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:28px}}
@@ -82,6 +97,7 @@ td,th{{padding:9px 11px;border-bottom:1px solid #21262d;font-size:13px;vertical-
 {card("P0 items", sum(1 for s in plan_steps if s['priority'].startswith('P0')), "act before the 2030 deprecation")}
 {card("Migration progress", f"{pct}%", f"{done_steps} of {total_steps} plan steps complete")}
 </div>
+{fleet_html}
 <h2>Sunk vs remediable risk (PQC Topology model)</h2>
 <div class="panel"><b>HNDL:</b> traffic already recorded under classical key exchange is <b>sunk</b>: migration cannot recover it, and the sunk share grows every day the estate stays classical. What remains <b>remediable</b> is all future traffic, which is why key exchange ranks near the top.<br>
 <b>TNFL:</b> long-lived signed evidence is <b>remediable today and sunk forever after CRQC</b>: countersign it now (FIPS 204 + FIPS 205 anchor) and provenance survives; wait, and no one can ever again distinguish the original from a forgery. That closing window is why re-anchoring ranks first.</div>

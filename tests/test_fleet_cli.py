@@ -1,0 +1,155 @@
+"""Task 9: `aegis fleet ...` and the dashboard fleet section."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from aegis import cli, keystore, signing
+from aegis.dashboard import build_dashboard
+from aegis.fleet import cli as fc
+from aegis.fleet import operator_key as ok
+from aegis.fleet.forge import FakeForge
+from aegis.fleet.ledger import Ledger
+from aegis.fleet.manifest import load
+
+PASS = "correct horse battery"
+ED = "a" * 64
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+
+
+def _manifest(path, writer, operator, services=None):
+    services = services or f'''[[service]]
+id = "sig"
+repo = "/nonexistent/sig.git"
+language = "Go"
+roles = ["signer"]
+signer_ed25519_public_keys = ["{ED}"]
+max_signature_lifetime = "1h"
+
+[[service]]
+id = "ver"
+repo = "/nonexistent/ver.git"
+language = "Go"
+roles = ["verifier"]
+
+[[trust]]
+verifier = "ver"
+signer = "sig"
+'''
+    path.write_text(f'version = 1\nfleet = "f"\n\n{services}\n[ledger]\nwriters = ["{writer}"]\noperators = ["{operator}"]\n')
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("AEGIS_HOME", str(home))
+    writer = signing.keygen()
+    monkeypatch.setattr(ok, "_prompt", lambda label: PASS)
+    operator = ok.keygen()
+    man = tmp_path / "aegis-fleet.toml"
+    _manifest(man, writer, operator)
+    fdir = tmp_path / "fleet"
+    base = ["--manifest", str(man), "--fleet-dir", str(fdir)]
+
+    def run(*args):
+        return fc.main([args[0], *([args[1]] if args[0] in ("edge", "key", "trust") else []),
+                        *args[(2 if args[0] in ("edge", "key", "trust") else 1):], *base])
+    assert fc.main(["init", *base]) == 0
+    return type("Env", (), {"run": staticmethod(run), "base": base, "fdir": fdir, "man": man, "home": home,
+                            "writer": writer, "operator": operator})
+
+
+def test_fleet_in_commands_table():
+    assert list(cli.COMMANDS) == sorted(cli.COMMANDS)
+    assert cli.COMMANDS["fleet"] == "aegis.fleet.cli:main"
+    assert callable(cli._resolve(cli.COMMANDS["fleet"]))
+
+
+def test_plan_json_shape(env, capsys):
+    capsys.readouterr()
+    assert env.run("plan", "--json") == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["fleet"] == "f" and doc["actions"]
+    assert set(doc["actions"][0]) == {"service", "kind", "target_mode", "allowed", "blocked_by"}
+
+
+def test_status_shows_violations_first(env, capsys):
+    assert env.run("confirm", "sig", "sign-hybrid") == 0  # out of order: no key collected, verifier below accept-both
+    capsys.readouterr()
+    assert env.run("status") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("VIOLATION sig:") and out.index("VIOLATION") < out.index("mode=")
+    assert env.run("status", "--json") == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["violations"] and [s["id"] for s in doc["services"]] == ["sig", "ver"]
+    assert next(s for s in doc["services"] if s["id"] == "sig")["mode"] == "sign-hybrid"
+
+
+def test_ledger_failure_exits_3(env, capsys):
+    p = env.fdir / "fleet-state.json"
+    entries = json.loads(p.read_text())
+    entries[0]["actor"] = "mallory/cli"
+    p.write_text(json.dumps(entries))
+    for cmd in (("plan",), ("status",), ("confirm", "sig", "accept-both"), ("verify",)):
+        assert env.run(*cmd) == 3
+    assert "ledger verification failed" in capsys.readouterr().err
+
+
+def test_operator_command_without_tty_fails(env):
+    before = (env.fdir / "fleet-state.json").read_bytes()
+    r = subprocess.run([sys.executable, "-m", "aegis", "fleet", "confirm", "sig", "accept-both", *env.base],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=ROOT,
+                       env={**os.environ, "AEGIS_HOME": str(env.home)})
+    assert r.returncode == 4 and "interactive terminal" in r.stderr
+    assert (env.fdir / "fleet-state.json").read_bytes() == before
+
+
+def test_confirm_peer_keys_without_value_prints_expected_and_exits_2(env, capsys):
+    capsys.readouterr()
+    assert env.run("confirm", "ver", "accept-both", "--peer-keys") == 2
+    assert "current expected value for ver:" in capsys.readouterr().out
+    assert len(Ledger(str(env.fdir), load(str(env.man))).entries()) == 1
+
+
+def test_init_never_overwrites_manifest_and_writes_starter(tmp_path, monkeypatch):
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path / "home"))
+    os.makedirs(tmp_path / "home")
+    signing.keygen()
+    monkeypatch.setattr(ok, "_prompt", lambda label: PASS)
+    ok.keygen()
+    man, fdir = tmp_path / "m.toml", tmp_path / "fd"
+    base = ["--manifest", str(man), "--fleet-dir", str(fdir)]
+    assert fc.main(["init", "--from-repos", "git@x:a/svc.git", "git@x:b/svc.git", "--name", "f", *base]) == 0
+    fleet = load(str(man))
+    assert sorted(fleet.services) == ["svc", "svc-2"]
+    text = man.read_text()
+    fdir2 = tmp_path / "fd2"
+    assert fc.main(["init", "--from-repos", "git@x:other.git", "--manifest", str(man), "--fleet-dir", str(fdir2)]) == 0
+    assert man.read_text() == text
+
+
+def test_next_dry_run_and_forge_seam(env, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(fc, "_forge", lambda: FakeForge(str(tmp_path / "forge")))
+    capsys.readouterr()
+    assert env.run("next") == 0
+    out = capsys.readouterr().out
+    assert "DRY RUN" in out and "estimated model calls: 0" in out
+    assert len(Ledger(str(env.fdir), load(str(env.man))).entries()) == 1
+
+
+def test_dashboard_fleet_section_renders(env, capsys):
+    env.run("confirm", "sig", "sign-hybrid")
+    capsys.readouterr()
+    env.run("status", "--json")
+    fs = json.loads(capsys.readouterr().out)
+    from aegis.cbom import build_cbom
+    from aegis.planner import plan
+    from aegis.scanner import scan_path
+    sample = os.path.join(ROOT, "examples", "vuln-sample")
+    inv = scan_path(sample)
+    page = build_dashboard(inv, plan(inv)["steps"], build_cbom(inv, "d"), sample, "D", fleet_status=fs)
+    assert "Fleet rollout - f" in page and "VIOLATION" in page and "sign-hybrid" in page
+    assert "Fleet rollout" not in build_dashboard(inv, plan(inv)["steps"], build_cbom(inv, "d"), sample, "D")
