@@ -75,3 +75,31 @@ helper-integrity and rollout-shape checks as any other.
 
 The agent writes the differential tests, as a model does under `aegis remediate`. The gate keeps them honest: they
 must pass on the migrated code, fail on the original and kill every patch-derived mutant.
+
+## Fleet
+
+With a fleet manifest (`aegis-fleet.toml`, see the fleet planner design) the server also exposes the planner to the agent.
+The manifest and the ledger directory are server configuration, resolved inside `--workspace`:
+`aegis mcp --manifest aegis-fleet.toml --fleet-dir .aegis-fleet` (these defaults).
+
+| Tool | What it does |
+|---|---|
+| `aegis_fleet_status()` | Per-service mode, code PR, holds, blockers, violations and unconfirmed suggested edges (same document as `aegis fleet status --json`); refreshes pull request states |
+| `aegis_fleet_plan()` | The planner's next actions, allowed or blocked with reasons (same as `aegis fleet plan --json`) |
+| `aegis_fleet_discover()` | Looks for undeclared signer-verifier relationships; records `edge_suggested` entries only, never accepts one |
+| `aegis_fleet_next()` | Next fleet step. **A dry run** (no pushes, no model calls) unless the server was started with `--fleet-execute` |
+
+None of these tools takes an argument. In particular nothing the agent passes can turn on execution:
+`--fleet-execute` is a server command-line flag set by the operator. With it, `aegis_fleet_next` behaves like
+`aegis fleet next --execute`, using the server's `--sandbox`, `--image`, `--allow-unsandboxed` and the model options
+`--provider`, `--model`, `--base-url`, `--region`, `--project` (else the manifest's defaults). Lists in results (plan
+actions, suggestions, results, pull requests) are capped at 100 entries with `truncated: true`.
+
+Every tool verifies the ledger first. A broken ledger or an invalid manifest returns `{"error", "error_kind"}`
+(`ledger`, `manifest` or `fleet`), not a stack trace.
+
+**There are no operator tools, on purpose.** Confirming a mode, accepting or rejecting a trust edge, adding a signer key,
+overriding a hold and updating the trust anchor are signed with the operator key, which needs its passphrase at an
+interactive terminal (`aegis fleet confirm|edge|key add|override|trust update`). The MCP server signs only with the writer
+key (ledger actor `<user>/mcp`) and only writes writer kinds (`edge_suggested`, `pr_opened`, `pr_merged`, `pr_closed`,
+`hold`); the ledger refuses anything else without the passphrase prompt, which the server never has.

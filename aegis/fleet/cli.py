@@ -17,6 +17,7 @@ import time
 
 from .. import keystore
 from . import discover, executor, keys, ledger as L, manifest, operator_key, planner
+from .report import action_dict as _action_dict, plan_doc, status_doc
 from .forge import ForgeError
 from .state import MODES, state_from_ledger
 
@@ -98,11 +99,6 @@ def _open(a, verify=True):
 
 def _state(fleet, led):
     return state_from_ledger(led.entries(), fleet)
-
-
-def _action_dict(x):
-    return {"service": x.service, "kind": x.kind, "target_mode": x.target_mode, "allowed": x.allowed,
-            "blocked_by": list(x.blocked_by)}
 
 
 def _slug(repo, taken):
@@ -212,7 +208,7 @@ def _plan(a):
     fleet, led = _open(a)
     actions = planner.plan(fleet, _state(fleet, led), _now())
     if a.json:
-        _out(json.dumps({"fleet": fleet.name, "actions": [_action_dict(x) for x in actions]}, indent=2))
+        _out(json.dumps(plan_doc(fleet, actions), indent=2))
         return 0
     for x in actions:
         what = x.kind if x.target_mode is None or x.kind == "violation" else f"{x.kind} -> {x.target_mode}"
@@ -297,20 +293,8 @@ def _status(a):
         refreshed = [{"url": "", "error": str(err)}]
     st = _state(fleet, led)
     actions = planner.plan(fleet, st, _now())
-    services = []
-    for sid in sorted(fleet.services):
-        mine = [x for x in actions if x.service == sid and x.kind != "violation"]
-        blocked = []
-        for x in mine:
-            blocked += [r for r in x.blocked_by if r not in blocked]
-        services.append({"id": sid, "mode": st.modes.get(sid, ("classical", None))[0], "manual": sid in st.manual,
-                         "code_pr": st.code_pr.get(sid),
-                         "hold": st.holds[sid]["reasons"] if sid in st.holds else None, "blocked_by": blocked,
-                         "next": [_action_dict(x) for x in mine]})
-    doc = {"fleet": fleet.name,
-           "violations": [{"service": x.service, "reason": x.blocked_by[0]} for x in actions if x.kind == "violation"],
-           "services": services, "suggested_edges": [list(e) for e in sorted(st.suggested_open)],
-           "pull_requests": refreshed}
+    doc = status_doc(fleet, st, actions, refreshed)
+    services = doc["services"]
     if a.json:
         _out(json.dumps(doc, indent=2))
         return 0

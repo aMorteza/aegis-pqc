@@ -29,6 +29,7 @@ from .inference.port import BasePort, ModelDescriptor, PortError, RawCompletion
 
 log = logging.getLogger("aegis.mcp")
 STATE_FILE = "mcp-budgets.json"
+FLEET_LIST_CAP = 100  # entries per list in a fleet tool result; more sets "truncated"
 
 
 # ------------------------------------------------------------------ workspace guard
@@ -158,9 +159,11 @@ def _touches(diff: str) -> list[str]:
 # ------------------------------------------------------------------ tool implementations (plain functions, testable)
 class AegisTools:
     def __init__(self, workspace: str, sandbox: str = "docker", image: str | None = None, max_attempts: int = 4,
-                 allow_unsandboxed: bool = False, rollout: str | None = None):
+                 allow_unsandboxed: bool = False, rollout: str | None = None, fleet_execute: bool = False,
+                 manifest: str = "aegis-fleet.toml", fleet_dir: str = ".aegis-fleet", provider: dict | None = None):
         """rollout: server configuration ("staged" or "cutover"); None takes the scope's value. Tools never accept
-        it as an argument."""
+        it as an argument. fleet_execute, manifest, fleet_dir and provider (model port options) are server
+        configuration too: the fleet tools take no arguments."""
         from .scope import ROLLOUTS
         if rollout is not None and rollout not in ROLLOUTS:
             raise ValueError(f"rollout must be one of {list(ROLLOUTS)}")
@@ -170,6 +173,10 @@ class AegisTools:
         self.allow_unsandboxed = allow_unsandboxed
         self.budget = Budget(max_attempts)
         self.out_root = os.path.join(self.ws.root, ".aegis", "mcp")
+        self.fleet_execute = bool(fleet_execute)
+        self.manifest_path = os.path.join(self.ws.root, manifest)
+        self.fleet_dir = os.path.join(self.ws.root, fleet_dir)
+        self.provider = dict(provider or {})
 
     # -- discovery
     def scan(self, path: str = ".", limit: int = 50) -> dict:
@@ -402,6 +409,107 @@ class AegisTools:
             return "HOLD - could not check the git working tree"
         return None
 
+    # -- fleet planner (read and plan; execution only when the operator started the server with --fleet-execute).
+    # Only writer-key ledger kinds are ever written here (actor "<user>/mcp"); operator kinds (confirm, edge
+    # decisions, keys, overrides, trust updates) need the operator passphrase at a terminal and have no tool.
+    def _fleet(self, fn):
+        from .fleet import discover, executor, ledger as L, manifest
+        from .fleet.forge import ForgeError
+        try:
+            fleet = manifest.load(self.manifest_path)
+            led = L.Ledger(self.fleet_dir, fleet)
+            led.verify()
+            return fn(fleet, led)
+        except L.LedgerError as e:
+            return {"error": f"ledger verification failed: {e}", "error_kind": "ledger"}
+        except manifest.ManifestError as e:
+            return {"error": str(e), "error_kind": "manifest"}
+        except (ForgeError, executor.CheckoutError, discover.DiscoverError, OSError, ValueError, SystemExit) as e:
+            return {"error": str(e) or type(e).__name__, "error_kind": "fleet"}
+
+    @staticmethod
+    def _capped(items: list) -> tuple[dict, list]:
+        return {"total": len(items), "truncated": len(items) > FLEET_LIST_CAP}, items[:FLEET_LIST_CAP]
+
+    def fleet_status(self) -> dict:
+        import time
+        from .fleet import cli as fc, executor, ledger as L, planner, report
+        from .fleet.forge import ForgeError
+        from .fleet.state import state_from_ledger
+
+        def run(fleet, led):
+            try:
+                refreshed = executor.refresh(led, fleet, fc._forge(), L.actor("mcp"))
+            except (ForgeError, OSError) as err:
+                refreshed = [{"url": "", "error": str(err)}]
+            st = state_from_ledger(led.entries(), fleet)
+            doc = report.status_doc(fleet, st, planner.plan(fleet, st, time.time()), refreshed)
+            for k in ("violations", "suggested_edges", "pull_requests"):
+                meta, doc[k] = self._capped(doc[k])
+                doc[f"{k}_truncated"] = meta["truncated"]
+            doc["truncated"] = any(doc[f"{k}_truncated"] for k in ("violations", "suggested_edges", "pull_requests"))
+            return doc
+        return self._fleet(run)
+
+    def fleet_plan(self) -> dict:
+        import time
+        from .fleet import planner, report
+        from .fleet.state import state_from_ledger
+
+        def run(fleet, led):
+            doc = report.plan_doc(fleet, planner.plan(fleet, state_from_ledger(led.entries(), fleet), time.time()))
+            meta, doc["actions"] = self._capped(doc["actions"])
+            return {**doc, **meta}
+        return self._fleet(run)
+
+    def fleet_discover(self) -> dict:
+        from .fleet import discover, executor, ledger as L
+        from .fleet.state import state_from_ledger
+
+        def run(fleet, led):
+            work = os.path.join(self.fleet_dir, "work")
+            checkouts = {sid: executor.Checkout(svc, os.path.join(os.path.abspath(work), sid)).path
+                         for sid, svc in fleet.services.items()}
+            sugg = discover.suggest(fleet, checkouts, state_from_ledger(led.entries(), fleet))
+            written = discover.record(led, sugg, L.actor("mcp"))  # edge_suggested only (a writer kind)
+            meta, shown = self._capped(sugg)
+            return {"suggestions": [{"verifier": s["verifier"], "signer": s["signer"],
+                                     "evidence_count": len(s["evidence"])} for s in shown],
+                    "recorded": len(written), **meta}
+        return self._fleet(run)
+
+    def fleet_next(self) -> dict:
+        import time
+        from types import SimpleNamespace
+        from . import cli as aegis_cli
+        from .fleet import cli as fc, executor, ledger as L, planner
+        from .fleet.forge import ForgeError
+        from .fleet.state import state_from_ledger
+        from .remediate.orchestrator import Budgets
+        from .sandbox import SandboxRunner
+
+        def run(fleet, led):
+            actor, dry = L.actor("mcp"), not self.fleet_execute
+            forge = fc._forge()
+            refreshed = executor.refresh(led, fleet, forge, actor)
+            actions = planner.plan(fleet, state_from_ledger(led.entries(), fleet), time.time())
+            d = fleet.defaults
+            o = {"provider": "anthropic", "no_fallbacks": False, "base_url": None, "region": None, "project": None,
+                 "model": None, "deps_cache": None, "index_url": None, "no_resolve_deps": False,
+                 "require_locked_deps": False, "deps_max_resolve_gib": 2.0, "deps_cache_max_gib": 20.0,
+                 "egress_host": []}
+            o.update({k: d[k] for k in ("provider", "model", "base_url", "region", "project") if d.get(k)})
+            o.update(self.provider)
+            a = SimpleNamespace(**o)
+            results = executor.execute(
+                fleet, led, forge, actions, port=lambda _sid: aegis_cli._make_port(a),
+                workdir=os.path.join(self.fleet_dir, "work"), dry_run=dry, actor=actor, sandbox=self._runner(),
+                budgets=Budgets(patch_attempts=self.budget.max), orchestrator_options={
+                    "allow_unsandboxed": self.allow_unsandboxed, **aegis_cli._deps_opts(a)})
+            meta, shown = self._capped(results)
+            return {"dry_run": dry, "pull_requests": refreshed[:FLEET_LIST_CAP], "results": shown, **meta}
+        return self._fleet(run)
+
     def _runner(self):
         from .sandbox import SandboxRunner
         kw = {"image": self.image} if self.image else {}  # else the engine's default sandbox image
@@ -492,6 +600,33 @@ def build_server(tools: AegisTools):
         """Explain a HOLD verdict and what to do about it."""
         return tools.explain_hold(verdict)
 
+    @srv.tool()
+    @guarded
+    def aegis_fleet_status() -> dict:
+        """Fleet migration status: per-service mode, open code PRs, holds, what blocks the next step, violations and
+        unconfirmed suggested trust edges. Refreshes pull request states from the forge (read-only for the repos)."""
+        return tools.fleet_status()
+
+    @srv.tool()
+    @guarded
+    def aegis_fleet_plan() -> dict:
+        """The fleet planner's next actions per service (allowed or blocked, with reasons). Read-only."""
+        return tools.fleet_plan()
+
+    @srv.tool()
+    @guarded
+    def aegis_fleet_discover() -> dict:
+        """Look for undeclared signer-verifier relationships in the fleet's repositories. Records only unconfirmed
+        suggestions; a human operator accepts or rejects them at a terminal."""
+        return tools.fleet_discover()
+
+    @srv.tool()
+    @guarded
+    def aegis_fleet_next() -> dict:
+        """Run the next fleet step. A dry run (no pushes, no model calls) unless the server operator started it with
+        --fleet-execute; nothing you pass can change that."""
+        return tools.fleet_next()
+
     return srv
 
 
@@ -509,6 +644,15 @@ def main(argv=None) -> int:
     ap.add_argument("--rollout", default=None, choices=["staged", "cutover"],
                     help="rollout strategy for Python items (default: from scope, staged in pilot-v3); server "
                          "configuration only, never a tool argument")
+    ap.add_argument("--fleet-execute", action="store_true",
+                    help="let aegis_fleet_next execute (push branches, call the model); default is a dry run. "
+                         "Operator opt-in, never a tool argument")
+    ap.add_argument("--manifest", default="aegis-fleet.toml", help="fleet manifest, relative to --workspace")
+    ap.add_argument("--fleet-dir", default=".aegis-fleet", help="fleet ledger directory, relative to --workspace")
+    ap.add_argument("--provider", default=None, choices=["anthropic", "bedrock", "vertex", "foundry", "openai-compat"],
+                    help="model provider for --fleet-execute (default: the manifest's, else anthropic)")
+    for f in ("model", "base-url", "region", "project"):
+        ap.add_argument(f"--{f}", default=None, help=f"model {f} for --fleet-execute")
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="aegis-mcp %(levelname)s %(message)s")
     if a.reset_budgets:
@@ -518,7 +662,11 @@ def main(argv=None) -> int:
     if a.sandbox == "none" and not a.allow_unsandboxed:
         print("--sandbox none needs --allow-unsandboxed (operator opt-in)", file=sys.stderr)
         return 2
-    tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed, rollout=a.rollout)
+    tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed, rollout=a.rollout,
+                       fleet_execute=a.fleet_execute, manifest=a.manifest, fleet_dir=a.fleet_dir,
+                       provider={k: v for k, v in (("provider", a.provider), ("model", a.model),
+                                                   ("base_url", a.base_url), ("region", a.region),
+                                                   ("project", a.project)) if v})
     log.info("workspace %s, sandbox %s", tools.ws.root, a.sandbox)
     build_server(tools).run(a.transport)
     return 0
