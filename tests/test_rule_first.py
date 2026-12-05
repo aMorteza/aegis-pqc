@@ -13,7 +13,7 @@ from aegis.sandbox import SandboxRunner
 from test_remediate import FIX, PR_DESC, TOKEN_TESTS, good_script, items_for, make_test_proposal
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-QUAL = scopes.QUALIFICATION_SCOPE
+QUAL = scopes.QUALIFICATION_SCOPE_V1  # cutover-shaped template runs (token answer book); staged ones below
 
 
 def _run(tmp_path, name, script, rule_first_on=True, src=None):

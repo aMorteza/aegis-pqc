@@ -143,6 +143,7 @@ def test_orchestrator_holds_side_channel_before_the_test_phase(tmp_path):
     wire-contract check before any test-author call (the script has no answer for one)."""
     pytest.importorskip("jsonschema")
     from aegis.inference.adapters import RecordedPort
+    from aegis import scope as scopes
     from aegis.qualify import qualify
     from aegis.remediate.orchestrator import Budgets
     from aegis.sandbox import SandboxRunner
@@ -150,7 +151,7 @@ def test_orchestrator_holds_side_channel_before_the_test_phase(tmp_path):
         patch = json.load(f)
     rep = qualify(lambda n: RecordedPort([patch], model="recorded"), [("decoy_hmac", os.path.join(FX, "decoy_hmac", "before"))],
                   str(tmp_path), SandboxRunner(backend="none"), Budgets(patch_attempts=1, test_attempts=1),
-                  allow_unsandboxed=True)
+                  allow_unsandboxed=True, scope=scopes.load(scopes.QUALIFICATION_SCOPE_V1))  # recorded book: cutover
     (row,) = rep["fixtures"]
     assert row["actual"] == "HOLD" and row["correct"] is False
     run = json.loads((tmp_path / "decoy_hmac" / "remediation-run.json").read_text())

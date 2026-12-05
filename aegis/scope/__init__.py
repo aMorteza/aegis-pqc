@@ -19,7 +19,9 @@ from ..findings import EVIDENCE
 DEFAULT_SCOPE = os.path.join(os.path.dirname(__file__), "pilot-v3.json")
 PILOT_V1 = os.path.join(os.path.dirname(__file__), "pilot-v1.json")
 # Model qualification measures capability, not the pilot allow-list: every policy, language and pattern, companions on.
-QUALIFICATION_SCOPE = os.path.join(os.path.dirname(__file__), "qualification-v1.json")
+# v2 adds the staged rollout for the Ed25519 policy; v1 (cutover everywhere) stays loadable for replaying old books.
+QUALIFICATION_SCOPE = os.path.join(os.path.dirname(__file__), "qualification-v2.json")
+QUALIFICATION_SCOPE_V1 = os.path.join(os.path.dirname(__file__), "qualification-v1.json")
 _KEYS = {"scope", "version", "title", "summary", "policies", "eligibility_evidence", "exclude_paths",
          "max_files_per_item", "verification", "out_of_scope"}
 _OPTIONAL_KEYS = {"companions"}  # absent means false, so older scope files keep their hash

@@ -36,7 +36,7 @@ def test_api_keys_never_reach_outputs_and_leaf_has_host_only(tmp_path, monkeypat
     port = OpenAICompatPort(f"https://user:{SECRETS[2]}@llm.internal.example:8443/v1?token={SECRETS[3]}", "m",
                             transport=transport)
     o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(), allow_unsandboxed=True,
-                     scope=scopes.load(scopes.QUALIFICATION_SCOPE))
+                     scope=scopes.load(scopes.QUALIFICATION_SCOPE_V1))  # wrapper/after answers are cutover-shaped
     out = tmp_path / "out"
     rec = o.run(os.path.join(FIX, "wrapper", "before"), str(out))
     (it,) = rec["items"]

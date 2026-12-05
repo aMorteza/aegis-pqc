@@ -144,7 +144,7 @@ eligibility = {
   companion flags, exact patterns (id, regex), task text, the example's path and hash, and the allowed new dependencies.
 - **Scope document.** The pilot allow-list (`aegis/scope/pilot-v2.json` by default). Every key is meaningful, and
   the loader rejects unknown keys, so the scope cannot change without its hash changing. The one optional key,
-  `companions` (boolean), is treated as false when absent. `aegis qualify` uses `aegis/scope/qualification-v1.json`.
+  `companions` (boolean), is treated as false when absent. `aegis qualify` uses `aegis/scope/qualification-v2.json` (v1 plus `"rollout": "staged"` on the Ed25519 policy; v1 stays loadable).
 - **Override.** `override` is true only when the item was outside the scope and the operator passed
   `--scope-override REASON`. The reason is signed. Policy preconditions can never be overridden.
 
