@@ -338,25 +338,29 @@ class Ledger:
         check_manifest(self.fleet, verify_chain(entries))
         _advance_anchor(entries)
 
-    def append(self, kind: str, data: dict, actor: str) -> dict:
+    def append(self, kind: str, data: dict, actor: str, skip_if=None) -> dict | None:
         """Verify, sign with the operator key (operator kinds; one prompt) or the writer key, write atomically.
 
-        An operator append holds the ledger lock while it waits at the passphrase prompt."""
+        An operator append holds the ledger lock while it waits at the passphrase prompt. skip_if: a predicate on the
+        verified entries, evaluated under the lock; when it returns True nothing is written and None is returned
+        (lets concurrent writers dedupe, e.g. two refreshes recording the same merge)."""
         if kind == "genesis":
             raise LedgerError("genesis is written only by init_genesis()")
         if kind == "trust_update":
             raise LedgerError("trust_update is written only by trust_update()")
         if kind not in OPERATOR_KINDS | WRITER_KINDS:
             raise LedgerError(f"unknown kind {kind!r}")
-        return self._append(kind, data, actor)
+        return self._append(kind, data, actor, skip_if=skip_if)
 
-    def _append(self, kind: str, data: dict, actor: str, manifest_first: bool = True) -> dict:
+    def _append(self, kind: str, data: dict, actor: str, manifest_first: bool = True, skip_if=None) -> dict | None:
         """manifest_first=False (trust_update only) skips the pre-append manifest match, never the chain check."""
         with _locked(self.lock_path):
             entries = _read(self.path)
             state = verify_chain(entries)
             if manifest_first:
                 check_manifest(self.fleet, state)
+            if skip_if is not None and skip_if(entries):
+                return None
             entry = _sign_entry(entries, kind, data, actor, state)
             candidate = entries + [entry]
             check_manifest(self.fleet, verify_chain(candidate))

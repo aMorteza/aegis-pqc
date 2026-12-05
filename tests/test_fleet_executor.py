@@ -203,7 +203,7 @@ def test_repush_after_branch_moved_is_a_conflict(tmp_path, monkeypatch):
     foreign = _git("rev-parse", "HEAD", cwd=other).strip()
     n = len(ledger.entries())
     assert _code("svc") in ex.next_actions(fleet, ledger, time.time())
-    (res2,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _reference())
+    (res2,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _never)  # refused before any model call
     assert "conflict" in res2 and "pr" not in res2
     assert len(ledger.entries()) == n and len(_prs(forge)) == 1
     assert _git("rev-parse", "aegis/svc/pqc-staged", cwd=repo).strip() == foreign
@@ -296,7 +296,8 @@ def test_mode_config_pr_and_checklist_fallback(tmp_path, monkeypatch):
     forge = FakeForge(str(tmp_path / "forge"))
     acts = [Action(s, "mode", "accept-both", ()) for s in ("cfg", "nocfg", "badkey")]
     dry = _run(fleet, ledger, forge, acts, tmp_path, _never, dry_run=True)
-    assert [r.get("would") for r in dry] == ["pr", "checklist", "pr"] and _prs(forge) == []
+    assert [r.get("would") for r in dry] == ["pr", "checklist", "checklist"] and _prs(forge) == []
+    assert _branches(r1) == [] and not _git("status", "--porcelain", cwd=tmp_path / "work" / "cfg").strip()
     res = _run(fleet, ledger, forge, acts, tmp_path, _never)
     br = "aegis/cfg/pqc-mode-accept-both"
     assert res[0]["pr"] and res[0]["branch"] == br
@@ -427,3 +428,138 @@ def test_override_and_edge_decisions(tmp_path, monkeypatch):
         ex.edge_accept(ledger, "ver", "ver", ACTOR)
     st = state_from_ledger(ledger.entries(), fleet)
     assert st.overrides == {"sig": "all verifiers listed by the platform team"} and ("ver", "sig") in st.rejected
+
+
+def test_push_then_crash_recovers_without_model_calls(tmp_path, monkeypatch):
+    """The branch was pushed from this work directory, then create_pr failed: the retry proves the remote branch is
+    ours (local ref == remote), opens the PR and records it with no model call."""
+    from aegis.fleet.forge import ForgeError
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+    forge = FakeForge(str(tmp_path / "forge"))
+    real = forge.create_pr
+
+    def boom(*a, **k):
+        raise ForgeError("network down")
+    monkeypatch.setattr(forge, "create_pr", boom)
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _reference())
+    assert "error" in res and _branches(repo) == ["aegis/svc/pqc-staged"] and _prs(forge) == []
+    assert "pr_opened" not in _kinds(ledger)
+    monkeypatch.setattr(forge, "create_pr", real)
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _never)
+    head = _git("rev-parse", "aegis/svc/pqc-staged", cwd=repo).strip()
+    (pr,) = _prs(forge)
+    assert res["pr"] == pr["url"] and res["head_sha"] == head
+    assert ledger.entries()[-1]["data"] == {"service": "svc", "kind": "code", "url": pr["url"],
+                                            "branch": "aegis/svc/pqc-staged", "head_sha": head}
+
+
+def _foreign_branch(tmp_path, repo, branch="aegis/svc/pqc-staged"):
+    other = tmp_path / "foreign"
+    _git("clone", repo, str(other), cwd=tmp_path)
+    _git("switch", "-c", branch, cwd=other)
+    (other / "foreign.txt").write_text("not ours\n")
+    _git("add", "foreign.txt", cwd=other)
+    _git("commit", "-m", "foreign", cwd=other)
+    _git("push", "origin", branch, cwd=other)
+    return _git("rev-parse", "HEAD", cwd=other).strip()
+
+
+def test_foreign_remote_branch_is_a_conflict_without_model_calls(tmp_path, monkeypatch):
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+    forge = FakeForge(str(tmp_path / "forge"))
+    foreign = _foreign_branch(tmp_path, repo)
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _never)
+    assert "conflict" in res and _prs(forge) == [] and _kinds(ledger) == ["genesis"]
+    # an open PR on a branch this work directory did not push is not adopted either
+    forge.create_pr(repo, "aegis/svc/pqc-staged", "main", "someone", "else")
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _never)
+    assert "conflict" in res and _kinds(ledger) == ["genesis"]
+    assert _git("rev-parse", "aegis/svc/pqc-staged", cwd=repo).strip() == foreign
+
+
+def _fake_run(stray=False):
+    """Orchestrator.run stand-in: one SHIP item changing signer/service.py, adding a test, the helper, the bundle."""
+    def run(self, repo, out_dir, only=None):
+        tree = os.path.join(out_dir, "tree")
+        shutil.copytree(repo, tree, ignore=shutil.ignore_patterns(".git"))
+        with open(os.path.join(tree, "signer", "service.py"), "a") as f:
+            f.write("\n# patched\n")
+        files = ("tests/test_new.py", "signer/aegis_pqc_rollout.py", ".aegis/attestations/wi-1.json")
+        for rel in files + (("stray.txt",) if stray else ()):
+            os.makedirs(os.path.dirname(os.path.join(tree, rel)) or tree, exist_ok=True)
+            with open(os.path.join(tree, rel), "w") as f:
+                f.write("x\n")
+        diff = "--- a/signer/service.py\n+++ b/signer/service.py\n@@ -1 +1,2 @@\n x\n+# patched\n"
+        return {"items": [{"id": "wi-1", "directory": "signer", "verdict": "SHIP", "applied_diff": diff,
+                           "gate": {"new_tests": ["tests/test_new.py"]}, "rollout_helper": "signer/aegis_pqc_rollout.py",
+                           "pr": {"summary": "s"}}]}
+    return run
+
+
+@pytest.mark.parametrize("stray", [False, True])
+def test_pushed_paths_come_from_the_run_record(tmp_path, monkeypatch, stray):
+    from aegis.remediate import orchestrator as orch
+    monkeypatch.setattr(orch.Orchestrator, "run", _fake_run(stray))
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+    forge = FakeForge(str(tmp_path / "forge"))
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, object())  # the fake run never calls the port
+    if stray:
+        assert "stray.txt" in " ".join(res["hold"]) and _branches(repo) == [] and _prs(forge) == []
+        assert ledger.entries()[-1]["kind"] == "hold"
+    else:
+        pushed = sorted(_git("diff", "--name-only", "main", "aegis/svc/pqc-staged", cwd=repo).split())
+        assert pushed == [".aegis/attestations/wi-1.json", "signer/aegis_pqc_rollout.py", "signer/service.py",
+                          "tests/test_new.py"]
+
+
+def test_deleted_remote_branch_ignores_stale_lease(tmp_path, monkeypatch):
+    """A merged peer-keys PR whose branch was deleted: the next rotation pushes with the must-not-exist lease."""
+    rv = _origin(tmp_path, "ver", src=None)
+    services = {"sig": _svc("sig", "u1"), "sig2": _svc("sig2", "u2", keys_=(ED2,)),
+                "ver": _svc("ver", rv, roles=("verifier",), peer_keys_config={"file": "deploy/peer-keys.json"})}
+    fleet, ledger = make_env(tmp_path, monkeypatch, services, [Trust("ver", "sig"), Trust("ver", "sig2")])
+    forge = FakeForge(str(tmp_path / "forge"))
+    keys.add_key(ledger, fleet, "sig", b"\x01" * 1952, None, ACTOR)
+    act = [Action("ver", "peer_keys", None, ())]
+    (first,) = _run(fleet, ledger, forge, act, tmp_path, _never)
+    br = "aegis/ver/pqc-peer-keys"
+    _git("update-ref", "refs/heads/main", f"refs/heads/{br}", cwd=rv)  # merged
+    _git("branch", "-D", br, cwd=rv)  # and the branch deleted
+    forge.merge(first["pr"])
+    ex.refresh(ledger, fleet, forge, actor=ACTOR)
+    keys.add_key(ledger, fleet, "sig2", b"\x02" * 1952, None, ACTOR)
+    (res,) = _run(fleet, ledger, forge, act, tmp_path, _never)
+    assert "pr" in res and res["pr"] != first["pr"], res
+    assert json.loads(_git("show", f"{br}:deploy/peer-keys.json", cwd=rv)) == {ED: "01" * 1952, ED2: "02" * 1952}
+
+
+def test_concurrent_refresh_records_once(tmp_path, monkeypatch):
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", "o/r")})
+    forge = FakeForge(str(tmp_path / "forge"))
+    url = forge.create_pr("o/r", "aegis/svc/pqc-staged", "main", "t", "b")
+    ledger.append("pr_opened", {"service": "svc", "kind": "code", "url": url, "branch": "aegis/svc/pqc-staged"},
+                  ACTOR)
+    forge.merge(url)
+    real, inner = forge.pr_state, []
+
+    def racing(u):  # another refresh records the merge while this one waits on the forge
+        if not inner:
+            inner.append(True)
+            ex.refresh(ledger, fleet, forge, actor=ACTOR)
+        return real(u)
+    monkeypatch.setattr(forge, "pr_state", racing)
+    ex.refresh(ledger, fleet, forge, actor=ACTOR)
+    assert _kinds(ledger).count("pr_merged") == 1
+
+
+def test_run_bytes_timeout_is_a_forge_error(monkeypatch):
+    from aegis.fleet.forge import ForgeError
+
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired("git", 120)
+    monkeypatch.setattr(ex.subprocess, "run", slow)
+    with pytest.raises(ForgeError):
+        ex._run_bytes(["git", "show", "x"])

@@ -11,10 +11,13 @@ reset to the origin default branch before every action; `<workdir>/runs/<service
 `path`, and the `file` of its `mode_config` / `peer_keys_config`, are relative to the repository root.
 
 Branches are leased: a re-push passes the `head_sha` of the latest `pr_opened` recorded for that branch as the
-expected remote sha (none recorded: the branch must not exist), so a branch someone else moved is never overwritten
-(`{"conflict": ...}`, nothing recorded). A code action first adopts an open pull request the ledger does not know (a
-crash after `create_pr`): it is recorded with no model call. A crash between push and `create_pr` therefore leaves a
-branch with no recorded lease, and the retry reports a conflict for the operator to resolve.
+expected remote sha (none recorded, or the fetched remote no longer has the branch: it must not exist), so a branch
+someone else moved is never overwritten (`{"conflict": ...}`, nothing recorded). Before any model call, a code action
+checks for an open pull request the ledger does not know or a remote branch other than the recorded head (a crash
+after push or after `create_pr`): it is adopted (PR found or created, `pr_opened` recorded, no model call) only when
+this work directory's local branch equals the remote one, or the remote equals the recorded head; otherwise conflict.
+Pushed paths are those the run record names for SHIPped items (patch diff, new tests, helper, bundle) that the tree
+diff confirms; a tree change outside that list is a HOLD and nothing is pushed.
 """
 from __future__ import annotations
 
@@ -54,28 +57,30 @@ def refresh(ledger, fleet, forge, actor=None):
     if actor is None:
         from .ledger import actor as make_actor
         actor = make_actor("cli")
-    last_open, terminal = {}, {}
-    for e in ledger.entries():
-        url = (e.get("data") or {}).get("url")
-        if e["kind"] == "pr_opened":
-            last_open[url] = e["seq"]
-        elif e["kind"] in ("pr_merged", "pr_closed"):
-            terminal[url] = e["seq"]
     out = []
-    for url, seq in sorted(last_open.items(), key=lambda kv: kv[1]):
-        if terminal.get(url, -1) > seq:
-            continue
+    for url in _unsettled(ledger.entries()):
         try:
             state = forge.pr_state(url)
         except (ForgeError, ValueError) as err:
             out.append({"url": url, "error": str(err)})
             continue
-        if state == "merged":
-            ledger.append("pr_merged", {"url": url}, actor)
-        elif state == "closed":
-            ledger.append("pr_closed", {"url": url}, actor)
+        if state in ("merged", "closed"):
+            # re-checked under the ledger lock: a concurrent refresh may have recorded it meanwhile
+            ledger.append(f"pr_{state}", {"url": url}, actor, skip_if=lambda es, u=url: u not in _unsettled(es))
         out.append({"url": url, "state": state})
     return out
+
+
+def _unsettled(entries):
+    """URLs of pull requests opened (latest pr_opened) with no pr_merged / pr_closed after, in opening order."""
+    last_open, terminal = {}, {}
+    for e in entries:
+        url = (e.get("data") or {}).get("url")
+        if e["kind"] == "pr_opened":
+            last_open[url] = e["seq"]
+        elif e["kind"] in ("pr_merged", "pr_closed"):
+            terminal[url] = e["seq"]
+    return [u for u, seq in sorted(last_open.items(), key=lambda kv: kv[1]) if terminal.get(u, -1) < seq]
 
 
 # ---------------------------------------------------------------- operator entries
@@ -211,7 +216,9 @@ class _Run:
     def _push_and_open(self, svc, co, kind, branch, paths, message, title, body, mode=None):
         """Lease-push `paths`, then find or create the PR and record it. Returns the result fields."""
         prev = self._recorded(branch)
-        head = self.forge.push_branch(co.path, branch, message, paths, (prev or {}).get("head_sha"))
+        # the fetched remote lacks the branch (merged and deleted): a recorded sha is stale, the branch must not exist
+        lease = (prev or {}).get("head_sha") if co.remote_sha(branch) else None
+        head = self.forge.push_branch(co.path, branch, message, paths, lease)
         found = self.forge.find_pr(svc.repo, branch)
         url = found["url"] if found else self.forge.create_pr(svc.repo, branch, co.base, title, body)
         self._record(svc, kind, url, branch, head, mode)
@@ -237,11 +244,9 @@ class _Run:
         if hold and hold.get("head") and hold["head"] == co.head:
             return {**out, "skipped": "repo unchanged since hold"}
         if not dry_run:
-            found = self.forge.find_pr(svc.repo, branch)
-            if found:  # an open PR the ledger does not know (the planner emits code only without an open one)
-                head = co.remote_sha(branch)
-                self._record(svc, "code", found["url"], branch, head)
-                return {**out, "pr": found["url"], "head_sha": head, "existing": True}
+            recovered = self._recover(svc, co, branch)
+            if recovered is not None:
+                return {**out, **recovered}
         if self.model_runs >= cap:
             return {**out, "deferred": f"max_repos cap ({cap}) reached for this run"}
         self.model_runs += 1
@@ -251,6 +256,27 @@ class _Run:
             per_item = self.budgets.patch_attempts + self.budgets.test_attempts + 1
             return {**out, "eligible_items": n, "estimated_model_calls": n * per_item}
         return {**out, **self._remediate(svc, co, src, branch)}
+
+    def _recover(self, svc, co, branch):
+        """Before any model call: an open PR the ledger does not know, or a remote branch other than the recorded
+        head (a crash after push or after create_pr). Adopted only with proof that this work directory pushed it
+        (local branch == remote, or remote == the recorded head_sha); otherwise a conflict. None: run normally."""
+        prev_head = (self._recorded(branch) or {}).get("head_sha")
+        remote = co.remote_sha(branch)
+        found = self.forge.find_pr(svc.repo, branch)
+        if not found and (remote is None or remote == prev_head):
+            return None
+        if not remote or remote not in (co.local_sha(branch), prev_head):
+            return {"conflict": f"remote branch {branch} exists but was not pushed from this work directory "
+                                f"(or moved since); delete it or record it, then retry"}
+        if found:
+            url = found["url"]
+        else:
+            ship, held = _last_run(os.path.join(self.workdir, "runs", svc.id))
+            url = self.forge.create_pr(svc.repo, branch, co.base, f"Aegis PQC: staged hybrid signatures ({svc.id})",
+                                       _code_body(svc, ship, held))
+        self._record(svc, "code", url, branch, remote)
+        return {"pr": url, "head_sha": remote, "existing": True}
 
     def _remediate(self, svc, co, src, branch):
         from ..remediate.orchestrator import Orchestrator
@@ -272,11 +298,13 @@ class _Run:
             self.ledger.append("hold", {"service": svc.id, "reasons": held, "head": co.head}, self.actor)
             return {"hold": held}
         tree = os.path.join(run_dir, "tree")
-        rels = _changed_files(src, tree)
-        for it in ship:
-            rels.add(f".aegis/attestations/{it['id']}.json")
-            if it.get("rollout_helper"):
-                rels.add(it["rollout_helper"])
+        changed, expected = _changed_files(src, tree), _record_paths(ship)
+        stray = sorted(changed - expected)
+        if stray:
+            reasons = [f"shipped tree changes files outside the run record: {', '.join(stray[:10])}"]
+            self.ledger.append("hold", {"service": svc.id, "reasons": reasons, "head": co.head}, self.actor)
+            return {"hold": reasons}
+        rels = changed & expected
         paths = []
         for rel in sorted(rels):
             if not os.path.isfile(os.path.join(tree, rel)):
@@ -302,12 +330,14 @@ class _Run:
         checklist = (f"set {MODE_VAR}={mode} for {sid} and deploy it, then run `aegis fleet confirm {sid} {mode}`")
         if not svc.mode_config:
             return {"would": "checklist"} if dry_run else {"checklist": checklist}
-        if dry_run:
-            return {"would": "pr", "repo": svc.repo, "branch": branch}
         co = self._checkout(svc)
         rel = co.safe_rel(svc.mode_config["file"])
         full = os.path.join(co.path, rel)
-        if not config_edit.set_key(full, svc.mode_config["key"], mode, root=co.path):
+        editable = config_edit.set_key(full, svc.mode_config["key"], mode, root=co.path)
+        if dry_run:
+            co.restore(rel)  # the edit was only a check
+            return {"would": "pr", "repo": svc.repo, "branch": branch} if editable else {"would": "checklist"}
+        if not editable:
             return {"checklist": f"{checklist} (could not edit {svc.mode_config['key']} in {rel} safely)"}
         with open(full, "rb") as f:
             content = f.read()
@@ -413,6 +443,15 @@ class _Checkout:
         except ForgeError:
             return None
 
+    def local_sha(self, branch):
+        try:
+            return self._git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").strip() or None
+        except ForgeError:
+            return None
+
+    def restore(self, rel):
+        self._git("checkout", "--quiet", "--", rel)
+
     def remote_file(self, branch, rel):
         try:
             return _run_bytes(["git", "-C", self.path, *_GIT_SAFE, "show", f"refs/remotes/origin/{branch}:{rel}"])
@@ -424,7 +463,10 @@ class _Checkout:
 
 
 def _run_bytes(argv):
-    p = subprocess.run(argv, shell=False, check=False, capture_output=True, timeout=120)
+    try:
+        p = subprocess.run(argv, shell=False, check=False, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as e:
+        raise ForgeError(f"{argv[0]} timed out") from e
     if p.returncode != 0:
         raise ForgeError(f"{argv[0]} failed ({p.returncode})")
     return p.stdout
@@ -456,6 +498,42 @@ def _changed_files(pristine, shipped):
     if gone:
         raise CheckoutError(f"shipped tree deletes files, which fleet pull requests do not support: {gone[:5]}")
     return {rel for rel, p in after.items() if rel not in before or not _same(before[rel], p)}
+
+
+def _diff_paths(diff):
+    out = set()
+    for line in (diff or "").splitlines():
+        if line.startswith(("--- ", "+++ ")):
+            p = line[4:].split("\t")[0].strip()
+            if p != "/dev/null":
+                out.add(p[2:] if p.startswith(("a/", "b/")) else p)
+    return out
+
+
+def _record_paths(ship):
+    """Every path the run record says the SHIPped items changed: patch (and dependency) diff, new tests, the rollout
+    helper, the attestation bundle."""
+    out = set()
+    for it in ship:
+        out |= _diff_paths(it.get("applied_diff"))
+        out |= set((it.get("gate") or {}).get("new_tests") or [])
+        if it.get("rollout_helper"):
+            out.add(it["rollout_helper"])
+        out.add(f".aegis/attestations/{it['id']}.json")
+    return out
+
+
+def _last_run(run_dir):
+    """(SHIP items, held reasons) of the run record left in run_dir, for a PR body after a crash; empty if none."""
+    import json
+    try:
+        with open(os.path.join(run_dir, "remediation-run.json"), encoding="utf-8") as f:
+            items = json.load(f).get("items") or []
+    except (OSError, ValueError):
+        return [], []
+    return ([it for it in items if it.get("verdict") == "SHIP"],
+            [f"{it['id']} ({it.get('directory') or '.'}): {it.get('verdict')}" for it in items
+             if it.get("verdict") != "SHIP"])
 
 
 def _eligible_items(src, scope=None):
