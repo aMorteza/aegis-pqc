@@ -6,16 +6,23 @@ blocked, for every step a service has not reached yet, so status can show what b
   mode         every mode above the current one: signers go accept-both -> sign-hybrid -> hybrid-only,
                verifier-only services skip sign-hybrid;
   peer_keys    a verifier whose current peer-key file differs from the confirmed one (emitted only when allowed);
-  violation    an out-of-order confirmation whose broken rules still hold now.
-Order: violations, then stage (code, accept-both, peer_keys, sign-hybrid, hybrid-only), then services with the
-verifier role before the others, then service id. `blocked_by` reasons come in a fixed rule order, per-peer
-reasons sorted by peer id.
+  violation    one per breached current-state invariant, recomputed on every call (the ledger's out_of_order flag
+               is recorded information only), so it clears by itself once the invariant holds again:
+    I1  a signer S at sign-hybrid or above: its key is collected, and every verifier V of S (self edge included)
+        is at accept-both or above, not held, with peer keys confirmed and current; no open suggested edge
+        naming S has a manifest verifier;
+    I2  a verifier V at hybrid-only: every signer S it trusts is at sign-hybrid or above, and V's hybrid-only
+        confirmation came at least S's max_signature_lifetime after S's sign-hybrid confirmation.
+Order: violations (by service, then rule order), then stage (code, accept-both, peer_keys, sign-hybrid,
+hybrid-only), then services with the verifier role before the others, then service id. `blocked_by` reasons come
+in a fixed rule order, per-peer reasons sorted by peer id.
 
 A held service's code action stays allowed (it is the retry; Task 8 skips it while the repo head is unchanged).
-Its own mode actions carry "held: <reasons joined by '; '>" while it is held, and "violation at <id>" while it
-has an active violation. A signer's sign-hybrid carries "violation at <V>" for each verifier V with one, and a verifier's
-hybrid-only carries "violation at <S>" for each trusted signer S with one. Code and peer_keys actions are never
-blocked by a violation: they are how it gets fixed.
+Its own mode actions carry "held: <reasons joined by '; '>" while it is held. "violation at <X>" goes on X's own
+mode actions, on the sign-hybrid of each signer X verifies, and on the hybrid-only of each verifier that trusts X;
+a violation is not counted against the one action that fixes it (a signer's sign-hybrid, for
+"signer <S> not at sign-hybrid while <V> rejects classical"). Code and peer_keys actions are never blocked by a
+violation: they are how one gets fixed.
 """
 import hashlib
 from dataclasses import dataclass
@@ -88,14 +95,48 @@ def _peer_keys_problem(fleet, state, verifier):
     return None
 
 
+def _violations(fleet, state):
+    """[(service, reason, fixing action or None)] for every breached invariant (I1, I2)."""
+    out = []
+    for s in sorted(fleet.services):
+        if not _is_signer(fleet, s) or _r(state, s) < SH:
+            continue
+        if not _key_collected(fleet, state, s):
+            out.append((s, f"key not collected while {s} signs hybrid", None))
+        for v in _verifiers(state, s):
+            if _r(state, v) < AB:
+                out.append((s, f"verifier {v} below accept-both while {s} signs hybrid", None))
+            if v in state.holds:
+                out.append((s, f"verifier {v} held while {s} signs hybrid", None))
+            problem = _peer_keys_problem(fleet, state, v)
+            if problem:
+                out.append((s, f"verifier {v} peer keys {problem} while {s} signs hybrid", None))
+        out += [(s, f"open suggested edge {v} while {s} signs hybrid", None)
+                for v, ss in sorted(state.suggested_open) if ss == s and v in fleet.services]
+    for v in sorted(fleet.services):
+        if _r(state, v) < HO:
+            continue
+        for s in _trusted(state, v):
+            if _r(state, s) < SH:
+                out.append((v, f"signer {s} not at sign-hybrid while {v} rejects classical", (s, "sign-hybrid")))
+            elif state.modes[v][1] < state.signed_hybrid_at[s] + fleet.services[s].max_signature_lifetime_s:
+                out.append((v, f"{v} rejected classical before {s}'s signature lifetime elapsed", None))
+    return out
+
+
+def _violation_at(viol, x, action):
+    """["violation at <x>"] if x has a violation that `action` (service, target) does not itself fix."""
+    return [f"violation at {x}"] if any(fix != action for fix in viol.get(x, ())) else []
+
+
 def _accept_both(fleet, state, sid):
     manual = fleet.services[sid].language.lower() != "python"
     return [] if manual or state.code_pr.get(sid) == "merged" else ["code pull request not merged"]
 
 
-def _sign_hybrid(fleet, state, sid, live, viol):
+def _sign_hybrid(fleet, state, sid, viol):
     out = []
-    if live and _r(state, sid) < AB:
+    if _r(state, sid) < AB:
         out.append(f"{sid} below accept-both")
     if not _key_collected(fleet, state, sid):
         out.append("key not collected")
@@ -107,10 +148,10 @@ def _sign_hybrid(fleet, state, sid, live, viol):
         problem = _peer_keys_problem(fleet, state, v)
         if problem:
             out.append(f"verifier {v} peer keys {problem}")
-        if live and v in state.holds:
+        if v in state.holds:
             out.append(f"verifier {v} held")
-        if live and v in viol:
-            out.append(f"violation at {v}")
+        out += _violation_at(viol, v, (sid, "sign-hybrid"))
+    # unknown (non-manifest) verifiers included: they block until rejected
     out += [f"open suggested edge {v}" for v, s in sorted(state.suggested_open) if s == sid]
     if fleet.services[sid].external_verifiers == "unknown" and sid not in state.overrides:
         out.append("external verifiers unknown")
@@ -124,9 +165,9 @@ def _sign_hybrid(fleet, state, sid, live, viol):
     return out
 
 
-def _hybrid_only(fleet, state, sid, now, live, viol):
+def _hybrid_only(fleet, state, sid, now, viol):
     out = []
-    if live and _r(state, sid) < AB:
+    if _r(state, sid) < AB:
         out.append(f"{sid} below accept-both")
     if _is_signer(fleet, sid) and _r(state, sid) < SH:
         out.append(f"{sid} not at sign-hybrid")
@@ -134,31 +175,12 @@ def _hybrid_only(fleet, state, sid, now, live, viol):
         if _r(state, s) < SH:
             if s != sid:
                 out.append(f"signer {s} not at sign-hybrid")
-        elif now < state.modes[s][1] + fleet.services[s].max_signature_lifetime_s:
+        elif now < state.signed_hybrid_at[s] + fleet.services[s].max_signature_lifetime_s:
             out.append(f"signature lifetime of {s} not elapsed")
-        if live and s != sid and s in viol:
-            out.append(f"violation at {s}")
+        if s != sid:
+            out += _violation_at(viol, s, (sid, "hybrid-only"))
     out += [f"open suggested edge {s}" for v, s in sorted(state.suggested_open) if v == sid]
     return out
-
-
-def _breaches(fleet, state, sid, now):
-    """Unlock rules that `sid`'s current mode breaks now: its own prerequisites, and those of its peers on it."""
-    m = _r(state, sid)
-    out = []
-    if m >= AB:
-        out += _accept_both(fleet, state, sid)
-    if m >= SH and _is_signer(fleet, sid):
-        out += _sign_hybrid(fleet, state, sid, False, {})
-    if m >= HO:
-        out += _hybrid_only(fleet, state, sid, now, False, {})
-    if m < AB:
-        out += [f"signer {s} at {_mode(state, s)} needs {sid} at accept-both"
-                for s in _trusted(state, sid) if s != sid and _r(state, s) >= SH]
-    if m < SH:
-        out += [f"verifier {v} at hybrid-only needs {sid} at sign-hybrid"
-                for v in _verifiers(state, sid) if v != sid and _r(state, v) >= HO]
-    return list(dict.fromkeys(out))
 
 
 def _sequence(fleet, sid):
@@ -168,32 +190,30 @@ def _sequence(fleet, sid):
 
 
 def plan(fleet, state, now):
+    found = _violations(fleet, state)
     viol = {}
-    for e in state.out_of_order:
-        sid = e["service"]
-        if sid in fleet.services:
-            broken = _breaches(fleet, state, sid, now)
-            if broken:
-                viol[sid] = f"{sid} confirmed at {_mode(state, sid)} out of order: " + "; ".join(broken)
-    keyed = [((-1, 0, sid), Action(sid, "violation", _mode(state, sid), (text,))) for sid, text in viol.items()]
+    for sid, _, fix in found:
+        viol.setdefault(sid, []).append(fix)
+    keyed = [((-1, 0, sid, i), Action(sid, "violation", _mode(state, sid), (reason,)))
+             for i, (sid, reason, _) in enumerate(found)]
     for sid in sorted(fleet.services):
         svc = fleet.services[sid]
         role = 0 if "verifier" in svc.roles else 1
-        own = [f"held: {'; '.join(state.holds[sid]['reasons'])}"] if sid in state.holds else []
+        held = [f"held: {'; '.join(state.holds[sid]['reasons'])}"] if sid in state.holds else []
         if svc.language.lower() == "python" and state.code_pr.get(sid) in (None, "closed"):
-            keyed.append(((_STAGE["code"], role, sid), Action(sid, "code", None, ())))
+            keyed.append(((_STAGE["code"], role, sid, 0), Action(sid, "code", None, ())))
         for target in _sequence(fleet, sid):
             if rank(target) <= _r(state, sid):
                 continue
             if target == "accept-both":
                 reasons = _accept_both(fleet, state, sid)
             elif target == "sign-hybrid":
-                reasons = _sign_hybrid(fleet, state, sid, True, viol)
+                reasons = _sign_hybrid(fleet, state, sid, viol)
             else:
-                reasons = _hybrid_only(fleet, state, sid, now, True, viol)
-            reasons += own + ([f"violation at {sid}"] if sid in viol else [])
-            keyed.append(((_STAGE[target], role, sid), Action(sid, "mode", target, tuple(reasons))))
+                reasons = _hybrid_only(fleet, state, sid, now, viol)
+            reasons += held + _violation_at(viol, sid, (sid, target))
+            keyed.append(((_STAGE[target], role, sid, 0), Action(sid, "mode", target, tuple(reasons))))
         if (_trusted(state, sid) and peer_key_map(fleet, state, sid)
                 and state.peer_keys_confirmed.get(sid) != peer_keys_sha3(fleet, state, sid)):
-            keyed.append(((_STAGE["peer_keys"], role, sid), Action(sid, "peer_keys", None, ())))
+            keyed.append(((_STAGE["peer_keys"], role, sid, 0), Action(sid, "peer_keys", None, ())))
     return [a for _, a in sorted(keyed, key=lambda x: x[0])]

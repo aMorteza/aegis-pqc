@@ -304,15 +304,15 @@ def test_out_of_order_confirmation_becomes_violation():
     st = state_from_ledger(led.entries, A)
     assert [e["service"] for e in st.out_of_order] == ["tok"]
     assert run(A, led) == [
-        ("tok", "violation", "sign-hybrid", ("tok confirmed at sign-hybrid out of order: verifier api below "
-                                             "accept-both; verifier api peer keys not confirmed",)),
+        ("tok", "violation", "sign-hybrid", ("verifier api below accept-both while tok signs hybrid",)),
+        ("tok", "violation", "sign-hybrid", ("verifier api peer keys not confirmed while tok signs hybrid",)),
         ("api", "mode", "accept-both", ()),
         ("api", "peer_keys", None, ()),
         ("api", "mode", "hybrid-only", ("api below accept-both", "signature lifetime of tok not elapsed",
                                         "violation at tok")),
         ("tok", "mode", "hybrid-only", ("violation at tok",)),
     ]
-    # Confirming the missing prerequisites resolves it: api at accept-both with peer keys deployed.
+    # Confirming the missing prerequisites clears it: api at accept-both with peer keys deployed.
     led.confirm("api", "accept-both", sha3=h({K1: M1}))
     assert run(A, led) == [
         ("api", "mode", "hybrid-only", ("signature lifetime of tok not elapsed",)),
@@ -320,13 +320,22 @@ def test_out_of_order_confirmation_becomes_violation():
     ]
 
 
+def test_violation_is_independent_of_the_flag():
+    # Same state as above, but the confirmation was not flagged: the invariant still catches it.
+    led = L().merged("tok").merged("api").key("tok").confirm("tok", "sign-hybrid")
+    assert [r for r in run(A, led) if r[1] == "violation"] == [
+        ("tok", "violation", "sign-hybrid", ("verifier api below accept-both while tok signs hybrid",)),
+        ("tok", "violation", "sign-hybrid", ("verifier api peer keys not confirmed while tok signs hybrid",)),
+    ]
+
+
 def test_violation_blocks_dependants_and_downgrade_resolves():
-    # api jumps to hybrid-only while tok is still at accept-both.
+    # api jumps to hybrid-only while tok is still at accept-both (I2).
     led = ready().confirm("api", "hybrid-only", ooo=True)
     assert run(A, led) == [
-        ("api", "violation", "hybrid-only", ("api confirmed at hybrid-only out of order: signer tok not at "
-                                             "sign-hybrid",)),
-        ("tok", "mode", "sign-hybrid", ("violation at api",)),
+        ("api", "violation", "hybrid-only", ("signer tok not at sign-hybrid while api rejects classical",)),
+        # tok's sign-hybrid is the fix for that violation, so it is not blocked by it
+        ("tok", "mode", "sign-hybrid", ()),
     ] + READY_TAIL
     # Downgrading the offending service (itself recorded out of order) leaves nothing broken.
     led.confirm("api", "accept-both", ooo=True)
@@ -335,13 +344,96 @@ def test_violation_blocks_dependants_and_downgrade_resolves():
 
 def test_signer_downgrade_under_hybrid_only_verifier_is_violation():
     led = ready().confirm("tok", "sign-hybrid").confirm("api", "hybrid-only", at=T0 + 4000)
+    assert [r for r in run(A, led, T0 + 4500) if r[1] == "violation"] == []
     led.confirm("tok", "accept-both", at=T0 + 5000, ooo=True)
     assert run(A, led, T0 + 6000) == [
-        ("tok", "violation", "accept-both", ("tok confirmed at accept-both out of order: verifier api at "
-                                             "hybrid-only needs tok at sign-hybrid",)),
-        ("tok", "mode", "sign-hybrid", ("violation at tok",)),
-        ("tok", "mode", "hybrid-only", ("tok not at sign-hybrid", "violation at tok")),
+        ("api", "violation", "hybrid-only", ("signer tok not at sign-hybrid while api rejects classical",)),
+        ("tok", "mode", "sign-hybrid", ()),
+        ("tok", "mode", "hybrid-only", ("tok not at sign-hybrid",)),
     ]
+
+
+def test_p1b_held_verifier_under_hybrid_signer_blocks_hybrid_only():
+    led = ready().confirm("tok", "sign-hybrid", ooo=True).add("hold", service="api", reasons=["HOLD"], head="c1")
+    assert run(A, led, T0 + 4000) == [
+        ("tok", "violation", "sign-hybrid", ("verifier api held while tok signs hybrid",)),
+        ("api", "mode", "hybrid-only", ("violation at tok", "held: HOLD")),
+        ("tok", "mode", "hybrid-only", ("violation at tok",)),
+    ]
+    # The retry opens a code pull request: the hold clears and so does the violation.
+    led.add("pr_opened", service="api", kind="code", url="u-retry", branch="aegis/api/pqc-staged")
+    assert run(A, led, T0 + 4000) == [
+        ("api", "mode", "hybrid-only", ()),
+        ("tok", "mode", "hybrid-only", ()),
+    ]
+
+
+def test_p2_edge_confirmed_to_classical_verifier_after_sign_hybrid():
+    f = fleet([svc("tok", ["signer"]), svc("api", ["verifier"]), svc("web", ["verifier"])], [("api", "tok")])
+    led = ready().confirm("tok", "sign-hybrid").add("edge_confirmed", verifier="web", signer="tok")
+    out = run(f, led, T0 + 4000)
+    assert [r for r in out if r[1] == "violation"] == [
+        ("tok", "violation", "sign-hybrid", ("verifier web below accept-both while tok signs hybrid",)),
+        ("tok", "violation", "sign-hybrid", ("verifier web peer keys not confirmed while tok signs hybrid",)),
+    ]
+    assert ("api", "mode", "hybrid-only", ("violation at tok",)) in out
+
+
+def test_p3_suggestion_naming_unknown_verifier_blocks_signer():
+    f = fleet([svc("tok", ["signer"])])
+    led = L().merged("tok").confirm("tok", "accept-both").key("tok")
+    led.add("edge_suggested", verifier="ghost", signer="tok")
+    assert state_from_ledger(led.entries, f).suggested_open == {("ghost", "tok")}
+    assert run(f, led)[0] == ("tok", "mode", "sign-hybrid", ("open suggested edge ghost",))
+    # Confirming does not make an unknown verifier safe; only a rejection resolves it.
+    led.add("edge_confirmed", verifier="ghost", signer="tok")
+    assert run(f, led)[0] == ("tok", "mode", "sign-hybrid", ("open suggested edge ghost",))
+    led.add("edge_rejected", verifier="ghost", signer="tok")
+    assert run(f, led)[0] == ("tok", "mode", "sign-hybrid", ())
+    # Edges naming an unknown signer are dropped.
+    assert state_from_ledger(L().add("edge_suggested", verifier="tok", signer="nobody").entries, f).suggested_open \
+        == set()
+
+
+def test_open_suggestion_while_signing_hybrid_is_violation():
+    f = fleet([svc("tok", ["signer"]), svc("api", ["verifier"]), svc("web", ["verifier"])], [("api", "tok")])
+    led = ready().confirm("tok", "sign-hybrid").add("edge_suggested", verifier="web", signer="tok")
+    assert [r for r in run(f, led, T0 + 4000) if r[1] == "violation"] == [
+        ("tok", "violation", "sign-hybrid", ("open suggested edge web while tok signs hybrid",))]
+    led.add("edge_rejected", verifier="web", signer="tok")
+    assert [r for r in run(f, led, T0 + 4000) if r[1] == "violation"] == []
+
+
+def test_key_rotation_after_sign_hybrid_is_violation_until_reconfirmed():
+    led = ready().confirm("tok", "sign-hybrid").key("tok", ml=M2)
+    assert run(A, led, T0 + 4000) == [
+        ("tok", "violation", "sign-hybrid", ("verifier api peer keys stale while tok signs hybrid",)),
+        ("api", "peer_keys", None, ()),
+        ("api", "mode", "hybrid-only", ("violation at tok",)),
+        ("tok", "mode", "hybrid-only", ("violation at tok",)),
+    ]
+    led.confirm("api", "accept-both", sha3=h({K1: M2}))
+    assert run(A, led, T0 + 4000) == [("api", "mode", "hybrid-only", ()), ("tok", "mode", "hybrid-only", ())]
+
+
+def test_hybrid_only_confirmed_before_lifetime_is_violation():
+    led = ready().confirm("tok", "sign-hybrid", at=T0 + 100).confirm("api", "hybrid-only", at=T0 + 200, ooo=True)
+    assert run(A, led, T0 + 99999) == [
+        ("api", "violation", "hybrid-only", ("api rejected classical before tok's signature lifetime elapsed",)),
+        ("tok", "mode", "hybrid-only", ()),
+    ]
+    # Re-entering hybrid-only after the lifetime clears it.
+    led.confirm("api", "accept-both", at=T0 + 300).confirm("api", "hybrid-only", at=T0 + 3700)
+    assert run(A, led, T0 + 99999) == [("tok", "mode", "hybrid-only", ())]
+
+
+def test_self_verifying_signer_jumping_to_hybrid_only_is_violation():
+    f = fleet([svc("tok", ["signer"], self_verifies=True)])
+    led = L().merged("tok").key("tok").confirm("tok", "hybrid-only", sha3=h({K1: M1}), ooo=True)
+    st = state_from_ledger(led.entries, f)
+    assert st.signed_hybrid_at == {"tok": T0}
+    assert run(f, led, T0 + 99999) == [
+        ("tok", "violation", "hybrid-only", ("tok rejected classical before tok's signature lifetime elapsed",))]
 
 
 def test_order_deterministic():

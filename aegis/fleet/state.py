@@ -22,12 +22,17 @@ Folding rules (entries are applied in `seq` order, so the input order does not m
 - peer_keys_confirmed: the latest non-null `peer_keys_sha3` per service, whatever mode the entry carries.
 - edges: manifest trust edges, plus ledger-confirmed edges not later rejected (confirm and reject apply in order),
   plus (s, s) for every signer with `self_verifies`. A rejection never removes a manifest edge: the manifest is the
-  source of truth. Edges naming services not in the manifest, or a signer without the signer role, are ignored.
-- suggested_open: suggested edges that are not confirmed, rejected, or already an edge.
+  source of truth. Only edges whose verifier is a manifest service count; an edge entry whose signer is not a
+  manifest signer is ignored.
+- suggested_open: suggested edges that are not confirmed, rejected, or already an edge. An edge whose verifier is
+  NOT a manifest service (suggested or confirmed) stays open until rejected: an unknown verifier never counts as
+  safe, so it keeps blocking the named signer's sign-hybrid.
+- signed_hybrid_at: service -> epoch of its latest move from below sign-hybrid to sign-hybrid or above (the
+  signature-lifetime anchor); dropped when it goes back below sign-hybrid.
 - overrides: signer -> reason, for `what == "external-verifiers"`.
 - out_of_order: per service, the `mode_confirmed` entry flagged `out_of_order` that set (or re-confirmed) its
   current mode, as {seq, service, mode, previous_mode, at}. It is dropped when a later entry changes that service's
-  mode. Whether it is still a violation is the planner's call (it re-checks the broken rules against the state).
+  mode. Recorded information only: the planner derives violations from current-state invariants, not this flag.
 """
 import datetime
 from dataclasses import dataclass, field
@@ -52,6 +57,7 @@ class FleetState:
     suggested_open: set = field(default_factory=set)
     overrides: dict = field(default_factory=dict)
     out_of_order: list = field(default_factory=list)
+    signed_hybrid_at: dict = field(default_factory=dict)
 
 
 def epoch(at_utc):
@@ -63,7 +69,9 @@ def epoch(at_utc):
 
 def _edge(fleet, d):
     v, s = d.get("verifier"), d.get("signer")
-    if v in fleet.services and s in fleet.services and "signer" in fleet.services[s].roles:
+    # An entry naming a signer that is not a manifest signer is dropped: there is no step of it to block. A verifier
+    # outside the manifest is kept (see suggested_open), so an unknown verifier still blocks its signer.
+    if isinstance(v, str) and v and s in fleet.services and "signer" in fleet.services[s].roles:
         return (v, s)
     return None
 
@@ -106,6 +114,10 @@ def state_from_ledger(entries, fleet):
             prev = st.modes.get(sid, ("classical", None))[0]
             if sid not in st.modes or prev != mode:
                 st.modes[sid] = (mode, epoch(e["at_utc"]))
+            if rank(mode) < rank("sign-hybrid"):
+                st.signed_hybrid_at.pop(sid, None)
+            elif rank(prev) < rank("sign-hybrid"):
+                st.signed_hybrid_at[sid] = epoch(e["at_utc"])
             if prev != mode:
                 ooo.pop(sid, None)
             if d.get("out_of_order") and sid not in ooo:
@@ -121,9 +133,10 @@ def state_from_ledger(entries, fleet):
             if d.get("what") == "external-verifiers":
                 st.overrides[d["signer"]] = d.get("reason", "")
     edges = {(t.verifier, t.signer) for t in fleet.trust}
-    edges |= confirmed - st.rejected
+    edges |= {e for e in confirmed - st.rejected if e[0] in fleet.services}
     edges |= {(s.id, s.id) for s in fleet.services.values() if "signer" in s.roles and s.self_verifies}
     st.edges = edges
-    st.suggested_open = suggested - confirmed - st.rejected - edges
+    unknown = {e for e in suggested | confirmed if e[0] not in fleet.services}
+    st.suggested_open = (suggested - confirmed - st.rejected - edges) | (unknown - st.rejected)
     st.out_of_order = sorted(ooo.values(), key=lambda x: x["seq"])
     return st
