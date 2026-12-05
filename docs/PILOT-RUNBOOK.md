@@ -21,10 +21,10 @@ Read it first. It takes five minutes.
 | Work item | The findings Aegis migrates together, usually in one directory, under one policy. Its ID looks like `wi-ff5f53da`. Each work item gets its own verdict and bundle. |
 | Anchor / companion | Within a work item, an *anchor* is a finding whose code matches a supported pattern exactly, with code evidence. A *companion* is a related finding in the same item that matches no pattern (other code, or a flagged string literal); it is migrated alongside the anchor. A work item needs at least one anchor; the pilot scope admits companions. |
 | Policy | A supported migration, e.g. `ED25519 -> HYBRID-ED25519-MLDSA65`. The pilot scope allows exactly one policy, for Python code using pyca/cryptography. |
-| Scope hash | SHA3-256 of the pilot scope document: `704b6be44accb9ae569cf27769976017408539609cc6b7cf752d2e52c7f2c49a` for `aegis-pilot@2`. It is signed into every bundle. |
+| Scope hash | SHA3-256 of the pilot scope document: `08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd` for `aegis-pilot@3` (`aegis-pilot@2` is `704b6be44accb9ae…`, still loadable for replaying old runs). It is signed into every bundle. |
 | Mutation gate | Aegis derives small faults ("mutants") from its own patch. The new tests must fail on every one of them (100 % kill). A mutant that cannot change behaviour can be marked *equivalent* (with a human justification, signed into the gate result) only through the Python API in this release; the CLI has no option for it. |
 | SHIP / HOLD | The verdict for each work item. SHIP means every gate passed and a signed bundle was written. HOLD means Aegis stopped and changed nothing, and it gives a reason (see [HOLD reasons](#hold-reasons-and-what-to-do)). |
-| Bundle / run record | The signed evidence for one work item: `.aegis/attestations/<work_item>.json`, committed in the pull request. Format 1.2, specified in [ATTESTATION-FORMAT.md](ATTESTATION-FORMAT.md). |
+| Bundle / run record | The signed evidence for one work item: `.aegis/attestations/<work_item>.json`, committed in the pull request. Format 1.3, specified in [ATTESTATION-FORMAT.md](ATTESTATION-FORMAT.md). |
 | Fingerprint | SHA3-256 of your ML-DSA-65 public key. Verifiers accept only bundles signed by a fingerprint they pinned with `--trust`. |
 | Answer book | A recorded model run stored as files, one answer per model call. It lets Aegis run with no model key, as in the dry run. |
 
@@ -183,13 +183,16 @@ aegis qualify --out qual --fixtures <release checkout>/tests/fixtures/remediatio
     --image aegis-sandbox-python:local --provider bedrock --region eu-west-1
 ```
 
-The fixtures are not in the wheel, so `--fixtures` must point at the release checkout. This runs 14 fixtures through
+The fixtures are not in the wheel, so `--fixtures` must point at the release checkout. This runs 15 fixtures through
 your model, with hidden acceptance tests, and reports a pass rate and a score, plus one `ok`/`MISS` line per fixture.
 The `go_token` and `rs_token` fixtures need `go` and `cargo`, which the Python sandbox image lacks. They show as
-`MISS ... HOLD (existing tests fail before any change)`, so the overall score tops out at 12/14. They are outside the
-pilot scope: report the 12 Python fixtures, counting their `ok` lines. The evaluation report asks for this number. For reference, Claude Opus 5.5 scored 12/12 on
-the Python fixtures (`bench/qualification/2026-12-03-opus-5.5-in-app-cd/`). Qualification uses the wider
-`aegis-qualification` scope on purpose, so its bundles do not verify under `--require-scope`.
+`MISS ... HOLD (existing tests fail before any change)`, so the overall score tops out at 13/15. They are outside the
+pilot scope: report the 13 Python fixtures, counting their `ok` lines. The evaluation report asks for this number.
+Qualification uses the wider `aegis-qualification` scope on purpose, so its bundles do not verify under
+`--require-scope`. Its default is qualification scope v2: staged rollout for the Ed25519 policy, cutover for X25519
+(v1 stays loadable for replaying old answer books). The earlier Claude Opus 5.5 result (13/14 overall, 12/12 on the
+Python fixtures, `bench/qualification/2026-12-03-opus-5.5-in-app-cd/`) predates staged rollout and is superseded
+until qualification is rerun, so do not quote it as current.
 
 ## Day 3: scan and triage
 
@@ -231,7 +234,7 @@ aegis remediate "$REPO" --out "$OUT" --image aegis-sandbox-python:local \
     --provider anthropic             # or your provider flags from day 2
 ```
 
-The output starts with `Scope: aegis-pilot@2 sha3=704b6be4…`. Then it prints one line per work item, ending in `SHIP`
+The output starts with `Scope: aegis-pilot@3 sha3=08812d8e…`. Then it prints one line per work item, ending in `SHIP`
 or `HOLD - <reason>`. The exit status is 0 only if every item shipped.
 
 - `remediation/remediation-run.json` is the full run record: every finding ID, the scope, and for each item its state
@@ -270,15 +273,52 @@ Copy the PR title and body from `items[].pr` in `remediation-run.json` (`title`,
   but check anyway;
 - `new_dependencies` (normally `pqcrypto`) is acceptable, and the lockfile change, if any, is what you expect;
 - the repository's own CI passes on the branch;
-- the rollout plan for signers and verifiers: the PR changes a signature format, and deployed verifiers must accept
-  the hybrid before signers emit it. Aegis does not plan cross-service rollout (out of scope).
+- the rollout section of the PR description (see [Staged rollout](#staged-rollout-of-a-signature-patch) below). Aegis
+  generates it from the signed rollout record. Check which strategy it states, and that a staged patch at the default
+  mode is labelled as giving no PQC protection yet.
+
+### Staged rollout of a signature patch
+
+A Python Ed25519 patch is **staged** by default: it deploys to any service in any order and changes nothing until an
+operator moves the mode. Use `--rollout cutover` only for a service that signs and verifies only for itself and has
+no signatures in flight (Go and Rust items are always cutover). Aegis does not map or sequence services: you decide
+which service runs which mode. The setting is the environment variable `AEGIS_PQC_SIGNATURE_MODE`, set per process:
+
+| Mode | Signs | Accepts classical-only | Accepts hybrid |
+|---|---|---|---|
+| `classical` | classical | yes | no |
+| `accept-both` (default) | classical | yes | yes |
+| `sign-hybrid` | hybrid | yes | yes |
+| `hybrid-only` | hybrid | no | yes |
+
+An unknown or empty value fails closed with an error. Procedure, one configuration change per step:
+
+1. **Deploy** the merged change to every signer and verifier. At the default `accept-both` this gives **no PQC
+   protection yet** and no behaviour change for classical signatures.
+2. **Publish keys.** Call `pqc_public_key_bytes()` on each signer (it creates the ML-DSA key on first use) and give
+   that key to every verifier of its signatures. A verify-only service takes it from the JSON file named by
+   `AEGIS_PQC_PEER_KEYS` (`{"<ed25519 public key hex>": "<ML-DSA-65 public key hex>"}`) or from the constructor
+   argument the patch added.
+3. **Signers to `sign-hybrid`**, once every verifier runs `accept-both` and holds the key. Check header, cookie and
+   message size limits first: a signature grows from 64 B to about 3.4 KB.
+4. **Everyone to `hybrid-only`**, once no classical signature still in circulation can be valid (the longest token or
+   signature lifetime has passed). Only now are classical-only signatures rejected.
+5. Removing the classical code paths (a cleanup patch) is not built yet.
+
+A verifier with no ML-DSA key raises `RolloutConfigError` in `sign-hybrid` and `hybrid-only`, on every call. That is
+deliberate, and so is the same error from a fresh instance that verifies before it has signed in a hybrid mode. Fix
+step 2 rather than catching it. In `classical`, `accept-both` and `sign-hybrid` a classical-only signature is
+accepted, which is the downgrade window. The checks Aegis cannot make, and the one recorded exception (`jwt_eddsa`
+picks the JWT header `alg` by mode in `issue()`), are under [Limits](INFERENCE.md#limits). The Rust verifier
+(aegis-attest) does not yet accept bundle format 1.3.
 
 ### Verify the bundle (reviewer, auditor, or CI)
 
 ```bash
 python3 tools/aegis-verify.py bundle .aegis/attestations/wi-ff5f53da.json \
     --trust <published bundle fingerprint> \
-    --require-scope 704b6be44accb9ae569cf27769976017408539609cc6b7cf752d2e52c7f2c49a \
+    --require-scope 08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd \
+    --require-rollout staged \
     --min-mutation-score 1.0 --min-mutants 1 --max-equivalent 0 \
     --base-commit <the HEAD you noted before remediate>
 ```
@@ -290,8 +330,9 @@ The verifier needs Python 3 and `pqcrypto`, and nothing else from Aegis. It prin
 |---|---|
 | signature, signer pin | The bundle was altered, or signed by a key whose fingerprint you did not pass with `--trust`. |
 | inventory / plan hashes, Merkle root | The recorded findings or plan were edited after signing. |
-| policy hash, scope hash, `--require-scope` | The run used a different policy or scope document, or is not format 1.2 under exactly `aegis-pilot@2`. |
+| policy hash, scope hash, `--require-scope` | The run used a different policy or scope document, or is not format 1.2 or later under exactly `aegis-pilot@3`. |
 | scope override | Someone ran with `--scope-override`. Verifiers reject this unless you pass `--allow-scope-override`. |
+| `--require-rollout staged\|cutover\|any` | The bundle has no signed `rollout` record (older than format 1.3), or its strategy differs. Go and Rust items are always `cutover`, so `staged` rejects them. |
 | `--min-mutation-score F` | Fewer than F of the judged mutants were killed. Use 1.0 for an evaluation run. |
 | `--min-mutants N` | The gate judged fewer than N mutants. A patch with almost nothing to mutate proves little. |
 | `--max-equivalent N` | More than N mutants were marked equivalent by a human. |
@@ -319,7 +360,7 @@ A HOLD never changes your repository. The reason is in the console line, in `ite
 | `precondition failed: ... rule ... not accepted` / `language ... not supported` / `context <flag>` | A finding in the item is a construct the policy cannot migrate: wrong rule or language, or a forbidden context such as `wire_identifier` (SSH key type, JOSE `crv`/`alg`), `already_hybrid`, test or vendored code. | Expected. Record it in the pilot report as inventoried, not patched. |
 | `precondition failed: ... missing evidence` / `below the policy's anchor bar` | The scanner could not tie the finding to real code with enough confidence. | Check the finding in `inventory.json`. If it is noise, suppress it with a reason. |
 | `precondition failed: no anchor` | The item has only string literals or code that matches no supported pattern, e.g. Ed25519 through PyNaCl or a home-grown wrapper. | Out of scope for this pilot; record it. |
-| `out of pilot scope aegis-pilot@2: ...` | The construct is valid for the engine but not allowed by the pilot scope: another policy or language, an excluded path, more than 8 files, or a companion finding the scope does not admit. | Record it. `--scope-override "<reason>"` exists for an agreed exception, but the reason is signed into the bundle, and verifiers reject it unless they pass `--allow-scope-override`. Decide any override deliberately and record the reason first. |
+| `out of pilot scope aegis-pilot@3: ...` | The construct is valid for the engine but not allowed by the pilot scope: another policy or language, an excluded path, more than 8 files, or a companion finding the scope does not admit. | Record it. `--scope-override "<reason>"` exists for an agreed exception, but the reason is signed into the bundle, and verifiers reject it unless they pass `--allow-scope-override`. Decide any override deliberately and record the reason first. |
 | `no existing tests found` | No test suite was detected, so there is nothing to protect behaviour. | Add tests to the repository first. Aegis does not migrate untested code. |
 | `existing tests fail before any change` | The baseline run of the repository's own tests failed in the sandbox. | Run the tests in the image yourself: `docker run --rm --network none -v "$PWD:/w" -w /w aegis-sandbox-python:local python -m pytest -q -p no:cacheprovider`. This plain run lacks the repository's third-party dependencies, so an import error there is expected. Usual causes are tests that need network or services, missing system packages, or the wrong `--image`. |
 | `dependency manifest not resolvable: ...` | The manifest uses something the resolver refuses: direct URL, VCS or local-path requirements, options other than `--hash`, dynamic `pyproject.toml` dependencies, or a symlinked manifest. | Pin dependencies from an index. With `--require-locked-deps`, provide a hash-locked lockfile. |
@@ -338,6 +379,13 @@ A HOLD never changes your repository. The reason is in the console line, in `ite
 | `dependency add failed: ...` | The patch needed a dependency that is not allowed or could not be added to the manifest or lockfile. | Check `items[].dependency_change`. Only the approved PQC library may be added. |
 | `post-patch re-scan: classical ... has no PQC companion in the same code path` | The patch left a classical sign or verify path without its PQC half. | A correct HOLD: shipping would leave a downgrade path. Send the run record. |
 | `wire contract: ... side-channel hybrid ...` | The patch added the PQC signature in a new field and left the original field classical-only, so existing verifiers would still accept classical-only. | A correct HOLD that needs human design: the existing field must carry the hybrid encoding. |
+| `rollout shape: helper missing or modified ...` | The vendored `aegis_pqc_rollout.py` is absent or differs from the shipped file. | A correct HOLD: the helper must stay byte for byte. Send the run record. |
+| `rollout shape: helper file modified` | The helper no longer matched at the end of the item, so the patch was discarded. | As above. |
+| `rollout shape: missing helper sign call` / `missing helper verify call` | A function that held a migrated sign or verify finding does not call the helper's `sign` or `verify`. | A correct HOLD: that function would bypass the mode. Send the run record. |
+| `rollout shape: PQC call outside a helper callable` | An ML-DSA sign or verify call sits outside a callable handed to the helper, so no mode controls it. | As above. |
+| `rollout shape: mode is not a helper mode() call` | The helper's mode argument is not `mode()` (for example a hard-coded `"hybrid-only"`). | As above. |
+| `rollout shape: helper shadowed` | A changed file rebinds the helper's module name or writes its `sys.modules` entry. | As above. |
+| `budget: N patch attempts failed`, with `the rollout helper is provided by Aegis and may not be changed: <path>` in `transitions` | The proposed diff touched the helper file, or a path whose name shadows it. The guard rejects each such diff and the model retries. | Raise `--attempts` once. If it still fails, send the run record. |
 | `no mutants: the gate cannot judge this patch` | No mutants could be derived from the patch. | Send the run record. |
 | `mutation gate: N mutant(s) do not build` / `mutation gate: N surviving mutant(s) after 3 test attempts` / `budget: N test attempts failed` | The proposed tests did not kill every mutant, or did not pass on the migrated code and fail on the original. | Look at `survivors` in the run record (each mutant's file, line and description). Raise `--test-attempts` once; if it still fails, send the run record. |
 | `bundle unsigned (...)` | Every gate passed, but signing failed: no key, `pqcrypto` missing, or `boto3` missing for KMS. No signature means no SHIP. | Fix what the hint names (`aegis keygen`, `pip install 'aegis-pqc[kms]'`, `aegis kms-check`) and rerun. |

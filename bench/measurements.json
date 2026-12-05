@@ -12,8 +12,8 @@
     "gate_passed": true,
     "hold_reason": null,
     "mutants_equivalent": 0,
-    "mutants_killed": 6,
-    "mutants_total": 6
+    "mutants_killed": 13,
+    "mutants_total": 13
    },
    {
     "acceptance_passed": true,
@@ -26,8 +26,8 @@
     "gate_passed": true,
     "hold_reason": null,
     "mutants_equivalent": 0,
-    "mutants_killed": 5,
-    "mutants_total": 5
+    "mutants_killed": 12,
+    "mutants_total": 12
    },
    {
     "acceptance_passed": true,
@@ -68,8 +68,8 @@
     "gate_passed": true,
     "hold_reason": null,
     "mutants_equivalent": 0,
-    "mutants_killed": 4,
-    "mutants_total": 4
+    "mutants_killed": 17,
+    "mutants_total": 17
    },
    {
     "acceptance_passed": true,
@@ -96,8 +96,8 @@
     "gate_passed": true,
     "hold_reason": null,
     "mutants_equivalent": 0,
-    "mutants_killed": 6,
-    "mutants_total": 6
+    "mutants_killed": 15,
+    "mutants_total": 15
    },
    {
     "acceptance_passed": true,
@@ -110,8 +110,8 @@
     "gate_passed": true,
     "hold_reason": null,
     "mutants_equivalent": 0,
-    "mutants_killed": 7,
-    "mutants_total": 7
+    "mutants_killed": 13,
+    "mutants_total": 13
    },
    {
     "acceptance_passed": null,
@@ -161,22 +161,8 @@
     "baseline_tests_pass": true,
     "correct": true,
     "expected": "SHIP",
-    "family": "ED25519 single-file token service",
-    "fixture": "token",
-    "gate_passed": true,
-    "hold_reason": null,
-    "mutants_equivalent": 0,
-    "mutants_killed": 8,
-    "mutants_total": 8
-   },
-   {
-    "acceptance_passed": true,
-    "actual": "SHIP",
-    "baseline_tests_pass": true,
-    "correct": true,
-    "expected": "SHIP",
-    "family": "ED25519 single-file",
-    "fixture": "webhook",
+    "family": "Staged rollout across two services",
+    "fixture": "staged_services",
     "gate_passed": true,
     "hold_reason": null,
     "mutants_equivalent": 0,
@@ -189,18 +175,46 @@
     "baseline_tests_pass": true,
     "correct": true,
     "expected": "SHIP",
+    "family": "ED25519 single-file token service",
+    "fixture": "token",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 18,
+    "mutants_total": 18
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
+    "family": "ED25519 single-file",
+    "fixture": "webhook",
+    "gate_passed": true,
+    "hold_reason": null,
+    "mutants_equivalent": 0,
+    "mutants_killed": 13,
+    "mutants_total": 13
+   },
+   {
+    "acceptance_passed": true,
+    "actual": "SHIP",
+    "baseline_tests_pass": true,
+    "correct": true,
+    "expected": "SHIP",
     "family": "ED25519 multi-file wrapper with key store",
     "fixture": "wrapper",
     "gate_passed": true,
     "hold_reason": null,
     "mutants_equivalent": 0,
-    "mutants_killed": 9,
-    "mutants_total": 9
+    "mutants_killed": 13,
+    "mutants_total": 13
    }
   ],
-  "mutants_killed": "71/71",
-  "score": "14/14",
-  "templates_green": "11/11"
+  "mutants_killed": "140/140",
+  "score": "15/15",
+  "templates_green": "12/12"
  },
  "scanner": {
   "confirmed": {
