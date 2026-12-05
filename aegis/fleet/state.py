@@ -1,0 +1,127 @@
+"""Fleet state folded from ledger entries (fleet planner design, sections 3, 5, 6 and 7). Pure: no I/O, no clock.
+
+Entry `data` shapes. Every writer must use exactly these:
+  edge_suggested / edge_confirmed / edge_rejected  {"verifier": id, "signer": id}
+  key_collected   {"signer": id, "ed25519": hex, "ml_dsa": hex}
+  pr_opened       {"service": id, "kind": "code" | "mode" | "peer_keys", "url": str, "branch": str, "mode"?: MODE}
+  pr_merged / pr_closed  {"url": str}
+  hold            {"service": id, "reasons": [str, ...]}
+  mode_confirmed  {"service": id, "mode": MODE, "manual": bool, "peer_keys_sha3": hex | None, "out_of_order": bool}
+  override        {"signer": id, "what": "external-verifiers", "reason": str}
+genesis and trust_update carry no planner state. `at_utc` is ISO 8601 (naive means UTC) and becomes epoch seconds.
+
+Folding rules (entries are applied in `seq` order, so the input order does not matter):
+- modes: the latest `mode_confirmed` per service. Its timestamp changes only when the mode changes, so a peer-key
+  confirmation that repeats the current mode does not restart a signature-lifetime clock. A service never
+  confirmed is at `classical`.
+- manual: services whose latest `mode_confirmed` has `manual: true`.
+- code_pr: only `pr_opened` with kind "code"; `pr_merged` / `pr_closed` apply to that service's latest code URL.
+- holds: the latest `hold` per service, reasons joined with "; ". No ledger kind clears a hold.
+- keys: signer -> {ed25519: ml_dsa}; a later `key_collected` for the same Ed25519 key replaces the earlier one.
+- peer_keys_confirmed: the latest non-null `peer_keys_sha3` per service, whatever mode the entry carries.
+- edges: manifest trust edges, plus ledger-confirmed edges not later rejected (confirm and reject apply in order),
+  plus (s, s) for every signer with `self_verifies`. A rejection never removes a manifest edge: the manifest is the
+  source of truth. Edges naming services not in the manifest, or a signer without the signer role, are ignored.
+- suggested_open: suggested edges that are not confirmed, rejected, or already an edge.
+- overrides: signer -> reason, for `what == "external-verifiers"`.
+- out_of_order: per service, the `mode_confirmed` entry flagged `out_of_order` that set (or re-confirmed) its
+  current mode, as {seq, service, mode, previous_mode, at}. It is dropped when a later entry changes that service's
+  mode. Whether it is still a violation is the planner's call (it re-checks the broken rules against the state).
+"""
+import datetime
+from dataclasses import dataclass, field
+
+MODES = ("classical", "accept-both", "sign-hybrid", "hybrid-only")
+
+
+def rank(mode):
+    return MODES.index(mode)
+
+
+@dataclass
+class FleetState:
+    modes: dict = field(default_factory=dict)
+    manual: set = field(default_factory=set)
+    code_pr: dict = field(default_factory=dict)
+    holds: dict = field(default_factory=dict)
+    keys: dict = field(default_factory=dict)
+    peer_keys_confirmed: dict = field(default_factory=dict)
+    edges: set = field(default_factory=set)
+    rejected: set = field(default_factory=set)
+    suggested_open: set = field(default_factory=set)
+    overrides: dict = field(default_factory=dict)
+    out_of_order: list = field(default_factory=list)
+
+
+def epoch(at_utc):
+    t = datetime.datetime.fromisoformat(at_utc)
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=datetime.timezone.utc)
+    return t.timestamp()
+
+
+def _edge(fleet, d):
+    v, s = d.get("verifier"), d.get("signer")
+    if v in fleet.services and s in fleet.services and "signer" in fleet.services[s].roles:
+        return (v, s)
+    return None
+
+
+def state_from_ledger(entries, fleet):
+    st = FleetState()
+    confirmed, suggested = set(), set()
+    code_url = {}  # service -> its latest code pull request URL
+    ooo = {}
+    for e in sorted(entries, key=lambda e: e["seq"]):
+        kind, d = e["kind"], e.get("data") or {}
+        if kind in ("edge_suggested", "edge_confirmed", "edge_rejected"):
+            edge = _edge(fleet, d)
+            if edge is None:
+                continue
+            if kind == "edge_suggested":
+                suggested.add(edge)
+            elif kind == "edge_confirmed":
+                confirmed.add(edge)
+                st.rejected.discard(edge)
+            else:
+                st.rejected.add(edge)
+                confirmed.discard(edge)
+        elif kind == "key_collected":
+            st.keys.setdefault(d["signer"], {})[d["ed25519"]] = d["ml_dsa"]
+        elif kind == "pr_opened":
+            if d.get("kind") == "code":
+                code_url[d["service"]] = d["url"]
+                st.code_pr[d["service"]] = "open"
+        elif kind in ("pr_merged", "pr_closed"):
+            for sid, url in code_url.items():
+                if url == d.get("url"):
+                    st.code_pr[sid] = "merged" if kind == "pr_merged" else "closed"
+        elif kind == "hold":
+            st.holds[d["service"]] = "; ".join(d.get("reasons") or [])
+        elif kind == "mode_confirmed":
+            sid, mode = d["service"], d["mode"]
+            rank(mode)  # unknown modes fail loudly
+            prev = st.modes.get(sid, ("classical", None))[0]
+            if sid not in st.modes or prev != mode:
+                st.modes[sid] = (mode, epoch(e["at_utc"]))
+            if prev != mode:
+                ooo.pop(sid, None)
+            if d.get("out_of_order") and sid not in ooo:
+                ooo[sid] = {"seq": e["seq"], "service": sid, "mode": mode, "previous_mode": prev,
+                            "at": epoch(e["at_utc"])}
+            if d.get("manual"):
+                st.manual.add(sid)
+            else:
+                st.manual.discard(sid)
+            if d.get("peer_keys_sha3"):
+                st.peer_keys_confirmed[sid] = d["peer_keys_sha3"]
+        elif kind == "override":
+            if d.get("what") == "external-verifiers":
+                st.overrides[d["signer"]] = d.get("reason", "")
+    edges = {(t.verifier, t.signer) for t in fleet.trust}
+    edges |= confirmed - st.rejected
+    edges |= {(s.id, s.id) for s in fleet.services.values() if "signer" in s.roles and s.self_verifies}
+    st.edges = edges
+    st.suggested_open = suggested - confirmed - st.rejected - edges
+    st.out_of_order = sorted(ooo.values(), key=lambda x: x["seq"])
+    return st
