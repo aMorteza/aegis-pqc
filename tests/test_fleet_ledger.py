@@ -1,0 +1,294 @@
+import hashlib, json, os, subprocess, sys
+import pytest
+from pqcrypto.sign import ml_dsa_65
+from aegis import keystore, signing
+from aegis.attest import canonical_json
+from aegis.fleet import ledger as L
+from aegis.fleet import operator_key as ok
+from aegis.fleet.manifest import Fleet
+
+PASS = "correct horse battery"
+ACTOR = "tester/cli"
+WORKTREE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _fleet(writers, operators, name="f"):
+    return Fleet(version=1, name=name, defaults={}, services={}, trust=(),
+                 ledger={"writers": list(writers), "operators": list(operators)})
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    """Temp AEGIS_HOME with a writer key and an operator key; the prompt seam always answers PASS."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("AEGIS_HOME", str(home))
+    writer_fp = signing.keygen()
+    prompts = []
+    def fake(label):
+        prompts.append(label)
+        return PASS
+    monkeypatch.setattr(ok, "_prompt", fake)
+    op_fp = ok.keygen()
+    prompts.clear()
+    fleet_dir = tmp_path / "fleet"
+    fleet_dir.mkdir()
+    return {"home": home, "dir": str(fleet_dir), "path": fleet_dir / L.LEDGER_FILE, "writer": writer_fp,
+            "op": op_fp, "fleet": _fleet([writer_fp], [op_fp]), "prompts": prompts}
+
+
+def _genesis(env):
+    L.init_genesis(env["dir"], env["fleet"], ACTOR)
+    return L.Ledger(env["dir"], env["fleet"])
+
+
+def _raw(env):
+    return json.loads(env["path"].read_text())
+
+
+def _put(env, entries):
+    env["path"].write_text(json.dumps(entries))
+
+
+def _forge(entries, kind, data, pk, sk, **override):
+    """A correctly chained, hashed and signed entry signed by (pk, sk); `override` injects the defect under test."""
+    e = {"seq": len(entries), "at_utc": keystore.now(), "actor": ACTOR, "kind": kind, "data": data,
+         "prev_sha3": entries[-1]["entry_sha3"] if entries else L.GENESIS_PREV,
+         "signer_fp": keystore.fp(pk), "public_key_b64": keystore.b64(pk)}
+    e.update(override)
+    e["entry_sha3"] = hashlib.sha3_256(canonical_json(e)).hexdigest()
+    e["signature_b64"] = keystore.b64(ml_dsa_65.sign(sk, L.DOMAIN + e["entry_sha3"].encode()))
+    return e
+
+
+def test_genesis_and_append_verify(env):
+    led = _genesis(env)
+    assert len(env["prompts"]) == 1
+    g = led.entries()[0]
+    assert g["seq"] == 0 and g["kind"] == "genesis" and g["signer_fp"] == env["op"]
+    assert g["data"] == {"fleet": "f", "writers": [env["writer"]], "operators": [env["op"]],
+                         "ledger_sha3": L.ledger_table_sha3(env["fleet"])}
+    w = led.append("edge_suggested", {"signer": "a", "verifier": "b"}, ACTOR)
+    assert w["signer_fp"] == env["writer"] and len(env["prompts"]) == 1
+    o = led.append("mode_confirmed", {"mode": "pqc", "manual": False, "peer_keys": []}, ACTOR)
+    assert o["signer_fp"] == env["op"] and len(env["prompts"]) == 2
+    assert [e["seq"] for e in led.entries()] == [0, 1, 2]
+    assert set(o) == {"seq", "at_utc", "actor", "kind", "data", "prev_sha3", "signer_fp", "public_key_b64",
+                      "entry_sha3", "signature_b64"}
+    assert o["prev_sha3"] == w["entry_sha3"]
+    led.verify()
+
+
+def test_empty_ledger_and_genesis_refusals(env):
+    led = L.Ledger(env["dir"], env["fleet"])
+    assert led.entries() == []
+    with pytest.raises(L.LedgerError, match="no genesis"):
+        led.verify()
+    with pytest.raises(L.LedgerError, match="no genesis"):
+        led.append("hold", {}, ACTOR)
+    with pytest.raises(L.LedgerError, match="not in its own operators"):
+        L.init_genesis(env["dir"], _fleet([env["writer"]], ["ab" * 32]), ACTOR)
+    assert not env["path"].exists() and env["prompts"] == []
+    _genesis(env)
+    with pytest.raises(L.LedgerError, match="already exists"):
+        L.init_genesis(env["dir"], env["fleet"], ACTOR)
+    with pytest.raises(L.LedgerError, match="init_genesis"):
+        led.append("genesis", {}, ACTOR)
+    with pytest.raises(L.LedgerError, match="unknown kind"):
+        led.append("bogus", {}, ACTOR)
+
+
+def _rehash_and_sign_with_writer(entry):
+    pk, sk = signing.load_keypair()
+    entry["signer_fp"], entry["public_key_b64"] = keystore.fp(pk), keystore.b64(pk)
+    body = {k: v for k, v in entry.items() if k not in ("entry_sha3", "signature_b64")}
+    entry["entry_sha3"] = hashlib.sha3_256(canonical_json(body)).hexdigest()
+    entry["signature_b64"] = keystore.b64(ml_dsa_65.sign(sk, L.DOMAIN + entry["entry_sha3"].encode()))
+
+
+def _edit(es):
+    es[2]["data"]["signer"] = "evil"
+
+
+def _edit_rehash(es):
+    es[2]["data"]["signer"] = "evil"
+    body = {k: v for k, v in es[2].items() if k not in ("entry_sha3", "signature_b64")}
+    es[2]["entry_sha3"] = hashlib.sha3_256(canonical_json(body)).hexdigest()
+
+
+def _delete(es):
+    del es[2]
+
+
+def _swap(es):
+    es[1], es[2] = es[2], es[1]
+
+
+def _relink(es):
+    es[2]["prev_sha3"] = es[0]["entry_sha3"]
+    _rehash_and_sign_with_writer(es[2])
+
+
+def _renumber_after_delete(es):
+    del es[2]
+    es[2]["seq"] = 2
+    _rehash_and_sign_with_writer(es[2])
+
+
+@pytest.mark.parametrize("mutate,msg", [
+    (_edit, "seq 2: entry_sha3 does not recompute"),
+    (_edit_rehash, "seq 2: signature does not verify"),
+    (_delete, "seq 2: seq is 3, expected 2"),
+    (_swap, "seq 1: seq is 2, expected 1"),
+    (_relink, "seq 2: prev_sha3 does not link"),
+    (_renumber_after_delete, "seq 2: prev_sha3 does not link"),
+], ids=["edit", "edit-rehash", "delete", "swap", "relink", "renumber-after-delete"])
+def test_edit_delete_reorder_detected(env, mutate, msg):
+    led = _genesis(env)
+    for i in range(3):
+        led.append("edge_suggested", {"signer": f"s{i}", "verifier": "v"}, ACTOR)
+    led.verify()
+    es = _raw(env)
+    mutate(es)
+    _put(env, es)
+    with pytest.raises(L.LedgerError, match=msg):
+        led.verify()
+
+
+def test_operator_kind_signed_by_writer_rejected(env):
+    led = _genesis(env)
+    pk, sk = signing.load_keypair()
+    es = _raw(env)
+    es.append(_forge(es, "mode_confirmed", {"mode": "pqc", "manual": False, "peer_keys": []}, pk, sk))
+    _put(env, es)
+    with pytest.raises(L.LedgerError, match="seq 1: mode_confirmed is an operator kind but signer .* is not in "
+                                            "operators"):
+        led.verify()
+
+
+def test_writer_kind_signed_by_untrusted_key_rejected(env):
+    led = _genesis(env)
+    pk, sk = ml_dsa_65.keygen()
+    es = _raw(env)
+    es.append(_forge(es, "edge_suggested", {"signer": "a", "verifier": "b"}, pk, sk))
+    _put(env, es)
+    with pytest.raises(L.LedgerError, match="seq 1: edge_suggested is a writer kind but signer .* is not in writers"):
+        led.verify()
+    # signer_fp that lies about the public key
+    es = es[:1]
+    es.append(_forge(es, "edge_suggested", {}, pk, sk, signer_fp=env["writer"]))
+    _put(env, es)
+    with pytest.raises(L.LedgerError, match="seq 1: signer_fp does not match public_key_b64"):
+        led.verify()
+    # the writer key itself is refused by append when the manifest does not trust it
+    _put(env, es[:1])
+    no_writers = _fleet([], [env["op"]])
+    L.trust_update(led, no_writers, ACTOR)
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match="writer key .* is not in the current writers"):
+        L.Ledger(env["dir"], no_writers).append("hold", {}, ACTOR)
+    assert env["path"].read_bytes() == before
+
+
+def test_ledger_table_edit_detected(env):
+    _genesis(env)
+    edited = _fleet([env["writer"]], [env["op"], "cd" * 32])
+    led = L.Ledger(env["dir"], edited)
+    with pytest.raises(L.LedgerError, match=r"manifest \[ledger\] table does not match .*seq 0"):
+        led.verify()
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match=r"manifest \[ledger\] table"):
+        led.append("hold", {}, ACTOR)
+    assert env["path"].read_bytes() == before
+    with pytest.raises(L.LedgerError, match="fleet name"):
+        L.Ledger(env["dir"], _fleet([env["writer"]], [env["op"]], name="other")).verify()
+
+
+def test_trust_update_requires_current_operator(env, tmp_path, monkeypatch):
+    led = _genesis(env)
+    old = env["fleet"]
+    pk2, sk2 = ml_dsa_65.keygen()
+    fp2 = keystore.fp(pk2)
+    # 1. an existing operator adds a second writer; afterwards only the new manifest verifies
+    new = _fleet([env["writer"], fp2], [env["op"]])
+    e = L.trust_update(led, new, ACTOR)
+    assert e["kind"] == "trust_update" and e["data"]["ledger_sha3"] == L.ledger_table_sha3(new)
+    assert led.fleet is new
+    L.Ledger(env["dir"], new).verify()
+    with pytest.raises(L.LedgerError, match=r"manifest \[ledger\] table"):
+        L.Ledger(env["dir"], old).verify()
+    es = _raw(env)
+    es.append(_forge(es, "pr_opened", {"service": "a"}, pk2, sk2))  # trust set in force now includes fp2
+    _put(env, es)
+    L.Ledger(env["dir"], new).verify()
+    # 2. a raw trust_update signed by a key that lists itself as operator is rejected
+    selfgrant = _fleet([env["writer"], fp2], [env["op"], fp2])
+    forged = es + [_forge(es, "trust_update", L._trust_data(selfgrant), pk2, sk2)]
+    _put(env, forged)
+    with pytest.raises(L.LedgerError, match="seq 3: trust_update is an operator kind but signer .* is not in "
+                                            "operators"):
+        L.Ledger(env["dir"], selfgrant).verify()
+    _put(env, es)
+    # 3. an operator key outside the current operators is refused before it prompts, and nothing is written
+    home2 = tmp_path / "home2"
+    home2.mkdir()
+    monkeypatch.setenv("AEGIS_HOME", str(home2))
+    op2 = ok.keygen()
+    env["prompts"].clear()
+    newer = _fleet([env["writer"], fp2], [env["op"], op2])
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match="operator key .* is not in the current operators"):
+        L.trust_update(L.Ledger(env["dir"], new), newer, ACTOR)
+    assert env["prompts"] == [] and env["path"].read_bytes() == before
+
+
+def test_trust_data_hash_must_match_lists(env):
+    led = _genesis(env)
+    es = _raw(env)
+    es[0]["data"]["writers"] = []
+    _rehash_and_sign_with_writer(es[0])  # hash recomputes, signature valid, but not by an operator
+    _put(env, es)
+    with pytest.raises(L.LedgerError, match="seq 0: ledger_sha3 does not match the recorded writers/operators"):
+        led.verify()
+
+
+def test_append_verifies_first(env):
+    led = _genesis(env)
+    led.append("hold", {"service": "a"}, ACTOR)
+    es = _raw(env)
+    es[1]["data"]["service"] = "b"
+    _put(env, es)
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match="seq 1: entry_sha3 does not recompute"):
+        led.append("hold", {"service": "c"}, ACTOR)
+    assert env["path"].read_bytes() == before
+    assert sorted(os.listdir(env["dir"])) == [L.LEDGER_FILE, L.LOCK_FILE]
+
+
+_CHILD = """
+import sys
+from aegis.fleet import ledger as L
+from aegis.fleet.manifest import Fleet
+fleet_dir, writer, op, tag = sys.argv[1:]
+fleet = Fleet(version=1, name="f", defaults={}, services={}, trust=(),
+              ledger={"writers": [writer], "operators": [op]})
+led = L.Ledger(fleet_dir, fleet)
+for i in range(20):
+    led.append("pr_opened", {"proc": tag, "i": i}, "tester/mcp")
+"""
+
+
+def test_concurrent_append_serialised(env):
+    led = _genesis(env)
+    child_env = {**os.environ, "AEGIS_HOME": str(env["home"]), "PYTHONPATH": WORKTREE}
+    procs = [subprocess.Popen([sys.executable, "-c", _CHILD, env["dir"], env["writer"], env["op"], tag],
+                              env=child_env, cwd=WORKTREE, stderr=subprocess.PIPE)
+             for tag in ("a", "b")]
+    for p in procs:
+        _, err = p.communicate(timeout=120)
+        assert p.returncode == 0, err.decode()[-2000:]
+    led.verify()
+    es = led.entries()
+    assert len(es) == 41
+    assert sorted((e["data"]["proc"], e["data"]["i"]) for e in es[1:]) == sorted(
+        (t, i) for t in "ab" for i in range(20))
