@@ -95,6 +95,14 @@ None of these tools takes an argument. In particular nothing the agent passes ca
 `--provider`, `--model`, `--base-url`, `--region`, `--project` (else the manifest's defaults). Lists in results (plan
 actions, suggestions, results, pull requests) are capped at 100 entries with `truncated: true`.
 
+**Fleet model budget.** Every code action that reaches the model under `--fleet-execute` uses one unit of a
+cumulative, persisted budget per repository and service (`--max-attempts`, default 4, in
+`$AEGIS_HOME/mcp-budgets.json`, the same file as the patch-attempt budget). Dry runs, blocked actions, holds skipped
+because the repository did not change, and recovered pull requests use nothing. Once a service's budget is used up,
+its code action returns `{"error": "MCP fleet budget: ...", "error_kind": "budget"}` without a model call, so an
+agent calling `aegis_fleet_next` in a loop cannot spend without bound. An operator resets with
+`aegis mcp --reset-budgets`.
+
 Every tool verifies the ledger first. A broken ledger or an invalid manifest returns `{"error", "error_kind"}`
 (`ledger`, `manifest` or `fleet`), not a stack trace.
 

@@ -476,3 +476,29 @@ def test_provider_flags_reach_port_factory(fleet_ws, monkeypatch):
     prov = {"provider": "openai-compat", "model": "m1", "base_url": "http://h", "region": "r", "project": "p"}
     call(_ft(fleet_ws, fleet_execute=True, provider=prov), "aegis_fleet_next", {})
     assert {k: seen[k] for k in prov} == prov
+
+
+def test_fleet_next_charges_a_cumulative_budget_per_service(fleet_ws, monkeypatch):
+    import aegis.cli as ac
+    import aegis.fleet.executor as ex
+    from aegis.mcp_server import Budget
+    built, outcomes = [], []
+
+    def fake_execute(fleet, led, forge, actions, *, port, **k):
+        try:
+            port("sig")
+            outcomes.append("ran")
+        except ex.PortRefused as err:
+            outcomes.append(str(err))
+        return []
+    monkeypatch.setattr(ex, "execute", fake_execute)
+    monkeypatch.setattr(ac, "_make_port", lambda a: built.append(1))
+    tools = _ft(fleet_ws, fleet_execute=True, max_attempts=2)
+    for _ in range(3):
+        call(tools, "aegis_fleet_next", {})
+    assert outcomes[:2] == ["ran", "ran"] and "2 model runs used for sig" in outcomes[2] and len(built) == 2
+    b = Budget(2)
+    assert b.used_key(b.fleet_key("/nonexistent/sig.git", "sig")) == 2
+    b.reset()
+    call(tools, "aegis_fleet_next", {})
+    assert outcomes[3] == "ran"

@@ -47,6 +47,11 @@ class CheckoutError(RuntimeError):
     pass
 
 
+class PortRefused(RuntimeError):
+    """Raised by a port factory to refuse a code action before any model call (the MCP server's cumulative budget).
+    The action's result is {"error": message, "error_kind": "budget"}; nothing is recorded."""
+
+
 # ---------------------------------------------------------------- planning and refresh
 
 def next_actions(fleet, ledger, now):
@@ -167,7 +172,8 @@ def execute(fleet, ledger, forge, actions, *, port, workdir, dry_run: bool = Tru
             actor, sandbox=None, budgets=None, orchestrator_options: dict | None = None):
     """Perform `actions` in order; one result dict per action (service, kind, target_mode, plus the outcome).
 
-    port: a model port, or a factory `service id -> port` (called once per code action that runs, never in a dry run).
+    port: a model port, or a factory `service id -> port` (called once per code action that runs, never in a dry run;
+    it may raise PortRefused to refuse that action).
     sandbox: a SandboxRunner (default: docker). budgets: orchestrator Budgets (default: Budgets()).
     orchestrator_options: extra Orchestrator keyword arguments (allow_unsandboxed, deps options, scope, ...).
     max_repos: code actions that may reach the model in this run (default: the manifest's max_repos_per_run).
@@ -196,6 +202,8 @@ def execute(fleet, ledger, forge, actions, *, port, workdir, dry_run: bool = Tru
                     res.update(run.peer_keys(a.service, dry_run))
                 else:
                     res["error"] = f"unknown action kind {a.kind!r}"
+            except PortRefused as err:
+                res.update(error=str(err), error_kind="budget")
             except ForgeConflict as err:
                 res["conflict"] = str(err)
             except (ForgeError, CheckoutError, OSError, ValueError) as err:
@@ -299,11 +307,12 @@ class _Run:
     def _remediate(self, svc, co, src, branch):
         from ..remediate.orchestrator import Orchestrator
         from ..sandbox import SandboxRunner
+        port = self._port(svc.id)  # may raise PortRefused: before the last run's output is removed
         run_dir = os.path.join(self.workdir, "runs", svc.id)
         if os.path.exists(run_dir):
             shutil.rmtree(run_dir)
         opts = {"rollout": "staged", **self.options}
-        o = Orchestrator(self._port(svc.id), self.sandbox or SandboxRunner(backend="docker"), self.budgets, **opts)
+        o = Orchestrator(port, self.sandbox or SandboxRunner(backend="docker"), self.budgets, **opts)
         rec = o.run(src, run_dir)
         items = rec["items"]
         ship = [it for it in items if it["verdict"] == "SHIP"]

@@ -651,3 +651,17 @@ def test_graph_ack_by_operator_unblocks_and_confirm_is_not_flagged_for_the_graph
     assert all(planner.GRAPH_CHANGED not in a.blocked_by for a in ex.next_actions(edited2, led3, time.time()))
     n = len(ledger.entries())
     assert ex.graph_ack(led3, ACTOR) is None and len(ledger.entries()) == n
+
+
+def test_port_refused_is_a_structured_budget_error_without_a_model_run(tmp_path, monkeypatch):
+    from aegis.remediate import orchestrator as orch
+    calls = []
+    monkeypatch.setattr(orch.Orchestrator, "run", _counting_run(calls))
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+
+    def refuse(sid):
+        raise ex.PortRefused(f"budget used for {sid}")
+    (res,) = _run(fleet, ledger, FakeForge(str(tmp_path / "forge")), [_code("svc")], tmp_path, refuse)
+    assert res["error"] == "budget used for svc" and res["error_kind"] == "budget"
+    assert calls == [] and _kinds(ledger) == ["genesis"]

@@ -77,30 +77,42 @@ class Budget:
     def key(repo: str, work_item: str) -> str:
         return hashlib.sha3_256(f"{os.path.realpath(repo)}|{work_item}".encode()).hexdigest()[:32]
 
+    @staticmethod
+    def fleet_key(repo: str, service: str) -> str:
+        """A fleet service's model-run counter. The repo is a URL or path as written in the manifest (no realpath:
+        a git URL is not a local path)."""
+        return hashlib.sha3_256(f"fleet|{repo}|{service}".encode()).hexdigest()[:32]
+
     def used(self, repo: str, work_item: str) -> int:
-        return int(self._load().get(self.key(repo, work_item), 0))
+        return self.used_key(self.key(repo, work_item))
 
     def consume(self, repo: str, work_item: str) -> int:
+        return self.consume_key(self.key(repo, work_item))
+
+    def refund(self, repo: str, work_item: str) -> None:
+        self.refund_key(self.key(repo, work_item))
+
+    def used_key(self, k: str) -> int:
+        return int(self._load().get(k, 0))
+
+    def consume_key(self, k: str) -> int:
         d = self._load()
-        k = self.key(repo, work_item)
         d[k] = int(d.get(k, 0)) + 1
+        self._save(d)
+        return d[k]
+
+    def refund_key(self, k: str) -> None:
+        d = self._load()
+        if d.get(k, 0) > 0:
+            d[k] -= 1
+            self._save(d)
+
+    def _save(self, d: dict) -> None:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f)
         os.replace(tmp, self.path)
-        return d[k]
-
-    def refund(self, repo: str, work_item: str) -> None:
-        d = self._load()
-        k = self.key(repo, work_item)
-        if d.get(k, 0) > 0:
-            d[k] -= 1
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(d, f)
-            os.replace(tmp, self.path)
 
     def reset(self) -> None:
         try:
@@ -505,8 +517,22 @@ class AegisTools:
             o.update({k: d[k] for k in ("provider", "model", "base_url", "region", "project") if d.get(k)})
             o.update(self.provider)
             a = SimpleNamespace(**o)
+
+            def port(sid):
+                # cumulative across calls: one unit per code action that reaches the model, per repo and service
+                k = self.budget.fleet_key(fleet.services[sid].repo, sid)
+                if self.budget.used_key(k) >= self.budget.max:
+                    raise executor.PortRefused(
+                        f"MCP fleet budget: {self.budget.max} model runs used for {sid}; an operator can reset "
+                        "budgets with `aegis mcp --reset-budgets`")
+                self.budget.consume_key(k)
+                try:
+                    return aegis_cli._make_port(a)
+                except BaseException:
+                    self.budget.refund_key(k)
+                    raise
             results = executor.execute(
-                fleet, led, forge, actions, port=lambda _sid: aegis_cli._make_port(a),
+                fleet, led, forge, actions, port=port,
                 workdir=os.path.join(self.fleet_dir, "work"), dry_run=dry, actor=actor, sandbox=self._runner(),
                 budgets=Budgets(patch_attempts=self.budget.max), orchestrator_options={
                     "allow_unsandboxed": self.allow_unsandboxed, **aegis_cli._deps_opts(a)})
