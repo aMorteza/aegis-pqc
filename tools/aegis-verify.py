@@ -44,6 +44,9 @@ Relying-party policy (bundles; checked over signed fields, all optional): --min-
 --base-commit SHA (subject.base.git_commit prefix, at least 7 hex chars). A bundle without a mutation
 gate fails any mutation policy. --require-rollout staged|cutover|any (format 1.3 signed rollout.strategy;
 "any" needs rollout.strategy staged or cutover; a bundle older than 1.3 fails only this check).
+--max-baseline-failures N (default 0): a format 1.4 bundle signs the tests that already failed before the patch
+and were tolerated; it fails policy_baseline_failures when that count exceeds N, so a 1.4 bundle verifies only
+when the relying party opts in. A bundle older than 1.4 counts as 0.
 Exit code 0 = verified, 1 = failed, 2 = usage."""
 import base64
 import datetime
@@ -53,7 +56,12 @@ import os
 import sys
 
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
-KNOWN_VERSIONS = ("1.0", "1.1", "1.2", "1.3")
+KNOWN_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")
+
+
+def _since(version, first):
+    """True when a known bundle version is `first` or later (each format extends the previous one)."""
+    return version in KNOWN_VERSIONS and KNOWN_VERSIONS.index(version) >= KNOWN_VERSIONS.index(first)
 
 
 def _h(b): return hashlib.sha3_256(b).digest()
@@ -125,6 +133,16 @@ def mutation_score(gate):
     return (killed / judged) if judged > 0 and 0 <= killed <= judged else None
 
 
+def _baseline_failures_ok(b):
+    """Format 1.4: the signed list of tests that already failed before the patch is well formed and self-consistent."""
+    bf = b.get("baseline_failures")
+    if not isinstance(bf, dict):
+        return False
+    tests, count = bf.get("tests"), bf.get("count")
+    return (isinstance(tests, list) and all(isinstance(t, str) for t in tests) and tests == sorted(set(tests))
+            and type(count) is int and count == len(tests) > 0 and bf.get("sha3") == _sha3_json(tests))
+
+
 def _policy(b, policy, checks):
     """Relying-party policy over signed fields (only meaningful once the signature checks pass)."""
     gate = b.get("mutation_gate")
@@ -147,8 +165,16 @@ def _policy(b, policy, checks):
     if policy.get("require_rollout"):
         want, ro = policy["require_rollout"], b.get("rollout")
         ver = b.get("bundle_version")
-        has = ver in KNOWN_VERSIONS and KNOWN_VERSIONS.index(ver) >= KNOWN_VERSIONS.index("1.3") and isinstance(ro, dict)
+        has = _since(ver, "1.3") and isinstance(ro, dict)
         checks["policy_rollout"] = has and ro.get("strategy") in (("staged", "cutover") if want == "any" else (want,))
+    # Always evaluated for a 1.4 bundle (default 0: a relying party must opt in to tolerated failures); an older
+    # bundle counts as 0 tolerated failures.
+    if b.get("bundle_version") == "1.4" or policy.get("max_baseline_failures") is not None:
+        cap = policy.get("max_baseline_failures") or 0
+        if b.get("bundle_version") == "1.4":
+            checks["policy_baseline_failures"] = _baseline_failures_ok(b) and b["baseline_failures"]["count"] <= cap
+        else:
+            checks["policy_baseline_failures"] = True
     return all(v is True for k, v in checks.items() if k.startswith("policy_"))
 
 
@@ -184,20 +210,22 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
         fs, st = _obj(inv).get("findings"), _obj(pl).get("steps")
         fs, st = (fs if isinstance(fs, list) else []), (st if isinstance(st, list) else [])
         leaves = [canonical_json(f) for f in fs] + [canonical_json(x) for x in st]
-        if version in ("1.1", "1.2", "1.3"):
+        if _since(version, "1.1"):
             inf = run.get("inference", [])
             inf = inf if isinstance(inf, list) else []
             checks["inference_leaf_count_matches"] = len(inf) == b.get("inference_leaf_count")
             leaves += [canonical_json(i) for i in inf]
         checks["merkle_root_recomputed_matches"] = merkle_root(leaves) == b.get("merkle_root")
-    overridden = _check_eligibility(run, b, checks) if version in ("1.2", "1.3") else False
+    overridden = _check_eligibility(run, b, checks) if _since(version, "1.2") else False
+    if version == "1.4":
+        checks["baseline_failures_well_formed"] = _baseline_failures_ok(b)
     authentic = all(v is True for v in checks.values())
     checks["verdict"] = b.get("verdict")
     if require_scope:
-        checks["required_scope_matches"] = (version in ("1.2", "1.3") and str(
+        checks["required_scope_matches"] = (_since(version, "1.2") and str(
             _obj(_obj(b.get("eligibility")).get("scope")).get("sha3", "")).lower() == require_scope.lower())
     authentic = authentic and checks.get("required_scope_matches", True)
-    if version in ("1.2", "1.3"):
+    if _since(version, "1.2"):
         checks["scope_override"] = overridden
     policy_ok = _policy(b, policy or {}, checks)
     ok = authentic and policy_ok and (any_verdict or str(b.get("verdict", "")).startswith("SHIP")) \
@@ -786,7 +814,8 @@ def main(argv):
     args, any_verdict, allow_override, require_scope, not_after, i = [], False, False, None, None, 0
     policy, require_tsa = {}, False
     while i < len(argv):
-        if argv[i] in ("--min-mutation-score", "--max-equivalent", "--min-mutants", "--base-commit"):
+        if argv[i] in ("--min-mutation-score", "--max-equivalent", "--min-mutants", "--base-commit",
+                       "--max-baseline-failures"):
             if i + 1 >= len(argv):
                 print(f"{argv[i]} needs a value"); return 2
             key = argv[i][2:].replace("-", "_")
@@ -797,7 +826,7 @@ def main(argv):
                 print(f"{argv[i]}: invalid value {argv[i + 1]!r}"); return 2
             if key == "min_mutation_score" and not 0 <= policy[key] <= 1:
                 print("--min-mutation-score must be between 0 and 1"); return 2
-            if key in ("min_mutants", "max_equivalent") and policy[key] < 0:
+            if key in ("min_mutants", "max_equivalent", "max_baseline_failures") and policy[key] < 0:
                 print(f"{argv[i]} must not be negative"); return 2
             if key == "base_commit" and not _is_hex(policy[key], 7, 64):
                 print("--base-commit must be 7-64 hex characters"); return 2

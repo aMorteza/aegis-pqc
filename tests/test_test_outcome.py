@@ -76,3 +76,14 @@ def test_test_command_pytest_flags(tmp_path):
     assert build_test_command(str(tmp_path), "none") == [
         sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE", "--continue-on-collection-errors"]
     assert build_test_command(str(tmp_path), "docker")[0] == "python"
+
+
+def test_fully_listed_cross_checks_the_summary_counts():
+    assert parse(res(STDOUT), True).fully_listed()  # 2 failed + 1 error, three lines
+    assert not parse(res("FAILED t::a\n3 failed, 1 passed in 0.1s\n"), True).fully_listed()  # undercount
+    assert not parse(res("FAILED t::a\n"), True).fully_listed()  # no summary line
+    assert not parse(res("2 passed in 0.1s\n", rc=0), True).fully_listed()  # nothing failing
+    # A test failing and then erroring in teardown prints two lines for one id: still fully listed.
+    o = parse(res("FAILED t::a - x\nERROR t::a - y\n1 failed, 1 passed, 1 error in 0.1s\n"), True)
+    assert o.fully_listed() and o.failing == {"t::a"}
+    assert not parse(res(STDOUT), False).fully_listed()  # non-pytest output is never parsed

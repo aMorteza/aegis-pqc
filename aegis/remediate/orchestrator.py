@@ -156,7 +156,7 @@ class Orchestrator:
                  scope: scopes.Scope | None = None, scope_override: str | None = None,
                  deps_max_resolve_bytes: int = depres.DEFAULT_RESOLVE_MAX_BYTES,
                  deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=(),
-                 rule_first: bool = False, rollout: str | None = None):
+                 rule_first: bool = False, rollout: str | None = None, max_baseline_failures: int = 0):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
         scope: pilot allow-list (default: aegis/scope/pilot-v3.json). rollout: "staged" or "cutover" for Python Ed25519
@@ -164,7 +164,14 @@ class Orchestrator:
         out-of-scope items proceed (never failed policy preconditions); it is logged and signed.
         rule_first: try the matching deterministic template patch before the model (aegis/remediate/rule_first.py).
         Off by default here so qualification and recorded answer books keep their call order; `aegis remediate`
-        turns it on unless --no-rule-first."""
+        turns it on unless --no-rule-first.
+        max_baseline_failures: tolerate up to this many tests that already fail before any change (pytest only, at
+        least one test passing). They are then ignored by every later judgment and signed into each bundle (format
+        1.4); 0 (default) holds on any baseline failure."""
+        if type(max_baseline_failures) is not int or max_baseline_failures < 0:
+            raise ValueError("max_baseline_failures must be a non-negative integer")
+        self.max_baseline_failures = max_baseline_failures
+        self.known: frozenset[str] = frozenset()
         if scope_override is not None and not scope_override.strip():
             raise ValueError("a scope override needs a non-empty reason")
         self.scope = scope or scopes.load()
@@ -186,6 +193,38 @@ class Orchestrator:
     def _strategy(self, w: WorkItem) -> str:
         """"staged" or "cutover" for one work item: only Python Ed25519 signature items can be staged."""
         return self.scope.strategy(w.policy.id, w.language, self.rollout)
+
+    @staticmethod
+    def _judge(result: SandboxResult, known: frozenset[str]) -> bool:
+        """The one pass/fail decision for a test run. Without known failures it is exactly `result.passed`. With
+        them, a pytest run that exits 1 also passes when every failure is fully listed and all are known."""
+        if result.passed or not known or result.timed_out or result.returncode != 1:
+            return result.passed
+        o = test_outcome.parse(result, True)
+        return o.fully_listed() and o.failing <= known
+
+    def _detects(self, result: SandboxResult, known: frozenset[str], new_paths) -> bool:
+        """Whether the new tests detect the missing migration on the unpatched tree. Without known failures, any
+        failing run detects (as before). With them, a failure outside the known set must come from a new test file."""
+        if not known:
+            return not self._judge(result, known)
+        paths = [os.path.normpath(p).replace(os.sep, "/") for p in new_paths]
+        new = test_outcome.parse(result, True).failing - known
+        return any(i == p or i.startswith(p + "::") for i in new for p in paths)
+
+    def _accept_baseline(self, outcome: test_outcome.TestOutcome, is_pytest: bool) -> tuple[frozenset[str], str]:
+        """(known failures to tolerate, HOLD reason when none can be). Called only for a failing baseline."""
+        reason = f"existing tests fail before any change ({outcome.summary()})"
+        cap = self.max_baseline_failures
+        if cap == 0 or not is_pytest or outcome.timed_out or outcome.returncode not in (0, 1) \
+                or not outcome.fully_listed():
+            return frozenset(), reason
+        if not outcome.passed:
+            return frozenset(), "existing tests fail before any change (no test passed)"
+        if len(outcome.failing) > cap:
+            return frozenset(), (f"existing tests fail before any change ({len(outcome.failing)} failing, more than "
+                                 f"--max-baseline-failures {cap})")
+        return outcome.failing, ""
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
     def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
@@ -263,13 +302,15 @@ class Orchestrator:
         baseline = None if cmd is None or dep_hold else self._run_tests(tree, cmd)
         record["test_command"] = cmd
         record["baseline_tests_pass"] = bool(baseline and baseline.passed)
-        outcome = None
+        self.known = frozenset()
+        reason = "no existing tests found" if cmd is None else dep_hold
         if baseline is not None:
             outcome = test_outcome.parse(baseline, "pytest" in cmd)
             record["baseline"] = test_outcome.baseline_record(outcome, baseline)
-        if cmd is None or dep_hold or not baseline.passed:
-            reason = ("no existing tests found" if cmd is None else dep_hold if dep_hold
-                      else f"existing tests fail before any change ({outcome.summary()})")
+            if not baseline.passed:
+                self.known, reason = self._accept_baseline(outcome, "pytest" in cmd)
+            record["baseline"]["known_failures_tolerated"] = bool(self.known)
+        if reason:
             for it in live:
                 it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
         else:
@@ -343,7 +384,7 @@ class Orchestrator:
         if self.deps is not None:
             subject["dependencies"] = self.deps.subject()
         b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject, eligibility=eligibility,
-                          rollout=it.rollout)
+                          rollout=it.rollout, baseline_failures=attest.baseline_failures(self.known))
         it.bundle = b
         it.verdict = b["verdict"]
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
@@ -498,7 +539,7 @@ class Orchestrator:
             if hold:
                 return None, None, hold
             r = self._run_tests(scratch, cmd)
-            if not r.passed:
+            if not self._judge(r, self.known):
                 feedback = "Existing tests failed after applying your patch:\n" + _tail(r)
                 it.to("RETRY", "tests failed"); return None, feedback, None
             it.to("TESTS_PASS")
@@ -604,12 +645,13 @@ class Orchestrator:
                 for root in (scratch, unpatched):
                     _write_files(root, tp["files"])
                 r = self._run_tests(scratch, cmd)
-                if not r.passed:
+                if not self._judge(r, self.known):
                     feedback = "Your new tests fail on the migrated code:\n" + _tail(r)
                     it.to("RETRY", "new tests fail on migrated code"); continue
-                if self._run_tests(unpatched, cmd).passed:
+                if not self._detects(self._run_tests(unpatched, cmd), self.known, [f["path"] for f in tp["files"]]):
                     feedback = ("Your new tests also pass on the original classical code, so they do not detect "
-                                "the migration. They must fail when the PQC component is absent.")
+                                "the migration. They must fail when the PQC component is absent."
+                                + (" (Tests that already failed before any change are ignored.)" if self.known else ""))
                     it.to("RETRY", "new tests pass on unpatched code"); continue
                 it.to("DIFF_TESTS_PASS")
                 survivors, equivalent, stillborn = [], [], []
@@ -619,7 +661,7 @@ class Orchestrator:
                     with open(os.path.join(mt, m.path), "w", encoding="utf-8") as fh:
                         fh.write(m.source)
                     mr = self._run_tests(mt, cmd)
-                    if mr.passed:
+                    if self._judge(mr, self.known):
                         (equivalent if m.fingerprint in self.equivalent else survivors).append(m)
                     elif _build_failed(mr, cmd):
                         stillborn.append(m)

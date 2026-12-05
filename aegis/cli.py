@@ -398,7 +398,22 @@ def _provider_args(ap):
                     help="HOLD unless the repository's dependencies are hash-locked")
     ap.add_argument("--attempts", type=int, default=4)
     ap.add_argument("--test-attempts", type=int, default=3)
+    ap.add_argument("--max-baseline-failures", type=_non_negative_int, default=0, metavar="N",
+                    help="tolerate up to N tests that already fail before any change (pytest only, at least one test "
+                         "passing); they are signed into each bundle (format 1.4), which verifiers reject unless the "
+                         "relying party passes --max-baseline-failures too (default 0: any baseline failure HOLDs)")
     ap.add_argument("--no-fallbacks", action="store_true")
+
+
+def _non_negative_int(v):
+    import argparse
+    try:
+        n = int(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an integer: {v!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError("must not be negative")
+    return n
 
 
 def _make_port(a):
@@ -465,7 +480,8 @@ def remediate_cmd(argv):
     o=Orchestrator(port, SandboxRunner(backend=a.sandbox, image=a.image),
                    Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts),
                    allow_unsandboxed=a.allow_unsandboxed, scope=sc, scope_override=a.scope_override, rollout=a.rollout,
-                   rule_first=not a.no_rule_first and not getattr(a, "answers", None), **_deps_opts(a))
+                   rule_first=not a.no_rule_first and not getattr(a, "answers", None),
+                   max_baseline_failures=a.max_baseline_failures, **_deps_opts(a))
     print(f"Scope: {sc.id}@{sc.version} sha3={sc.sha3}" + (f"  OVERRIDE: {a.scope_override}" if a.scope_override else ""))
     rec=o.run(a.repo, a.out)
     for it in rec["items"]:
@@ -504,7 +520,7 @@ def qualify_cmd(argv):
         port_for=lambda _name: _make_port(a)
     rep=qualify(port_for, targets, a.out, SandboxRunner(backend=a.sandbox, image=a.image),
                 Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts), allow_unsandboxed=a.allow_unsandboxed,
-                **_deps_opts(a))
+                max_baseline_failures=a.max_baseline_failures, **_deps_opts(a))
     print(summary(rep)); print(f"Report: {a.out}/qualification-report.json")
     if a.answers:
         from .inference.adapters.answer_book import pending

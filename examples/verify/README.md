@@ -20,7 +20,7 @@ A key embedded in a bundle proves nothing about who signed it, so nothing verifi
   agreement, a signed release note, the repository's security policy). Never send it inside a bundle.
 - **Verifier:** pass it with `--trust <fingerprint>` (repeatable) or `AEGIS_TRUSTED_KEYS=fp1,fp2`.
 - **Pilot runs:** also pin the scope with `--require-scope <scope sha3>` (printed in `docs/PILOT-SCOPE.md`), so only a
-  format 1.2 or 1.3 bundle signed under exactly that scope, and not overridden, verifies.
+  format 1.2 or later bundle signed under exactly that scope, and not overridden, verifies.
 
 ## 3. Verify
 
@@ -34,12 +34,13 @@ Exit code 0 = verified, 1 = failed, 2 = usage. The verifier prints every check a
 
 Signed by a throwaway key whose private half was discarded; regenerate with `python tools/make-verify-examples.py`.
 
-- Trusted signer: `58a836b293aed79aa0437f12d5377ab7911f9f70090db8766c2b126e4daaa176` (`trusted-signer.txt`)
-- Scope the good bundle was signed under: `9bd27be5e842334a1e3a7ceed637c5d977f4f7ee6909860ed332c0f1fa1661fc` (`scope-sha3.txt`, the qualification scope)
+- Trusted signer: `4bd91d921e480d4fcf0083895b0cf3cc3f54014f69e524300a83c4a6dee0d710` (`trusted-signer.txt`)
+- Scope the good bundle was signed under: `17b74548ade30363432f9ccd3b297b66c3c76ebf73e5631d8a777a78cfb65fc4` (`scope-sha3.txt`, the qualification scope)
 
 | File | Expected | Failing check |
 |---|---|---|
 | `good/aegis-run.json` | VERIFIED (exit 0) | - |
+| `good/baseline-failures-1.4.json` | FAILED (exit 1) by default; VERIFIED with `--max-baseline-failures 1` | `policy_baseline_failures` (format 1.4: one test already failed before the patch and was tolerated; the relying party must opt in) |
 | `bad/edited-signed-field.json` | FAILED (exit 1) | `ml_dsa_65_signature_over_bundle` (one mutation-gate count edited) |
 | `bad/edited-inventory.json` | FAILED (exit 1) | `inventory_hash_matches` (one finding's line edited in the run record) |
 | `bad/edited-scope-document.json` | FAILED (exit 1) | `scope_hash_matches` (the scope document no longer matches the signed scope hash) |
@@ -52,6 +53,7 @@ hash.
 cd examples/verify
 python3 -I ../../tools/aegis-verify.py bundle good/aegis-run.json --trust $(cat trusted-signer.txt) --require-scope $(cat scope-sha3.txt)
 python3 -I ../../tools/aegis-verify.py bundle bad/unpinned-signer.json --trust $(cat trusted-signer.txt)    # FAILED
+python3 -I ../../tools/aegis-verify.py bundle good/baseline-failures-1.4.json --trust $(cat trusted-signer.txt) --max-baseline-failures 1
 ```
 
 A pure-Rust verifier for the same format (no Python at all) lives in the separate `aegis-attest` repository.
