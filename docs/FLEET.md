@@ -139,9 +139,15 @@ failure: the chain, each signature against the right set, the head anchor and ge
 `[ledger]` table against the latest `genesis` or `trust_update`. `aegis fleet verify` runs the check alone (exit 3 on
 failure) and prints the genesis hash and signer. Without `--trust` the result is **self-consistent only**. With
 `--trust <operator fingerprint>` it also requires that fingerprint (case and spaces ignored) to be one of the
-**genesis** entry's operators, the root of trust; an operator added later by a `trust update` does not pass. A
-forged genesis can still list the real operator next to the forger's key, so on a machine that has never seen the
-ledger also compare the printed genesis hash with one you know.
+**genesis** entry's operators, the root of trust, **and** to have signed at least one entry of the chain. Each
+signature covers the entry's `seq` and `prev_sha3`, so an entry signed by that key proves the prefix up to it is
+genuine; a forged genesis can list the real operator next to the forger's key but cannot carry its signature. So an
+operator added later by a `trust update` does not pass, and neither does a genesis operator that has never signed an
+entry (pass the fingerprint of the operator who signed the genesis or a later operator entry). Remaining first-sight
+limit: `--trust` vouches for the prefix up to that operator's last signed entry; later entries are only as good as
+the trusted keys that signed them, and on a machine that has never seen the ledger a genuine ledger cut back to an
+earlier point (dropping later operator facts) still passes. The pin and the head anchor protect machines that have
+seen it.
 
 A valid prefix of a valid chain is valid, so truncation is caught by a **head anchor**: after each successful
 verify or append the head is written to `AEGIS_HOME/fleet-anchors/` (0600) and a shorter or diverging ledger is
@@ -149,8 +155,11 @@ refused.
 
 A whole replacement ledger (new genesis) has no anchor of its own, so the first verify or `init` on a machine also
 writes a **genesis pin**, `AEGIS_HOME/fleet-pins/<hash>.json` (0600): the fleet name, the fleet directory's real
-path, the genesis hash, the genesis operators and their public keys where known. Pins are matched by fleet
-directory, so renaming the fleet does not avoid them. Every command then refuses a ledger with another genesis
+path and the path as you named it (without resolving symlinks), the genesis hash, the genesis operators and their
+public keys where known. Pins are matched by fleet directory, by either path, so renaming the fleet does not avoid
+them, and neither does moving the directory aside and putting a symlink (or a symlinked parent) to another
+directory at the same path. The ledger and lock files must never be symlinks, and a fleet directory that is itself
+a symlink must still point at the target recorded in its pin (after a legitimate move, `aegis fleet repin`). Every command then refuses a ledger with another genesis
 (`ledger genesis differs from the one pinned on this machine — possible replacement`), and a missing or empty ledger
 for a pinned directory.
 

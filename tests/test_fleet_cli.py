@@ -244,3 +244,33 @@ def test_peer_keys_output_streams(env, tmp_path, capsys):
     assert env.run("peer-keys", "sig") == 2
     r3 = capsys.readouterr()
     assert r3.out == "" and "is not a verifier" in r3.err
+
+
+def test_verify_trust_needs_the_operator_to_have_signed_an_entry(env, tmp_path, monkeypatch, capsys):
+    """A forged genesis that lists the real operator next to the forger's key, verified on a fresh AEGIS_HOME (no
+    pin): self-consistent, but --trust with the real operator fails because that key signed nothing in it."""
+    import hashlib
+    from pqcrypto.sign import ml_dsa_65
+    from aegis.attest import canonical_json
+    from aegis.fleet import ledger as L
+    pk2, sk2 = ml_dsa_65.keygen()
+    ops = sorted([env.operator, keystore.fp(pk2)])
+    data = {"fleet": "f", "writers": [env.writer], "operators": ops, "ledger_sha3": L.ledger_sha3_of([env.writer], ops)}
+    e = {"seq": 0, "at_utc": keystore.now(), "actor": "mallory/cli", "kind": "genesis", "data": data,
+         "prev_sha3": L.GENESIS_PREV, "signer_fp": keystore.fp(pk2), "public_key_b64": keystore.b64(pk2)}
+    e["entry_sha3"] = hashlib.sha3_256(canonical_json(e)).hexdigest()
+    e["signature_b64"] = keystore.b64(ml_dsa_65.sign(sk2, L.DOMAIN + e["entry_sha3"].encode()))
+    forged = tmp_path / "forged"
+    forged.mkdir()
+    (forged / "fleet-state.json").write_text(json.dumps([e]))
+    fresh = tmp_path / "fresh-home"
+    fresh.mkdir()
+    monkeypatch.setenv("AEGIS_HOME", str(fresh))
+    base = ["--manifest", str(tmp_path / "none.toml"), "--fleet-dir", str(forged)]
+    capsys.readouterr()
+    assert fc.main(["verify", *base]) == 0
+    assert "self-consistent only" in capsys.readouterr().out
+    assert fc.main(["verify", "--trust", env.operator, *base]) == 3
+    assert "has not signed any entry" in capsys.readouterr().err
+    monkeypatch.setenv("AEGIS_HOME", str(env.home))
+    assert env.run("verify", "--trust", env.operator) == 0  # the real ledger: its genesis is signed by that key

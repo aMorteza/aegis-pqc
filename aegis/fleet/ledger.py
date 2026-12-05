@@ -24,9 +24,13 @@ differs at the anchored seq. A missing anchor is first sight for that genesis an
 Genesis pin: the anchor is keyed on the genesis, so a whole replacement ledger (a raw ML-DSA key added to [ledger]
 next to the real operator, fleet-state.json deleted, a new genesis signed by the raw key) would be first sight.
 The first time a ledger is verified or created on this machine, `AEGIS_HOME/fleet-pins/<sha3(fleet name, NUL,
-realpath(fleet dir))>.json` records `{"fleet", "fleet_dir", "genesis_sha3", "operators", "operator_keys"}` (the
-genesis operators, and the public key of each one that signed a verified entry), 0600 and atomic. Pins are looked
-up by `fleet_dir`, not by file name, so renaming the fleet does not dodge them. Every verify and every append
+realpath(fleet dir))>.json` records `{"fleet", "fleet_dir", "fleet_path", "genesis_sha3", "operators",
+"operator_keys"}` (the genesis operators, and the public key of each one that signed a verified entry), 0600 and
+atomic. Pins are looked
+up by directory, not by file name, so renaming the fleet does not dodge them: by the resolved path AND by the path
+as named (`fleet_path`, no symlink resolution), so pointing the named path (or an ancestor) somewhere else by a
+symlink still finds the pin. The ledger and lock files must never be symlinks, and a fleet directory that is itself a
+symlink must resolve to the target recorded in its pin. Every verify and every append
 refuses a ledger whose genesis differs from the pin, and a missing or empty ledger for a pinned fleet directory.
 `init_genesis()` may rebuild a deleted ledger but never moves a pin: only `repin()` does, after an operator key
 listed in the PINNED operators signs `AEGIS-FLEET-REPIN-v1 || genesis_sha3`, verified with that operator's public
@@ -55,7 +59,7 @@ CHANNELS = ("cli", "mcp")
 ANCHOR_DIR = "fleet-anchors"
 PIN_DIR = "fleet-pins"
 REPIN_DOMAIN = b"AEGIS-FLEET-REPIN-v1"
-_PIN_KEYS = frozenset({"fleet", "fleet_dir", "genesis_sha3", "operators", "operator_keys"})
+_PIN_KEYS = frozenset({"fleet", "fleet_dir", "fleet_path", "genesis_sha3", "operators", "operator_keys"})
 _REPLACED = ("ledger genesis differs from the one pinned on this machine — possible replacement; "
              "see `aegis fleet repin`")
 
@@ -245,7 +249,7 @@ def _load_pin(path: str):
     except (json.JSONDecodeError, UnicodeDecodeError):
         p = None
     good = (isinstance(p, dict) and set(p) == _PIN_KEYS
-            and all(isinstance(p[k], str) for k in ("fleet", "fleet_dir", "genesis_sha3"))
+            and all(isinstance(p[k], str) for k in ("fleet", "fleet_dir", "fleet_path", "genesis_sha3"))
             and isinstance(p["operators"], list) and all(isinstance(x, str) for x in p["operators"])
             and isinstance(p["operator_keys"], dict) and all(isinstance(v, str) for v in p["operator_keys"].values()))
     if not good:
@@ -254,8 +258,10 @@ def _load_pin(path: str):
 
 
 def _pins_for(fleet_dir: str) -> list:
-    """[(path, pin)] of every pin recorded for this fleet directory, whatever fleet name it carries."""
-    real = os.path.realpath(fleet_dir)
+    """[(path, pin)] of every pin recorded for this fleet directory, whatever fleet name it carries: matched by its
+    resolved path (`fleet_dir`) OR by the path as named, without resolving symlinks (`fleet_path`), so swapping a
+    symlink (the fleet dir or an ancestor) to point elsewhere still finds the pin."""
+    real, named = os.path.realpath(fleet_dir), os.path.abspath(fleet_dir)
     try:
         names = sorted(os.listdir(_pin_dir()))
     except FileNotFoundError:
@@ -265,13 +271,33 @@ def _pins_for(fleet_dir: str) -> list:
         if n.endswith(".json") and not n.startswith("."):
             path = os.path.join(_pin_dir(), n)
             p = _load_pin(path)
-            if p is not None and p["fleet_dir"] == real:
+            if p is not None and (p["fleet_dir"] == real or p["fleet_path"] == named):
                 out.append((path, p))
     return out
 
 
+def _no_symlinked_files(fleet_dir: str) -> None:
+    for name in (LEDGER_FILE, LOCK_FILE):
+        if os.path.islink(os.path.join(fleet_dir, name)):
+            raise LedgerError(f"{name} in the fleet directory is a symlink; refused")
+
+
+def _same_mapping(fleet_dir: str, pin: dict) -> bool:
+    return pin["fleet_path"] == os.path.abspath(fleet_dir) and pin["fleet_dir"] == os.path.realpath(fleet_dir)
+
+
+def _check_fleet_path(fleet_dir: str, pins: list) -> None:
+    """No symlink at or below the named fleet directory except one the pin recorded: the ledger and lock files are
+    never symlinks, and a fleet directory that is a symlink must resolve to the target pinned for it."""
+    _no_symlinked_files(fleet_dir)
+    if os.path.islink(os.path.abspath(fleet_dir)) and pins and not any(_same_mapping(fleet_dir, p) for _, p in pins):
+        raise LedgerError("fleet directory is a symlink whose target is not the one pinned on this machine — "
+                          "possible replacement; see `aegis fleet repin`")
+
+
 def _check_pin(fleet_dir: str, entries: list) -> None:
     pins = _pins_for(fleet_dir)
+    _check_fleet_path(fleet_dir, pins)
     if not pins:
         return
     if not entries:
@@ -304,8 +330,9 @@ def _pin_record(fleet_dir: str, entries: list) -> dict:
     g = entries[0]
     ops = list(g["data"]["operators"])
     keys = {e["signer_fp"]: e["public_key_b64"] for e in entries if e["signer_fp"] in ops}
-    return {"fleet": g["data"]["fleet"], "fleet_dir": os.path.realpath(fleet_dir), "genesis_sha3": g["entry_sha3"],
-            "operators": ops, "operator_keys": dict(sorted(keys.items()))}
+    return {"fleet": g["data"]["fleet"], "fleet_dir": os.path.realpath(fleet_dir),
+            "fleet_path": os.path.abspath(fleet_dir), "genesis_sha3": g["entry_sha3"], "operators": ops,
+            "operator_keys": dict(sorted(keys.items()))}
 
 
 def _write_pin(fleet_dir: str, entries: list, replace: bool = False) -> None:
@@ -519,8 +546,9 @@ def init_genesis(fleet_dir: str, fleet, actor: str) -> dict:
     sight; an existing pin for this fleet directory is left alone (a rebuilt ledger is refused until `repin()`)."""
     led = Ledger(fleet_dir, fleet)
     data = {"fleet": fleet.name, **_trust_data(fleet), "graph_sha3": graph_sha3(fleet)}
+    _no_symlinked_files(fleet_dir)
     with _locked(led.lock_path):
-        if os.path.exists(led.path):
+        if os.path.lexists(led.path):
             raise LedgerError(f"ledger already exists: {led.path}")
         signer = operator_key.fingerprint()
         if signer not in data["operators"]:
@@ -543,11 +571,13 @@ def repin(fleet_dir: str, fleet) -> dict:
     Returns {"genesis_sha3", "repinned": bool, "signer_fp": fp | None}."""
     led = Ledger(fleet_dir, fleet)
     with _locked(led.lock_path):
+        _no_symlinked_files(fleet_dir)
         entries = _read(led.path)
         check_manifest(fleet, verify_chain(entries))
         g = entries[0]["entry_sha3"]
         pins = _pins_for(fleet_dir)
-        if not pins or any(p["genesis_sha3"] == g for _, p in pins):
+        # nothing to move: unpinned (first sight), or pinned to this genesis through this same path mapping
+        if not pins or any(p["genesis_sha3"] == g and _same_mapping(fleet_dir, p) for _, p in pins):
             _write_pin(fleet_dir, entries)
             _advance_anchor(entries)
             return {"genesis_sha3": g, "repinned": False, "signer_fp": None}

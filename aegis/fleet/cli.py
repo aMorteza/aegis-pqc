@@ -371,6 +371,10 @@ def _verify(a):
     # the root of trust is the genesis entry's operators: a later-added operator is not proof of origin
     if trust is not None and trust not in entries[0]["data"]["operators"]:
         raise L.LedgerError(f"{trust} is not an operator of this ledger's genesis entry (the root of trust)")
+    # signatures cover seq and prev_sha3, so an entry signed by the trusted key proves the prefix up to it is genuine;
+    # a forged genesis can list the real operator but cannot carry its signature
+    if trust is not None and not any(e["signer_fp"] == trust for e in entries):
+        raise L.LedgerError(f"operator {trust} has not signed any entry of this ledger, so it does not vouch for it")
     _out(f"ledger ok: {len(entries)} entries, genesis {entries[0]['entry_sha3']} signed by {entries[0]['signer_fp']},"
          f" operators {', '.join(state['operators'])}"
          + ("" if fleet is not None else " (manifest not checked)")

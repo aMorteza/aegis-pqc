@@ -494,3 +494,67 @@ def test_repin_by_a_key_not_in_the_pinned_operators_refused(env, tmp_path, monke
     assert {p: (home2 / L.PIN_DIR / p).read_bytes() for p in _pin_files({"home": home2})} == pins_before
     with pytest.raises(L.LedgerError, match="genesis differs from the one pinned"):
         L.Ledger(env["dir"], evil).verify()
+
+
+# ---------------------------------------------------------------- symlinked fleet directory (re-review)
+
+def _forged_dir(env, where):
+    """A replacement ledger (raw key next to the real operator) in directory `where`; returns its manifest."""
+    pk2, sk2 = ml_dsa_65.keygen()
+    evil = _fleet([env["writer"]], [env["op"], keystore.fp(pk2)])
+    (where / L.LEDGER_FILE).write_text(json.dumps([_forge([], "genesis", {"fleet": "f", **L._trust_data(evil)},
+                                                          pk2, sk2)]))
+    return evil
+
+
+def test_symlink_swap_of_the_fleet_dir_refused(env, tmp_path):
+    """Reviewer's probe: mv fleet fleet-old; ln -s elsewhere fleet; forged genesis listing the real operator."""
+    led = _genesis(env)
+    led.append("hold", {"i": 0}, ACTOR)
+    real = env["dir"]
+    os.rename(real, real + "-old")
+    new = tmp_path / "elsewhere"
+    new.mkdir()
+    os.symlink(str(new), real)  # the same path the operator types
+    evil = _forged_dir(env, new)
+    with pytest.raises(L.LedgerError, match="genesis differs from the one pinned|symlink"):
+        L.Ledger(real, evil).verify()
+    with pytest.raises(L.LedgerError, match="genesis differs from the one pinned|symlink"):
+        L.Ledger(real, evil).append("hold", {"i": 1}, ACTOR)
+    pk2_led = json.loads((new / L.LEDGER_FILE).read_text())
+    assert len(pk2_led) == 1  # nothing appended
+
+
+def test_retargeted_fleet_dir_symlink_refused_until_repin(env, tmp_path):
+    a, b = tmp_path / "target-a", tmp_path / "target-b"
+    a.mkdir()
+    link = tmp_path / "fleet-link"
+    os.symlink(str(a), link)
+    L.init_genesis(str(link), env["fleet"], ACTOR)  # first sight through a symlink: the mapping is pinned
+    led = L.Ledger(str(link), env["fleet"])
+    led.verify()
+    rec = json.loads((env["home"] / L.PIN_DIR / _pin_files(env)[0]).read_text())
+    assert rec["fleet_path"] == str(link) and rec["fleet_dir"] == os.path.realpath(a)
+    b.mkdir()
+    evil = _forged_dir(env, b)
+    os.unlink(link)
+    os.symlink(str(b), link)
+    with pytest.raises(L.LedgerError, match="symlink whose target is not the one pinned"):
+        L.Ledger(str(link), evil).verify()
+    # a legitimate move (same ledger, new target) needs a pinned operator's repin
+    shutil.copy(a / L.LEDGER_FILE, b / L.LEDGER_FILE)
+    with pytest.raises(L.LedgerError, match="symlink whose target is not the one pinned"):
+        led.verify()
+    env["prompts"].clear()
+    assert L.repin(str(link), env["fleet"])["repinned"] and env["prompts"] == ["Operator passphrase: "]
+    led.verify()
+
+
+def test_symlinked_ledger_file_refused(env, tmp_path):
+    led = _genesis(env)
+    elsewhere = tmp_path / "ledger-copy.json"
+    shutil.copy(env["path"], elsewhere)
+    env["path"].unlink()
+    os.symlink(str(elsewhere), env["path"])
+    with pytest.raises(L.LedgerError, match="fleet-state.json in the fleet directory is a symlink"):
+        led.verify()
