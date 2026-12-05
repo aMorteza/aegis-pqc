@@ -471,7 +471,8 @@ def test_red_baseline_holds_everything(tmp_path):
     (src / "tests" / "test_broken.py").write_text("def test_fails():\n    assert False\n")
     o, port = orch([])
     rec = o.run(str(src), str(tmp_path / "out"))
-    assert not rec["baseline_tests_pass"] and rec["items"][0]["verdict"] == "HOLD - existing tests fail before any change"
+    assert not rec["baseline_tests_pass"] and rec["items"][0]["verdict"] == (
+        "HOLD - existing tests fail before any change (1 failing: tests/test_broken.py::test_fails)")
     assert port.calls == []
 
 

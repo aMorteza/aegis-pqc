@@ -28,6 +28,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 
 from .. import attest
+from . import test_outcome
 from .. import deps as depres
 from .. import rollout_helper
 from .. import scope as scopes
@@ -114,7 +115,7 @@ def test_command(tree: str, backend: str) -> list[str] | None:
     for dirpath, dirnames, files in os.walk(tree):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "target", "venv")]
         if any(f.startswith("test_") and f.endswith(".py") or f.endswith("_test.py") for f in files):
-            return [py, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+            return [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE", "--continue-on-collection-errors"]
     return None
 
 
@@ -262,9 +263,13 @@ class Orchestrator:
         baseline = None if cmd is None or dep_hold else self._run_tests(tree, cmd)
         record["test_command"] = cmd
         record["baseline_tests_pass"] = bool(baseline and baseline.passed)
+        outcome = None
+        if baseline is not None:
+            outcome = test_outcome.parse(baseline, "pytest" in cmd)
+            record["baseline"] = test_outcome.baseline_record(outcome, baseline)
         if cmd is None or dep_hold or not baseline.passed:
             reason = ("no existing tests found" if cmd is None else dep_hold if dep_hold
-                      else "existing tests fail before any change")
+                      else f"existing tests fail before any change ({outcome.summary()})")
             for it in live:
                 it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
         else:
