@@ -140,6 +140,14 @@ def test_next_dry_run_and_forge_seam(env, monkeypatch, tmp_path, capsys):
     assert len(Ledger(str(env.fdir), load(str(env.man))).entries()) == 1
 
 
+def test_next_answers_must_be_a_directory(env, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(fc, "_forge", lambda: FakeForge(str(tmp_path / "forge")))
+    capsys.readouterr()
+    assert env.run("next", "--execute", "--answers", str(tmp_path / "missing")) == 2
+    assert "--answers: not a directory" in capsys.readouterr().out
+    assert len(Ledger(str(env.fdir), load(str(env.man))).entries()) == 1
+
+
 def test_dashboard_fleet_section_renders(env, capsys):
     env.run("confirm", "sig", "sign-hybrid")
     capsys.readouterr()

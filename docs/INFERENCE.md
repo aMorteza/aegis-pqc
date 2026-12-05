@@ -176,7 +176,8 @@ their files, so the final run is a full deterministic replay. Use it to:
 - test changes to Aegis against a fixed model run.
 
 `aegis remediate --answers DIR --answers-model NAME` replays one repository. `aegis qualify --answers DIR` replays a
-fixture set (`DIR/<fixture>/NN-<op>.json`). Answers are bound to the exact prompts, so a change to a prompt or to the
+fixture set (`DIR/<fixture>/NN-<op>.json`). `aegis fleet next --execute --answers DIR` replays each service's code
+pull request from `DIR/<service>/NN-<op>.json`. Answers are bound to the exact prompts, so a change to a prompt or to the
 engine invalidates the book. Deterministic-first is always off when replaying.
 
 ## Staged rollout

@@ -73,6 +73,10 @@ def _parser():
     p = add(sub, "next")
     p.add_argument("--execute", action="store_true")
     p.add_argument("--max-repos", type=int)
+    p.add_argument("--answers", metavar="DIR", help="answer-book mode: replay each service's answers from "
+                   "DIR/<service>/NN-<op>.json (no API calls; a missing answer writes its request file there and "
+                   "the item HOLDs; see inference/adapters/answer_book.py). Overrides --provider")
+    p.add_argument("--answers-model", default="unknown-model", help="model name recorded for --answers runs")
     from ..cli import _provider_args
     _provider_args(p)
     p = add(sub, "confirm")
@@ -232,6 +236,14 @@ def _next(a, argv):
     from ..sandbox import SandboxRunner
     fleet, led = _open(a)
     _apply_defaults(a, fleet, argv)
+    if a.answers:
+        from ..inference.adapters import AnswerBookPort
+        if not os.path.isdir(a.answers):
+            _out(f"--answers: not a directory: {a.answers}")
+            return 2
+        port = lambda sid: AnswerBookPort(os.path.join(a.answers, sid), model=a.answers_model)
+    else:
+        port = lambda _sid: aegis_cli._make_port(a)
     forge = _forge()
     actor = L.actor("cli")
     failed = False
@@ -241,7 +253,7 @@ def _next(a, argv):
     actions = planner.plan(fleet, _state(fleet, led), _now())
     dry = not a.execute
     results = executor.execute(
-        fleet, led, forge, actions, port=lambda _sid: aegis_cli._make_port(a),
+        fleet, led, forge, actions, port=port,
         workdir=os.path.join(a.fleet_dir, "work"), dry_run=dry, max_repos=a.max_repos, actor=actor,
         sandbox=SandboxRunner(backend=a.sandbox, image=a.image),
         budgets=Budgets(patch_attempts=a.attempts, test_attempts=a.test_attempts),
