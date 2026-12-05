@@ -46,7 +46,7 @@ HOLD, read `feedback` and resubmit → on SHIP, apply the same diff to the repos
 
 ## Rollout
 
-The rollout strategy for Python items is server configuration: `aegis mcp --rollout {staged,cutover}` (default: from
+The rollout strategy for Python Ed25519 signature items (every other item is cutover) is server configuration: `aegis mcp --rollout {staged,cutover}` (default: from
 the scope, staged in pilot-v3). For staged items `aegis_context` also returns `rollout` (`strategy`, `helper_path`,
 `import_line`) and `instructions` (the staged patch and test prompts), so the agent knows where the provided helper
 goes, how to import it, and the per-mode test requirements (all four signature modes). Cutover items are unchanged.

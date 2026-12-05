@@ -158,8 +158,8 @@ class Orchestrator:
                  rule_first: bool = False, rollout: str | None = None):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
-        scope: pilot allow-list (default: aegis/scope/pilot-v3.json). rollout: "staged" or "cutover" for Python items
-        (None: from the scope; other languages are always cutover). scope_override: a non-empty reason lets
+        scope: pilot allow-list (default: aegis/scope/pilot-v3.json). rollout: "staged" or "cutover" for Python Ed25519
+        signature items (None: from the scope; other policies and languages are always cutover, see Scope.strategy). scope_override: a non-empty reason lets
         out-of-scope items proceed (never failed policy preconditions); it is logged and signed.
         rule_first: try the matching deterministic template patch before the model (aegis/remediate/rule_first.py).
         Off by default here so qualification and recorded answer books keep their call order; `aegis remediate`
@@ -183,7 +183,7 @@ class Orchestrator:
         self.deps: depres.ResolvedDeps | None = None
 
     def _strategy(self, w: WorkItem) -> str:
-        """"staged" or "cutover" for one work item: Go (and any non-Python language) is always cutover."""
+        """"staged" or "cutover" for one work item: only Python Ed25519 signature items can be staged."""
         return self.scope.strategy(w.policy.id, w.language, self.rollout)
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in

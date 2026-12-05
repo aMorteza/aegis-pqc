@@ -413,7 +413,8 @@ def remediate_cmd(argv):
     ap.add_argument("repo"); ap.add_argument("--out", required=True); _provider_args(ap)
     ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v3.json)")
     ap.add_argument("--rollout", choices=["staged", "cutover"],
-                    help="rollout strategy for Python items (default: from scope (staged in pilot-v3)); Go is always cutover")
+                    help="rollout strategy for Python Ed25519 signature items (default: from scope (staged in pilot-v3)); "
+                         "Go, Rust and key-exchange items are always cutover")
     ap.add_argument("--scope-override", metavar="REASON",
                     help="let out-of-scope items proceed (never failed policy preconditions); the reason is "
                          "logged in the run record and signed into each bundle, and verifiers reject it by default")

@@ -28,6 +28,7 @@ _OPTIONAL_KEYS = {"companions"}  # absent means false, so older scope files keep
 _POLICY_KEYS = {"policy", "languages", "patterns"}
 _POLICY_OPTIONAL = {"rollout"}  # absent means "cutover", so v1/v2 scope files keep their hash
 ROLLOUTS = ("staged", "cutover")
+STAGED_POLICY = "ED25519 -> HYBRID-ED25519-MLDSA65"  # the only policy with a staged rollout (Python signatures)
 
 
 class ScopeError(ValueError):
@@ -66,9 +67,10 @@ class Scope:
         return (e or {}).get("rollout", "cutover")
 
     def strategy(self, policy_id: str, language: str, override: str | None = None) -> str:
-        """The rollout strategy that governs one (policy, language): Python takes the override or the scope's
-        value; every other language is always "cutover". The single home of this rule."""
-        if language != "Python":
+        """The rollout strategy that governs one (policy, language): the Python Ed25519 signature policy
+        (STAGED_POLICY) takes the override or the scope's value; every other policy and language is always
+        "cutover", whatever the override. The single home of this rule."""
+        if language != "Python" or policy_id != STAGED_POLICY:
             return "cutover"
         return override or self.rollout(policy_id)
 
@@ -109,6 +111,8 @@ def validate(doc: dict) -> None:
         _req(e.get("rollout", "cutover") in ROLLOUTS, f"rollout must be one of {list(ROLLOUTS)}, got {e.get('rollout')!r}")
         pol = policy_by_id(e["policy"])
         _req(pol is not None, f"unknown policy {e['policy']!r}")
+        _req("rollout" not in e or e["policy"] == STAGED_POLICY,
+             f"{e['policy']}: only {STAGED_POLICY} may set a rollout strategy")
         _req(e["policy"] not in seen, f"duplicate policy {e['policy']!r}"); seen.add(e["policy"])
         _req(isinstance(e["languages"], list) and e["languages"], f"{e['policy']}: languages must be a non-empty list")
         _req(isinstance(e["patterns"], list) and e["patterns"], f"{e['policy']}: patterns must be a non-empty list")

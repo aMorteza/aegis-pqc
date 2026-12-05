@@ -100,3 +100,34 @@ def test_cli_rollout_flag_parses(monkeypatch, tmp_path):
     with pytest.raises(Stop):
         cli.remediate_cmd([str(tmp_path), "--out", str(tmp_path / "o")])
     assert seen["rollout"] is None
+
+
+KEX = "X25519 -> HYBRID-X25519-MLKEM768"
+
+
+def test_scope_strategy_direct():
+    """Scope.strategy is the single home of the rule: only the Python Ed25519 signature policy can be staged."""
+    pilot, qual = scopes.load(), scopes.load(scopes.QUALIFICATION_SCOPE)
+    v2 = scopes.load(scopes.DEFAULT_SCOPE.replace("pilot-v3", "pilot-v2"))
+    assert pilot.strategy(POL, "Python") == "staged"                     # from the scope
+    assert pilot.strategy(POL, "Python", "cutover") == "cutover"         # override wins
+    assert v2.strategy(POL, "Python") == "cutover" and v2.strategy(POL, "Python", "staged") == "staged"
+    for lang in ("Go", "Rust"):                                          # other languages: always cutover
+        assert pilot.strategy(POL, lang) == "cutover" and pilot.strategy(POL, lang, "staged") == "cutover"
+    for override in (None, "staged", "cutover"):                         # key exchange: always cutover
+        assert qual.strategy(KEX, "Python", override) == "cutover"
+        assert qual.strategy(KEX, "Go", override) == "cutover"
+
+
+def test_kex_item_is_cutover_even_with_staged_override():
+    o = _orch(rollout="staged", scope=scopes.load(scopes.QUALIFICATION_SCOPE))
+    assert o._strategy(SimpleNamespace(language="Python", policy=policy_by_id(KEX))) == "cutover"
+
+
+def test_rollout_key_rejected_on_other_policies(tmp_path):
+    doc = copy.deepcopy(scopes.load(scopes.QUALIFICATION_SCOPE).document)
+    kex = next(e for e in doc["policies"] if e["policy"] == KEX)
+    for value in ("staged", "cutover"):
+        kex["rollout"] = value
+        with pytest.raises(scopes.ScopeError, match=r"X25519 .*rollout"):
+            scopes.load(_write(tmp_path, doc))
