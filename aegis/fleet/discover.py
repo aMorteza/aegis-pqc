@@ -2,7 +2,7 @@
 
 `suggest` scans only files git tracks (no symlinks, nothing over 1 MB, no binaries) and returns, in (verifier,
 signer) order, `{verifier, signer, evidence: [{kind, file, line}]}` for pairs that are not already an edge or
-rejected. A checkout is scanned as a whole repository (`Service.path` is not used to narrow it).
+rejected. Each service is scanned under its own `path` in its checkout (deepest matching service path owns a file).
 """
 import base64
 import binascii
@@ -123,33 +123,59 @@ def _dedupe(ev):
     return [{"kind": k, "file": f, "line": n} for k, f, n in sorted(uniq)]
 
 
+def _prefix(service):
+    p = os.path.normpath(service.path or ".")
+    return "" if p == "." else p.replace(os.sep, "/") + "/"
+
+
 def suggest(fleet, checkouts, state):
-    """Evidence-backed edges missing from the manifest and ledger; none that are declared, confirmed or rejected."""
+    """Evidence-backed edges missing from the manifest and ledger; none that are declared, confirmed or rejected.
+
+    Each service is scanned only under its own `path` within its checkout. A file belongs to the deepest service path
+    containing it among the services sharing that checkout; a signer's own files are never flagged against a sibling
+    verifier."""
     known = set(state.edges) | set(state.rejected)
-    texts = {}
+    root_of = {sid: os.path.realpath(p) for sid, p in checkouts.items() if p}
+    by_root = {}
+    for sid in fleet.services:
+        if sid in root_of:
+            by_root.setdefault(root_of[sid], []).append(sid)
+    repo_texts = {}
+
+    def owners(sid, rel):
+        """Services at the deepest path containing `rel` among those sharing sid's checkout."""
+        hits = [(len(_prefix(fleet.services[o])), o) for o in by_root[root_of[sid]]
+                if rel.startswith(_prefix(fleet.services[o]))]
+        top = max((d for d, _ in hits), default=-1)
+        return {o for d, o in hits if d == top}
+
+    owned = {}
 
     def files(sid):
-        if sid not in texts:
-            texts[sid] = list(_tracked_texts(checkouts[sid])) if checkouts.get(sid) else []
-        return texts[sid]
-
-    def same_repo(a, b):
-        pa, pb = checkouts.get(a), checkouts.get(b)
-        return bool(pa and pb and os.path.realpath(pa) == os.path.realpath(pb))
+        if sid not in owned:
+            if sid not in root_of:
+                owned[sid] = []
+            else:
+                if root_of[sid] not in repo_texts:
+                    repo_texts[root_of[sid]] = list(_tracked_texts(checkouts[sid]))
+                owned[sid] = [(r, t) for r, t in repo_texts[root_of[sid]] if sid in owners(sid, r)]
+        return owned[sid]
 
     out = []
     verifiers = sorted(s for s, v in fleet.services.items() if "verifier" in v.roles)
     signers = sorted(s for s, v in fleet.services.items() if "signer" in v.roles)
     for v in verifiers:
-        if not checkouts.get(v):
+        if v not in root_of:
             continue
         for s in signers:
-            if v == s or (v, s) in known or same_repo(v, s):
+            if v == s or (v, s) in known:
                 continue
-            ev = _key_evidence(files(v), fleet.services[s].signer_ed25519_public_keys)
+            signer_files = {r for r, _ in files(s)} if root_of.get(s) == root_of[v] else set()
+            vfiles = [(r, t) for r, t in files(v) if r not in signer_files]
+            ev = _key_evidence(vfiles, fleet.services[s].signer_ed25519_public_keys)
             issued = _issued_values(files(s))
             if issued:
-                ev += _jwt_evidence(files(v), issued)
+                ev += _jwt_evidence(vfiles, issued)
             if ev:
                 out.append({"verifier": v, "signer": s, "evidence": _dedupe(ev)})
     return out

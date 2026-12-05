@@ -138,3 +138,32 @@ def test_record_skips_open(tmp_path, monkeypatch):
     assert kinds.count("edge_suggested") == 2
     st = state_from_ledger(led.entries(), fleet)
     assert st.suggested_open == {("v", "s"), ("w", "s")}
+
+
+def _mono_fleet(a_path="svc/a", b_path="svc/b"):
+    svcs = _svcs()
+    svcs["s"] = Service(**{**svcs["s"].__dict__, "path": a_path})
+    svcs["v"] = Service(**{**svcs["v"].__dict__, "path": b_path})
+    return ledger_fleet(["a"], ["b"], svcs)
+
+
+def test_monorepo_disjoint_paths(tmp_path):
+    r = repo(tmp_path, "mono", {"svc/a/key.txt": HEX, "svc/b/cfg.txt": f"x\n{HEX}\n", "other/k.txt": HEX})
+    out = discover.suggest(_mono_fleet(), {"s": r, "v": r}, FleetState())
+    assert [(e["verifier"], e["signer"]) for e in out] == [("v", "s")]
+    assert out[0]["evidence"] == [{"kind": "ed25519_key_literal", "file": "svc/b/cfg.txt", "line": 2}]
+
+
+def test_monorepo_signer_own_key_not_flagged(tmp_path):
+    r = repo(tmp_path, "mono", {"svc/a/key.txt": HEX, "svc/b/app.py": "x = 1\n"})
+    assert discover.suggest(_mono_fleet(), {"s": r, "v": r}, FleetState()) == []
+
+
+def test_monorepo_nested_paths_deepest_wins(tmp_path):
+    r = repo(tmp_path, "mono", {"svc/b/inner/key.txt": HEX, "svc/b/cfg.txt": "x\n"})
+    # signer nested inside the verifier: its files belong to the signer, not the verifier
+    assert discover.suggest(_mono_fleet("svc/b/inner", "svc/b"), {"s": r, "v": r}, FleetState()) == []
+    # verifier nested inside the signer: only its own subtree is the verifier's evidence
+    r2 = repo(tmp_path, "mono2", {"svc/a/top.txt": HEX, "svc/a/b/cfg.txt": HEX})
+    out = discover.suggest(_mono_fleet("svc/a", "svc/a/b"), {"s": r2, "v": r2}, FleetState())
+    assert [e["file"] for e in out[0]["evidence"]] == ["svc/a/b/cfg.txt"]
