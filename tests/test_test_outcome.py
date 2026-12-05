@@ -78,12 +78,73 @@ def test_test_command_pytest_flags(tmp_path):
     assert build_test_command(str(tmp_path), "docker")[0] == "python"
 
 
-def test_fully_listed_cross_checks_the_summary_counts():
-    assert parse(res(STDOUT), True).fully_listed()  # 2 failed + 1 error, three lines
-    assert not parse(res("FAILED t::a\n3 failed, 1 passed in 0.1s\n"), True).fully_listed()  # undercount
-    assert not parse(res("FAILED t::a\n"), True).fully_listed()  # no summary line
-    assert not parse(res("2 passed in 0.1s\n", rc=0), True).fully_listed()  # nothing failing
-    # A test failing and then erroring in teardown prints two lines for one id: still fully listed.
-    o = parse(res("FAILED t::a - x\nERROR t::a - y\n1 failed, 1 passed, 1 error in 0.1s\n"), True)
-    assert o.fully_listed() and o.failing == {"t::a"}
-    assert not parse(res(STDOUT), False).fully_listed()  # non-pytest output is never parsed
+# ---- structured results: pytest's JUnit XML report (the only input to tolerance decisions)
+import subprocess
+
+from aegis.remediate.test_outcome import JUNIT_PREFIX, junit_args, structured, take_junit, with_junit
+
+REAL = '''import pytest
+
+
+def test_ok():
+    pass
+
+
+@pytest.mark.parametrize("v", ["a b", "c.d"])
+def test_p(v):
+    assert v == "c.d"
+
+
+class TestC:
+    class TestInner:
+        def test_m(self):
+            assert False
+
+
+@pytest.mark.xfail
+def test_xpass():
+    pass
+
+
+@pytest.mark.skip
+def test_skip():
+    pass
+'''
+
+
+def _real(tmp_path):
+    (tmp_path / "pkg.dir").mkdir()
+    (tmp_path / "pkg.dir" / "test_real.py").write_text(REAL)
+    (tmp_path / "test_broken.py").write_text("import not_a_module_anywhere\n")
+    name = JUNIT_PREFIX + "0123456789abcdef.xml"
+    cmd = build_test_command(str(tmp_path), "none") + junit_args(name)
+    p = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    r = res(p.stdout, p.returncode, p.stderr)
+    return with_junit(r, take_junit(str(tmp_path), name)), name
+
+
+def test_structured_reads_exact_node_ids_from_real_pytest(tmp_path):
+    r, name = _real(tmp_path)
+    assert not (tmp_path / name).exists()  # read and removed
+    s = structured(r)
+    assert s is not None, r.stdout
+    assert s.failing == {"pkg.dir/test_real.py::test_p[a b]", "pkg.dir/test_real.py::TestC::TestInner::test_m",
+                         "test_broken.py"}
+    assert s.passed == 3  # test_ok, test_p[c.d], and the xpass
+
+
+def test_structured_needs_report_and_summary():
+    good = '<testsuite failures="1" errors="0"><testcase classname="t" name="a" file="t.py"><failure/></testcase></testsuite>'
+    assert structured(with_junit(res("1 failed in 0.1s\n"), good)).failing == {"t.py::a"}
+    assert structured(res("1 failed in 0.1s\n")) is None  # no report attribute at all
+    assert structured(with_junit(res("1 failed in 0.1s\n"), None)) is None
+    assert structured(with_junit(res("FAILED t.py::a\n"), good)) is None  # no summary line
+    assert structured(with_junit(res("2 failed in 0.1s\n"), good)) is None  # counts disagree
+    assert structured(with_junit(res("1 failed in 0.1s\n"), good.replace('file="t.py"', ''))) is None  # no file
+
+
+def test_take_junit_refuses_a_symlink(tmp_path):
+    (tmp_path / "real.xml").write_text("<testsuite/>")
+    (tmp_path / "link.xml").symlink_to(tmp_path / "real.xml")
+    assert take_junit(str(tmp_path), "link.xml") is None and not (tmp_path / "link.xml").exists()
+    assert take_junit(str(tmp_path), "missing.xml") is None

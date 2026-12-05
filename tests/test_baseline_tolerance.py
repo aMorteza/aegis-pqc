@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+from xml.sax.saxutils import quoteattr
 
 import pytest
 
@@ -11,6 +12,7 @@ pytest.importorskip("jsonschema")
 from aegis import scope as scopes
 from aegis.attest import canonical_json
 from aegis.inference.adapters import RecordedPort
+from aegis.remediate import test_outcome
 from aegis.remediate.orchestrator import Budgets, Orchestrator
 from aegis.sandbox import SandboxResult, SandboxRunner
 
@@ -30,70 +32,97 @@ def test_known_broken_two():
 '''
 
 
+def junit(failing=(), passed=("t.py::ok",), errors=(), extra=""):
+    """A pytest xunit1 report for node ids of the form <file.py>::<name> (or a bare file: collection error)."""
+    def case(nid, child):
+        path, _, name = nid.partition("::")
+        mod = path[:-3].replace("/", ".")
+        cls = mod if name else ""  # pytest names a collection error after its module, with an empty classname
+        return (f'<testcase classname={quoteattr(cls)} name={quoteattr(name or mod)} file={quoteattr(path)}>'
+                f'{child}</testcase>')
+    cases = ([case(n, '<failure message="x"/>') for n in failing] + [case(n, '<error message="x"/>') for n in errors]
+             + [case(n, "") for n in passed])
+    return (f'<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="{len(errors)}" '
+            f'failures="{len(failing)}" skipped="0" tests="{len(cases)}">{"".join(cases)}{extra}</testsuite>'
+            '</testsuites>')
+
+
 class FakeSandbox:
+    """Returns a fixed result; writes `report` where the command asks pytest for its JUnit XML."""
     backend = "none"
 
-    def __init__(self, result):
-        self.result = result
+    def __init__(self, result, report=None):
+        self.result, self.report = result, report
 
     def run(self, tree, cmd, deps=None, **kw):
+        out = [a.split("=", 1)[1] for a in cmd if a.startswith("--junitxml=")]
+        if out and self.report is not None:
+            with open(os.path.join(tree, out[0]), "w") as f:
+                f.write(self.report)
         return self.result
 
 
-def res(stdout="", rc=1, timed_out=False):
-    return SandboxResult(rc, stdout, "", timed_out, True, "none")
+def res(stdout="", rc=1, timed_out=False, report=None):
+    r = SandboxResult(rc, stdout, "", timed_out, True, "none")
+    return test_outcome.with_junit(r, report) if report is not None else r
 
 
-def _baseline_hold(tmp_path, stdout, rc=1, fixture="wrapper", **kw):
+def _baseline_hold(tmp_path, stdout, rc=1, fixture="wrapper", report=None, timed_out=False, **kw):
     src = tmp_path / "src"
     shutil.copytree(os.path.join(FIX, fixture, "before"), src)
-    o = Orchestrator(RecordedPort([]), FakeSandbox(res(stdout, rc)), Budgets(patch_attempts=1), allow_unsandboxed=True,
-                     **kw)
-    return o.run(str(src), str(tmp_path / "out"))
+    o = Orchestrator(RecordedPort([]), FakeSandbox(res(stdout, rc, timed_out), report), Budgets(patch_attempts=1),
+                     allow_unsandboxed=True, **kw)
+    rec = o.run(str(src), str(tmp_path / "out"))
+    assert not [f for f in os.listdir(tmp_path / "out" / "tree") if f.startswith(".aegis-junit-")]  # removed
+    return rec
 
 
-TWO_FAILED = "FAILED t::b - x\nFAILED t::a\n2 failed, 10 passed in 0.2s\n"
+TWO = "FAILED t.py::b - x\nFAILED t.py::a\n2 failed, 10 passed in 0.2s\n"
+TWO_XML = junit(["t.py::a", "t.py::b"], [f"t.py::p{i}" for i in range(10)])
 
 
 # ---------------------------------------------------------------- baseline acceptance (HOLD paths, no model call)
 
 def test_default_zero_holds_as_today(tmp_path):
-    rec = _baseline_hold(tmp_path, TWO_FAILED)
-    assert rec["items"][0]["verdict"] == "HOLD - existing tests fail before any change (2 failing: t::a, t::b)"
+    rec = _baseline_hold(tmp_path, TWO, report=TWO_XML)
+    assert rec["items"][0]["verdict"] == "HOLD - existing tests fail before any change (2 failing: t.py::a, t.py::b)"
     assert rec["baseline"]["known_failures_tolerated"] is False and rec["baseline_tests_pass"] is False
 
 
 def test_cap_exceeded_holds_with_reason(tmp_path):
-    rec = _baseline_hold(tmp_path, TWO_FAILED, max_baseline_failures=1)
+    rec = _baseline_hold(tmp_path, TWO, report=TWO_XML, max_baseline_failures=1)
     assert rec["items"][0]["verdict"] == ("HOLD - existing tests fail before any change "
                                           "(2 failing, more than --max-baseline-failures 1)")
     assert rec["baseline"]["known_failures_tolerated"] is False
 
 
 def test_no_test_passed_holds_even_with_cap(tmp_path):
-    rec = _baseline_hold(tmp_path, "FAILED t::a\n1 failed in 0.2s\n", max_baseline_failures=5)
+    rec = _baseline_hold(tmp_path, "FAILED t.py::a\n1 failed in 0.2s\n", report=junit(["t.py::a"], ()),
+                         max_baseline_failures=5)
     assert rec["items"][0]["verdict"] == "HOLD - existing tests fail before any change (no test passed)"
 
 
-@pytest.mark.parametrize("stdout", [
-    "FAILED t::a\n3 failed, 10 passed in 0.2s\n",  # the summary counts failures the short summary does not list
-    "FAILED t::a\nFAILED t::b\n",  # no summary line at all
-    "FAILED t::a\n1 failed, 10 passed, 1 error in 0.2s\n",  # an unlisted error
+@pytest.mark.parametrize("stdout, report", [
+    (TWO, None),  # no JUnit report
+    (TWO, "<testsuites><testsuite"),  # invalid XML
+    ("FAILED t.py::a\n3 failed, 10 passed in 0.2s\n", TWO_XML),  # summary disagrees with the report
+    ("FAILED t.py::a\nFAILED t.py::b\n", TWO_XML),  # no summary line
+    (TWO, TWO_XML.replace('failures="2"', 'failures="1"')),  # report's declared counts disagree with its cases
+    (TWO, junit(["t.py::a", "t.py::a"], [f"t.py::p{i}" for i in range(10)])),  # duplicate test case
+    (TWO, '<!DOCTYPE x [<!ENTITY a "b">]>' + TWO_XML),  # entities are never expanded
+    (TWO, TWO_XML.replace('file="t.py"', 'file="other.py"', 1)),  # an id that does not map to its file
 ])
-def test_undercounted_baseline_never_tolerated(tmp_path, stdout):
-    rec = _baseline_hold(tmp_path, stdout, max_baseline_failures=5)
-    assert rec["items"][0]["verdict"].startswith("HOLD - existing tests fail before any change (")
-    assert "more than" not in rec["items"][0]["verdict"] and "no test passed" not in rec["items"][0]["verdict"]
-    assert rec["baseline"]["known_failures_tolerated"] is False
+def test_unparsable_baseline_never_tolerated(tmp_path, stdout, report):
+    rec = _baseline_hold(tmp_path, stdout, report=report, max_baseline_failures=5)
+    v = rec["items"][0]["verdict"]
+    assert v.startswith("HOLD - existing tests fail before any change (") and "more than" not in v
+    assert "no test passed" not in v and rec["baseline"]["known_failures_tolerated"] is False
 
 
 def test_timed_out_baseline_never_tolerated(tmp_path):
-    src = tmp_path / "src"
-    shutil.copytree(os.path.join(FIX, "wrapper", "before"), src)
-    sb = FakeSandbox(res("FAILED t::a\n1 failed, 3 passed in 0.2s\n", rc=1, timed_out=True))
-    rec = Orchestrator(RecordedPort([]), sb, allow_unsandboxed=True, max_baseline_failures=5).run(
-        str(src), str(tmp_path / "out"))
-    assert rec["items"][0]["verdict"] == "HOLD - existing tests fail before any change (1 failing: t::a)"
+    rec = _baseline_hold(tmp_path, "FAILED t.py::a\n1 failed, 3 passed in 0.2s\n", timed_out=True,
+                         report=junit(["t.py::a"], ["t.py::b", "t.py::c", "t.py::d"]), max_baseline_failures=5)
+    assert rec["items"][0]["verdict"] == "HOLD - existing tests fail before any change (1 failing: t.py::a)"
 
 
 def test_go_rust_never_tolerate(tmp_path):
@@ -111,52 +140,132 @@ def test_cap_must_be_a_non_negative_int(cap):
         Orchestrator(RecordedPort([]), FakeSandbox(None), max_baseline_failures=cap)
 
 
-# ---------------------------------------------------------------- the single judgment
+# ---------------------------------------------------------------- the single judgment (structured results)
 
 def _o():
     return Orchestrator(RecordedPort([]), FakeSandbox(None), allow_unsandboxed=True, max_baseline_failures=5)
 
 
-K = frozenset({"t::known"})
+K = frozenset({"t.py::known"})
+ONLY_KNOWN = ("FAILED t.py::known\n1 failed, 1 passed in 0.1s\n", junit(["t.py::known"]))
 
 
 def test_judge_with_no_known_failures_is_todays_passed():
     o = _o()
-    for r in (res("", 0), res("FAILED t::known\n1 failed, 2 passed in 0.1s\n", 1), res("", 0, timed_out=True), res("", 2)):
-        assert o._judge(r, frozenset()) is r.passed
+    for r in (res("", 0), res(*ONLY_KNOWN[:1], report=ONLY_KNOWN[1]), res("", 0, timed_out=True), res("", 2)):
+        assert o._judge(r, frozenset()) is r.passed and o._judge(r, frozenset(), unparsable=True) is r.passed
 
 
 def test_mutant_breaking_only_known_failure_survives():
     # A mutant whose run fails only the tests that already failed is not killed: the suite did not notice it.
-    assert _o()._judge(res("FAILED t::known\n1 failed, 9 passed in 0.1s\n"), K) is True
+    assert _o()._judge(res(ONLY_KNOWN[0], report=ONLY_KNOWN[1]), K, unparsable=True) is True
 
 
 def test_mutant_breaking_other_test_killed():
-    assert _o()._judge(res("FAILED t::known\nFAILED t::other\n2 failed, 8 passed in 0.1s\n"), K) is False
+    r = res("FAILED t.py::known\nFAILED t.py::other\n2 failed, 1 passed in 0.1s\n",
+            report=junit(["t.py::known", "t.py::other"]))
+    assert _o()._judge(r, K, unparsable=True) is False
+
+
+def test_mutant_with_unparsable_result_survives():
+    o = _o()
+    for r in (res(ONLY_KNOWN[0]), res("FAILED t.py::known\n", report=ONLY_KNOWN[1]), res(ONLY_KNOWN[0], report="<x")):
+        assert o._judge(r, K, unparsable=True) is True  # counted as survived: never a kill the gate cannot read
+        assert o._judge(r, K) is False  # and never acceptable for the patched tree or the new tests
 
 
 def test_patched_run_new_failure_rejected():
     o = _o()
-    assert o._judge(res("FAILED t::other\n1 failed, 9 passed in 0.1s\n"), K) is False
-    assert o._judge(res("FAILED t::known\n2 failed, 8 passed in 0.1s\n"), K) is False  # an unlisted failure
-    assert o._judge(res("FAILED t::known\n"), K) is False  # no summary line
-    assert o._judge(res("FAILED t::known\n1 failed, 9 passed in 0.1s\n", rc=2), K) is False  # not a test failure
-    assert o._judge(res("FAILED t::known\n1 failed, 9 passed in 0.1s\n", timed_out=True), K) is False
-    assert o._judge(res("1 failed, 9 passed in 0.1s\n"), K) is False  # nothing listed
+    assert o._judge(res("FAILED t.py::other\n1 failed, 1 passed in 0.1s\n", report=junit(["t.py::other"])), K) is False
+    assert o._judge(res(ONLY_KNOWN[0], rc=2, report=ONLY_KNOWN[1]), K) is False  # not a test failure
+    assert o._judge(res(ONLY_KNOWN[0], timed_out=True, report=ONLY_KNOWN[1]), K) is False
+    assert o._judge(res("1 passed in 0.1s\n", report=junit()), K) is False  # rc 1 with nothing failing
+    assert o._judge(res(ONLY_KNOWN[0], report=ONLY_KNOWN[1]), K) is True
 
 
 def test_differential_must_fail_on_its_own_ids():
     o, new = _o(), ["tests/test_pqc.py"]
-    only_known = res("FAILED t::known\n1 failed, 9 passed in 0.1s\n")
-    assert o._detects(only_known, K, new) is False  # failing only the known tests detects nothing
-    own = res("FAILED t::known\nFAILED tests/test_pqc.py::test_hybrid\n2 failed, 8 passed in 0.1s\n")
+    assert o._detects(res(ONLY_KNOWN[0], report=ONLY_KNOWN[1]), K, new) is False  # only known: detects nothing
+    own = res("2 failed, 1 passed in 0.1s\n", report=junit(["t.py::known", "tests/test_pqc.py::test_hybrid"]))
     assert o._detects(own, K, new) is True
-    collect = res("FAILED t::known\nERROR tests/test_pqc.py - ImportError\n1 failed, 8 passed, 1 error in 0.1s\n")
+    collect = res("1 failed, 1 passed, 1 error in 0.1s\n", report=junit(["t.py::known"], errors=["tests/test_pqc.py"]))
     assert o._detects(collect, K, new) is True  # the new file does not even import on the classical code
-    other = res("FAILED t::known\nFAILED tests/test_pqc_extra.py::t\n2 failed in 0.1s\n")
+    other = res("2 failed, 1 passed in 0.1s\n", report=junit(["t.py::known", "tests/test_pqc_extra.py::t"]))
     assert o._detects(other, K, new) is False  # a prefix of the file name is not the file
+    stdout_only = res("FAILED t.py::known\nFAILED tests/test_pqc.py::t\n2 failed, 1 passed in 0.1s\n")
+    assert o._detects(stdout_only, K, new) is False  # no report: stdout is never trusted to detect
     # Without known failures the rule is today's: any failing run detects.
     assert o._detects(res("", 2), frozenset(), new) is True and o._detects(res("", 0), frozenset(), new) is False
+
+
+# ---------------------------------------------------------------- the reviewer's probe, real pytest
+
+PROBE = '''import pytest
+
+
+def test_ok():
+    pass
+
+
+def test_known():
+    assert False
+
+
+@pytest.mark.parametrize("v", ["a b"])
+def test_other(v):
+    print("FAILED test_x.py::test_known")
+    assert False
+'''
+TEARDOWN = '''import pytest
+
+
+@pytest.fixture
+def bad():
+    yield
+    raise RuntimeError("teardown")
+
+
+def test_ok():
+    pass
+
+
+def test_known(bad):
+    assert False
+'''
+
+
+def _real_run(tmp_path, source, cap=5):
+    tree = tmp_path / "probe"
+    tree.mkdir()
+    (tree / "test_x.py").write_text(source)
+    o = Orchestrator(RecordedPort([]), SandboxRunner(backend="none"), allow_unsandboxed=True,
+                     max_baseline_failures=cap)
+    from aegis.remediate.orchestrator import test_command
+    r = o._run_tests(str(tree), test_command(str(tree), "none"))
+    assert os.listdir(tree) == ["test_x.py"] or set(os.listdir(tree)) == {"test_x.py", "__pycache__"}
+    return o, r
+
+
+def test_probe_printed_failed_line_and_spaced_id_are_not_hidden(tmp_path):
+    o, r = _real_run(tmp_path, PROBE)
+    assert r.returncode == 1 and "2 failed, 1 passed" in r.stdout
+    assert test_outcome.parse(r, True).failing == {"test_x.py::test_known"}  # stdout alone is fooled
+    known = frozenset({"test_x.py::test_known"})
+    assert o._judge(r, known) is False  # the patched tree fails a test outside the known set
+    assert o._judge(r, known, unparsable=True) is False  # a mutant producing this run is killed
+    got, why = o._accept_baseline(r, test_outcome.parse(r, True), True)
+    assert got == {"test_x.py::test_known", "test_x.py::test_other[a b]"} and why == ""  # real ids, spaces intact
+    o1 = Orchestrator(RecordedPort([]), SandboxRunner(backend="none"), allow_unsandboxed=True, max_baseline_failures=1)
+    assert o1._accept_baseline(r, test_outcome.parse(r, True), True)[1] == (
+        "existing tests fail before any change (2 failing, more than --max-baseline-failures 1)")
+
+
+def test_probe_teardown_error_is_unparsable(tmp_path):
+    o, r = _real_run(tmp_path, TEARDOWN)
+    assert r.returncode == 1 and test_outcome.structured(r) is None  # pytest writes a duplicate test case
+    known = frozenset({"test_x.py::test_known"})
+    assert o._accept_baseline(r, test_outcome.parse(r, True), True)[0] == frozenset()  # strict HOLD
+    assert o._judge(r, known) is False and o._judge(r, known, unparsable=True) is True  # mutant: survived
 
 
 # ---------------------------------------------------------------- end to end, real pytest, signed 1.4

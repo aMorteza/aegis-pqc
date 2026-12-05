@@ -49,7 +49,7 @@ Signed by a throwaway key whose private half was discarded; regenerate with `pyt
 `good/baseline-failures-1.4.json` has its own signer and scope (a separate throwaway key, the current qualification
 scope; regenerate only it with `python tools/make-verify-examples.py --only baseline-failures-1.4`):
 
-- Signer: `ae84399da67c550963bee8ae4ee48fc7fad246ae1c16eb0d2023b8bf5c0cb4e0` (`good/baseline-failures-1.4.trusted-signer.txt`)
+- Signer: `ea771a3c2893ffce846ab5fb8e710c805581251aa3f191ee3e6ba63e983ce2b2` (`good/baseline-failures-1.4.trusted-signer.txt`)
 - Scope: `17b74548ade30363432f9ccd3b297b66c3c76ebf73e5631d8a777a78cfb65fc4` (`good/baseline-failures-1.4.scope-sha3.txt`)
 
 Also FAILED: `good/aegis-run.json` with any other `--trust` value, or with `--require-scope` set to a different scope

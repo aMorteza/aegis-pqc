@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -195,43 +196,60 @@ class Orchestrator:
         return self.scope.strategy(w.policy.id, w.language, self.rollout)
 
     @staticmethod
-    def _judge(result: SandboxResult, known: frozenset[str]) -> bool:
+    def _judge(result: SandboxResult, known: frozenset[str], unparsable: bool = False) -> bool:
         """The one pass/fail decision for a test run. Without known failures it is exactly `result.passed`. With
-        them, a pytest run that exits 1 also passes when every failure is fully listed and all are known."""
+        them, a pytest run that exits 1 also passes when its JUnit report (test_outcome.structured) lists failures,
+        all of them known. When that report cannot be trusted the answer is `unparsable`: False (not acceptable) for
+        the patched tree and the new tests; True (the suite "passed", so the mutant survived) for mutants."""
         if result.passed or not known or result.timed_out or result.returncode != 1:
             return result.passed
-        o = test_outcome.parse(result, True)
-        return o.fully_listed() and o.failing <= known
+        s = test_outcome.structured(result)
+        if s is None or not s.failing:
+            return unparsable
+        return s.failing <= known
 
     def _detects(self, result: SandboxResult, known: frozenset[str], new_paths) -> bool:
         """Whether the new tests detect the missing migration on the unpatched tree. Without known failures, any
-        failing run detects (as before). With them, a failure outside the known set must come from a new test file."""
+        failing run detects (as before). With them, the JUnit report must show a failure outside the known set from
+        a new test file; an unparsable report detects nothing."""
         if not known:
             return not self._judge(result, known)
+        s = test_outcome.structured(result) if result.returncode == 1 and not result.timed_out else None
+        if s is None:
+            return False
         paths = [os.path.normpath(p).replace(os.sep, "/") for p in new_paths]
-        new = test_outcome.parse(result, True).failing - known
-        return any(i == p or i.startswith(p + "::") for i in new for p in paths)
+        return any(i == p or i.startswith(p + "::") for i in s.failing - known for p in paths)
 
-    def _accept_baseline(self, outcome: test_outcome.TestOutcome, is_pytest: bool) -> tuple[frozenset[str], str]:
-        """(known failures to tolerate, HOLD reason when none can be). Called only for a failing baseline."""
+    def _accept_baseline(self, baseline: SandboxResult, outcome: test_outcome.TestOutcome,
+                         is_pytest: bool) -> tuple[frozenset[str], str]:
+        """(known failures to tolerate, HOLD reason when none can be). Called only for a failing baseline. The
+        decision reads the JUnit report; stdout (`outcome`) only words the default reason."""
         reason = f"existing tests fail before any change ({outcome.summary()})"
         cap = self.max_baseline_failures
-        if cap == 0 or not is_pytest or outcome.timed_out or outcome.returncode not in (0, 1) \
-                or not outcome.fully_listed():
+        if cap == 0 or not is_pytest or baseline.timed_out or baseline.returncode not in (0, 1):
             return frozenset(), reason
-        if not outcome.passed:
+        s = test_outcome.structured(baseline)
+        if s is None or not s.failing:
+            return frozenset(), reason
+        if s.passed < 1:
             return frozenset(), "existing tests fail before any change (no test passed)"
-        if len(outcome.failing) > cap:
-            return frozenset(), (f"existing tests fail before any change ({len(outcome.failing)} failing, more than "
+        if len(s.failing) > cap:
+            return frozenset(), (f"existing tests fail before any change ({len(s.failing)} failing, more than "
                                  f"--max-baseline-failures {cap})")
-        return outcome.failing, ""
+        return s.failing, ""
 
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
     def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
-        r = self.sandbox.run(tree, cmd, deps=self.deps)
+        """pytest runs also write a JUnit XML report to a per-run random file at the tree root, read and removed
+        right after the run (test_outcome.PytestRun.junit)."""
+        junit = f"{test_outcome.JUNIT_PREFIX}{secrets.token_hex(8)}.xml" if "pytest" in cmd else None
+        try:
+            r = self.sandbox.run(tree, cmd + test_outcome.junit_args(junit) if junit else cmd, deps=self.deps)
+        finally:
+            xml = test_outcome.take_junit(tree, junit) if junit else None
         if not r.isolated and not self.allow_unsandboxed:
             raise PermissionError("test run was not isolated; pass allow_unsandboxed=True to accept")
-        return r
+        return test_outcome.with_junit(r, xml) if junit else r
 
     def _resolve_deps(self, repo: str) -> tuple[dict, str | None]:
         """Phase (a). Reads manifests from the ORIGINAL repository (never a patched tree, and before the copy
@@ -308,7 +326,7 @@ class Orchestrator:
             outcome = test_outcome.parse(baseline, "pytest" in cmd)
             record["baseline"] = test_outcome.baseline_record(outcome, baseline)
             if not baseline.passed:
-                self.known, reason = self._accept_baseline(outcome, "pytest" in cmd)
+                self.known, reason = self._accept_baseline(baseline, outcome, "pytest" in cmd)
             record["baseline"]["known_failures_tolerated"] = bool(self.known)
         if reason:
             for it in live:
@@ -661,7 +679,7 @@ class Orchestrator:
                     with open(os.path.join(mt, m.path), "w", encoding="utf-8") as fh:
                         fh.write(m.source)
                     mr = self._run_tests(mt, cmd)
-                    if self._judge(mr, self.known):
+                    if self._judge(mr, self.known, unparsable=True):
                         (equivalent if m.fingerprint in self.equivalent else survivors).append(m)
                     elif _build_failed(mr, cmd):
                         stillborn.append(m)
@@ -757,6 +775,8 @@ def tree_sha3(root: str) -> str:
         build = {"target"} if "Cargo.toml" in files else set()
         dirs[:] = sorted(x for x in dirs if x not in (".aegis", ".git", "__pycache__", ".pytest_cache") and x not in build)
         for f in sorted(files):
+            if f.startswith(test_outcome.JUNIT_PREFIX) and d == root:
+                continue  # a run's JUnit report, removed right after the run
             p = os.path.join(d, f)
             rel = os.path.relpath(p, root).replace("\\", "/")
             with open(p, "rb") as fh:

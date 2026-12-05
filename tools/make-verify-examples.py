@@ -55,9 +55,18 @@ def baseline_failure_run(home: str) -> tuple[dict, str]:
     from aegis import scope as scopes
     from aegis.inference.adapters import RecordedPort
     from aegis.qualify import DEFAULT_FIXTURES
+    from aegis.remediate import orchestrator as orch
     from aegis.remediate.orchestrator import Budgets, Orchestrator
     from aegis.sandbox import SandboxRunner
     with tempfile.TemporaryDirectory() as td:
+        # The scanner records an absolute root; make it relative before anything is signed, so the published example
+        # carries no local temporary path.
+        scan = orch.scan_path
+
+        def relative_root_scan(path):
+            inv = scan(path)
+            return {**inv, "root": os.path.relpath(inv["root"], td)}
+        orch.scan_path = relative_root_scan
         src = os.path.join(td, "webhook")
         shutil.copytree(os.path.join(DEFAULT_FIXTURES, "webhook", "before"), src)
         with open(os.path.join(src, "tests", "test_already_broken.py"), "w") as f:

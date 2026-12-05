@@ -191,16 +191,26 @@ baseline_failures = {"count": k,                     # 0 < k <= N
                      "sha3": SHA3-256(canonical_json(tests))}
 ```
 
-- Tolerated only for pytest, only when at least one test passed, and only when every failure counted by pytest's
-  summary line is listed by id (an undercount is never tolerated).
-- The listed tests are then ignored by every judgment in the run: the patched tree may fail exactly those tests and
-  no others; the new tests must fail on the unpatched tree with at least one failure from the new test files
-  themselves; a mutant is killed only when a test outside the list fails.
+- Every tolerance decision reads pytest's own JUnit XML report (`--junitxml` to a per-run random file at the tree
+  root, `junit_family=xunit1` so each test case carries its file and maps back to the exact node id, spaces
+  included), never the console output a test can print into. The file is read and removed right after the run and is
+  never part of a patch or a tree hash. The report is unparsable, and nothing is tolerated, when it is missing,
+  invalid, has a DOCTYPE, has a test case whose id cannot be mapped, has a duplicate test case (pytest writes one
+  when a test also errors in teardown), or when its failure, error and pass counts disagree with its own totals or
+  with pytest's summary line.
+- Tolerated only for pytest, only when the baseline exits 1 without timing out, at least one test passed and the
+  report is parsable; the console output only words the HOLD reason.
+- The listed tests are then ignored by every judgment in the run: the patched tree and the new tests may fail
+  exactly those tests and no others (an unparsable run is not acceptable); the new tests must fail on the unpatched
+  tree with at least one reported failure from the new test files themselves; a mutant is killed only when the
+  report shows a failure outside the list (a mutant run exiting 1 with an unparsable report counts as surviving).
+  Timeouts and other exit codes are judged as without tolerance.
 - Only the ids are signed. Test output, and the run record's `baseline` entry, are never part of the bundle.
-- The verifier treats 1.4 like 1.3, checks the field is well formed (`baseline_failures_well_formed`: sorted unique
-  strings, `count == len(tests) > 0`, hash matches), and fails `policy_baseline_failures` when `count` exceeds
-  `--max-baseline-failures` (default 0). A 1.4 bundle therefore verifies only when the relying party opts in; an
-  older bundle counts as 0.
+- The verifier treats 1.4 like 1.3, checks the field is well formed (`baseline_failures_well_formed`: version 1.4,
+  sorted unique strings, `count == len(tests) > 0`, hash matches), and fails `policy_baseline_failures` when `count`
+  exceeds `--max-baseline-failures` (default 0). A 1.4 bundle therefore verifies only when the relying party opts
+  in. A `baseline_failures` field is judged whatever the version string says, and is malformed under any version
+  other than 1.4; a bundle without one counts as 0.
 - Every Aegis verifier path applies the same rule through one function (`aegis.attest.baseline_failures_rejection`):
   `aegis verify-bundle` and `aegis verify-dsse` take `--max-baseline-failures N`, the MCP `aegis_verify` tool takes
   `max_baseline_failures`, all defaulting to 0.

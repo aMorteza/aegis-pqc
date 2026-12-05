@@ -134,9 +134,10 @@ def mutation_score(gate):
 
 
 def _baseline_failures_ok(b):
-    """Format 1.4: the signed list of tests that already failed before the patch is well formed and self-consistent."""
+    """Format 1.4: the signed list of tests that already failed before the patch is well formed and self-consistent.
+    The field is malformed under any other version."""
     bf = b.get("baseline_failures")
-    if not isinstance(bf, dict):
+    if b.get("bundle_version") != "1.4" or not isinstance(bf, dict):
         return False
     tests, count = bf.get("tests"), bf.get("count")
     return (isinstance(tests, list) and all(isinstance(t, str) for t in tests) and tests == sorted(set(tests))
@@ -167,11 +168,12 @@ def _policy(b, policy, checks):
         ver = b.get("bundle_version")
         has = _since(ver, "1.3") and isinstance(ro, dict)
         checks["policy_rollout"] = has and ro.get("strategy") in (("staged", "cutover") if want == "any" else (want,))
-    # Always evaluated for a 1.4 bundle (default 0: a relying party must opt in to tolerated failures); an older
-    # bundle counts as 0 tolerated failures.
-    if b.get("bundle_version") == "1.4" or policy.get("max_baseline_failures") is not None:
+    # Always evaluated for a 1.4 bundle, and for a baseline_failures field under any version (default 0: a relying
+    # party must opt in to tolerated failures); a bundle without either counts as 0 tolerated failures.
+    present = b.get("bundle_version") == "1.4" or "baseline_failures" in b
+    if present or policy.get("max_baseline_failures") is not None:
         cap = policy.get("max_baseline_failures") or 0
-        if b.get("bundle_version") == "1.4":
+        if present:
             checks["policy_baseline_failures"] = _baseline_failures_ok(b) and b["baseline_failures"]["count"] <= cap
         else:
             checks["policy_baseline_failures"] = True
@@ -217,7 +219,7 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
             leaves += [canonical_json(i) for i in inf]
         checks["merkle_root_recomputed_matches"] = merkle_root(leaves) == b.get("merkle_root")
     overridden = _check_eligibility(run, b, checks) if _since(version, "1.2") else False
-    if version == "1.4":
+    if version == "1.4" or "baseline_failures" in b:
         checks["baseline_failures_well_formed"] = _baseline_failures_ok(b)
     authentic = all(v is True for v in checks.values())
     checks["verdict"] = b.get("verdict")

@@ -93,11 +93,15 @@ def baseline_failures_rejection(bundle, max_baseline_failures: int = 0) -> str |
     """The one relying-party decision on tolerated baseline failures, shared by every Aegis verifier path
     (`verify-bundle`, `verify-dsse`, MCP `aegis_verify`): None when accepted, else why not. A format 1.4 bundle is
     rejected unless its signed baseline_failures list is well formed and its count is at most
-    max_baseline_failures (default 0: the relying party must opt in). Older bundles count as 0."""
+    max_baseline_failures (default 0: the relying party must opt in). A baseline_failures field is judged whatever
+    the version string says, and is malformed under any version but 1.4. Bundles without one count as 0."""
     if type(max_baseline_failures) is not int or max_baseline_failures < 0:
         raise ValueError("max_baseline_failures must be a non-negative integer")
-    if not isinstance(bundle, dict) or bundle.get("bundle_version") != BUNDLE_VERSION_BASELINE:
+    if not isinstance(bundle, dict) or (bundle.get("bundle_version") != BUNDLE_VERSION_BASELINE
+                                        and "baseline_failures" not in bundle):
         return None
+    if bundle.get("bundle_version") != BUNDLE_VERSION_BASELINE:
+        return f"a baseline_failures field is malformed outside bundle format {BUNDLE_VERSION_BASELINE}"
     bf = bundle.get("baseline_failures")
     tests = bf.get("tests") if isinstance(bf, dict) else None
     count = bf.get("count") if isinstance(bf, dict) else None

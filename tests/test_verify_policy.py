@@ -226,3 +226,15 @@ def test_readme_documents_the_1_4_example():
     text = (EX / "README.md").read_text()
     assert "`good/baseline-failures-1.4.json`" in text and "`policy_baseline_failures`" in text
     assert FP14 in text and SCOPE14 in text and "--only baseline-failures-1.4" in text
+
+
+@pytest.mark.parametrize("version", ["1.3", "1.2", "1.5", None])
+def test_baseline_field_under_another_version_is_judged_and_malformed(version):
+    v = _verifier()
+    tests = ["a::x"]
+    b = {"bundle_version": version, "baseline_failures": {"count": 1, "tests": tests, "sha3": v._sha3_json(tests)}}
+    checks = {}
+    assert v._baseline_failures_ok(b) is False
+    assert not v._policy(b, {"max_baseline_failures": 100}, checks) and checks["policy_baseline_failures"] is False
+    checks = {}
+    assert not v._policy(b, {}, checks) and checks["policy_baseline_failures"] is False  # judged without the flag too
