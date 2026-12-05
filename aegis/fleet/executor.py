@@ -1,8 +1,9 @@
 """Fleet executor: turns planner actions into pull requests and ledger entries (fleet planner design, sections 3-6).
 
-`next_actions` folds the ledger and plans. `execute` performs allowed actions (dry run by default: no ledger entry, no
-forge call, no model call; it still clones or fetches into the work directory to count work items). `refresh` records
-merges and closes. `confirm`, `override`, `edge_accept` and `edge_reject` append operator-only entries (one
+`next_actions` folds the ledger and plans. `execute` performs allowed actions (dry run by default: no push, no pull request,
+no model call; it still clones or fetches into the work directory to count work items). `refresh` (also run by the
+`next` and `status` commands, dry run included) asks the forge about known pull requests and may record `pr_merged` /
+`pr_closed` writer entries. `confirm`, `override`, `edge_accept` and `edge_reject` append operator-only entries (one
 passphrase prompt each). Writer entries (`pr_opened`, `pr_merged`, `pr_closed`, `hold`) use the caller's `actor`.
 
 Work directory: `<workdir>/<service>` is that service's clone (several services of a monorepo get a clone each),

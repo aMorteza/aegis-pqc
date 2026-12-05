@@ -95,15 +95,17 @@ are per signer, so a stalled service blocks only what depends on it.
 
 Also: a held service carries `held: <reasons>` on its own mode actions (its code action stays allowed as the retry;
 it reruns only when the repo head changed). Unknown, suggested or unconfirmed verifiers block; they are never
-treated as ready. If any work item of a verifier HOLDs, the service counts as held.
+treated as ready. If any work item of a service with a verify path HOLDs (a verifier, or a self-verifying signer), the service counts
+as held; it also counts as held when nothing ships.
 
 **Violations.** The planner recomputes two invariants from current state on every call, so a violation clears by
 itself when the state is fixed:
 
 - I1: a signer at `sign-hybrid` or above has its key collected, and every verifier of it (itself included) is at
   `accept-both` or above, not held, with current confirmed peer keys, and no open suggested edge names it;
-- I2: a verifier at `hybrid-only` has every trusted signer at `sign-hybrid` or above, and its confirmation came
-  after that signer's signature lifetime.
+- I2: a verifier at `hybrid-only` has every trusted signer at `sign-hybrid` or above, and it is in violation
+  while it was confirmed before that signer's `sign-hybrid` time plus `max_signature_lifetime` and that lifetime has
+  not yet elapsed; this clears automatically once the lifetime passes.
 
 `fleet confirm` records what you report even when it breaks a rule (the entry is flagged `out_of_order`); it never
 refuses a truthful report. Violations are listed first in `plan` and `status`, and a `violation at <service>`
@@ -136,9 +138,11 @@ roll the ledger back; a machine that has never seen the ledger trusts it on firs
 
 ## Pull requests (`aegis fleet next`)
 
-**Dry run is the default**: it prints actions, repositories and the model-call estimate, makes no model call, push
-or ledger entry (it does clone or fetch into the work directory to count work items). `--execute` performs them,
-with your own `gh` and `git` identity, for at most `max_repos_per_run` repositories (`--max-repos` overrides).
+**Dry run is the default**: it prints actions, repositories and the model-call estimate, makes no model call, no push and
+no pull request. `next` (and `status`) still refresh the state of known pull requests from the forge and may record
+`pr_merged` / `pr_closed` writer entries, and a dry run clones or fetches into the work directory to count work
+items. `--execute` performs the actions, with your own `gh` and `git` identity. The cap `max_repos_per_run`
+(`--max-repos` overrides) counts only code actions that run the model.
 
 - **Code PR** `aegis/<service>/pqc-staged`: the existing remediation pipeline with staged rollout, signed bundle at
   `.aegis/attestations/`. On HOLD nothing is pushed; the HOLD and its reason are recorded.
@@ -161,7 +165,7 @@ request file and the item HOLDs). `--answers-model` sets the model name recorded
 
 `aegis fleet key add <signer> <file> [--ed25519 HEX]` records a signer's exported ML-DSA-65 public key (1,952 bytes)
 with the Ed25519 key it belongs to. `aegis fleet peer-keys <verifier> [--out FILE]` generates that verifier's
-`{"<ed25519 hex>": "<ml-dsa hex>"}` file from every signer it trusts and prints its SHA3-256. After deploying it,
+`{"<ed25519 hex>": "<ml-dsa hex>"}` file from every signer it trusts, printing the JSON to stdout and `peer_keys_sha3 <hex>` to stderr. After deploying it,
 `aegis fleet confirm <verifier> <mode> --peer-keys <sha3>` records it. Peer keys count only when confirmed
 deployed with the *current* hash: a new edge, key or rotation makes them stale until reconfirmed.
 
