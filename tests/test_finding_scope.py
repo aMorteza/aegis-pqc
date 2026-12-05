@@ -380,6 +380,30 @@ def test_run_record_policy_hash_equals_bundle_eligibility_hash(tmp_path, aegis_h
         record["bundle"]["eligibility"]["policy"]["sha3"]
 
 
+def test_staged_python_ship_binds_the_staged_policy_hash(tmp_path, aegis_home):
+    """End to end under the default pilot scope (staged): the wrapper fixture's staged reference answers reach SHIP,
+    and the 1.3 bundle signs the staged policy definition and a staged rollout record."""
+    pytest.importorskip("jsonschema")
+    import hashlib
+
+    from test_qualify import reference_script
+    (w,) = plan(scan_path(str(FIX / "wrapper" / "before")))[0]
+    o, _ = _orch(reference_script("wrapper"), attempts=2)
+    (it,) = o.run(str(FIX / "wrapper" / "before"), str(tmp_path / "out"))["items"]
+    assert it["verdict"] == "SHIP", it["transitions"]
+    record = json.loads((tmp_path / "out" / "tree" / ".aegis" / "attestations" / f"{w.id}.json").read_text())
+    b = record["bundle"]
+    assert b["bundle_version"] == "1.3" and b["eligibility"]["scope"] == scopes.load().ref()
+    staged = policy_sha3(workitems.POLICIES[0], "Python", "staged")
+    assert staged != policy_sha3(workitems.POLICIES[0], "Python", "cutover")
+    assert b["eligibility"]["policy"]["sha3"] == staged
+    assert record["policy_definition"]["rollout"] == "staged"
+    assert hashlib.sha3_256(scopes.canonical_json(record["policy_definition"])).hexdigest() == staged
+    assert b["rollout"]["strategy"] == "staged" and b["rollout"]["helper"]["file"] == "auth/aegis_pqc_rollout.py"
+    ok, checks = _verifier().verify_bundle(record, {aegis_home["bundle"]}, policy={"require_rollout": "staged"})
+    assert ok, checks
+
+
 def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     pytest.importorskip("jsonschema")
     v = _verifier()

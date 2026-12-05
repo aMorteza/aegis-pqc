@@ -262,7 +262,7 @@ def test_aegis_hybrid_output_is_not_planned_again(tmp_path):
     """Re-scanning code Aegis migrated must not produce an eligible Ed25519/X25519 item (no re-migration)."""
     q = scopes.load(scopes.QUALIFICATION_SCOPE)
     trees = _own_hybrid_trees(tmp_path)
-    assert len(trees) == 15  # 11 SHIP fixtures (Python, Go, Rust) + 4 templates
+    assert len(trees) == 16  # 12 SHIP fixtures (Python, Go, Rust; 8 staged Python references) + 4 templates
     for tree in trees:
         inv = scan_path(str(tree))
         items, unplanned = plan(inv)

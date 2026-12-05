@@ -85,8 +85,9 @@ def test_end_to_end_ship_signed_and_verifiable(ws, aegis_home):
     assert ctx["files"] and ctx["patch_schema"]["required"] and ctx["attempts_used"] == 0
     # What a correct agent submits: the fixture's reference patch and reference tests (as in the qualification replay).
     exp = json.loads(open(os.path.join(FIX, "token", "expected.json")).read())
-    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", exp.get("reference", "after")))
-    tests = open(os.path.join(FIX, "token", "reference_tests.py")).read()
+    # Cutover server setting: the fixture's cutover answer (after_clean/ + its tests), not the staged reference.
+    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", "after_clean"))
+    tests = open(os.path.join(FIX, "token", "reference_tests_cutover.py")).read()
     res = call(tools, "aegis_qualify_patch", {
         "path": "svc", "work_item": wi, "diff": diff, "rationale": "hybrid Ed25519 + ML-DSA-65",
         "test_files": [{"path": exp.get("reference_tests_path", "tests/test_pqc_reference.py"), "content": tests}],
@@ -154,8 +155,9 @@ def _git_repo(root):
 
 def _reference(wi):
     exp = json.loads(open(os.path.join(FIX, "token", "expected.json")).read())
-    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", exp.get("reference", "after")))
-    tests = open(os.path.join(FIX, "token", "reference_tests.py")).read()
+    # Cutover server setting: the fixture's cutover answer (after_clean/ + its tests), not the staged reference.
+    diff, _ = make_diff(os.path.join(FIX, "token", "before"), os.path.join(FIX, "token", "after_clean"))
+    tests = open(os.path.join(FIX, "token", "reference_tests_cutover.py")).read()
     return {"path": ".", "work_item": wi, "diff": diff, "rationale": "hybrid",
             "test_files": [{"path": exp.get("reference_tests_path", "tests/test_pqc_reference.py"), "content": tests}],
             "new_dependencies": [{"ecosystem": "pypi", "name": "pqcrypto", "version": "1.0.0"}]}
