@@ -297,6 +297,58 @@ def test_cap_allows_and_signs_list(tmp_path):
         assert SENTINEL not in text and "output_tail" not in text and "assert 1 == 2" not in text
     assert set(json.loads(shipped)) & {"baseline", "baseline_tests_pass"} == set()  # (inventory.baseline is the scanner's)
     assert {k for k in b if k.startswith("baseline")} == {"baseline_failures"}
+    note = ("tolerated 2 test(s) already failing before the patch (bundle format 1.4; "
+            "verifiers need --max-baseline-failures 2)")
+    assert it["baseline_tolerated"] == 2 and note in it["pr"]["summary"]
+
+
+def test_clean_run_has_no_tolerated_note(tmp_path):
+    rec, _ = _run_webhook(tmp_path, 0)
+    assert rec["items"][0]["baseline_tolerated"] == 0
+
+
+def test_console_says_when_failures_were_tolerated(monkeypatch, tmp_path, capsys):
+    from aegis import cli
+    import aegis.remediate.orchestrator as orch
+    item = {"id": "wi-1", "policy": "p", "directory": "", "attempts": 1, "verdict": "SHIP", "baseline_tolerated": 2}
+    monkeypatch.setattr(orch.Orchestrator, "__init__", lambda self, *a, **kw: None)
+    monkeypatch.setattr(orch.Orchestrator, "run", lambda self, repo, out: {"items": [item, {**item, "id": "wi-2",
+                                                                                         "baseline_tolerated": 0}]})
+    cli.remediate_cmd([str(tmp_path), "--out", str(tmp_path / "o"), "--answers", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert out.count("tolerated 2 test(s) already failing before the patch (bundle format 1.4; "
+                     "verifiers need --max-baseline-failures 2)") == 1
+
+
+class _Recorder(FakeSandbox):
+    def __init__(self, *a):
+        super().__init__(*a); self.cmds = []
+
+    def run(self, tree, cmd, deps=None):
+        self.cmds.append(list(cmd)); return super().run(tree, cmd, deps)
+
+
+@pytest.mark.parametrize("cap,expect", [(0, False), (3, True)])
+def test_junit_args_only_when_tolerating(tmp_path, cap, expect):
+    sb = _Recorder(res("1 passed in 0.1s\n", 0), None)
+    o = Orchestrator(RecordedPort([]), sb, allow_unsandboxed=True, max_baseline_failures=cap)
+    tree = tmp_path / "t"; tree.mkdir()
+    cmd = ["python", "-m", "pytest", "-q"]
+    o._run_tests(str(tree), cmd)
+    (argv,) = sb.cmds
+    assert any(a.startswith("--junitxml=") for a in argv) is expect
+    if not expect:
+        assert argv == cmd
+    assert os.listdir(tree) == []
+
+
+def test_tree_hash_covers_junit_named_root_file(tmp_path):
+    from aegis.remediate.orchestrator import tree_sha3
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir(); (d / "x.py").write_text("1")
+    (b / ".aegis-junit-x").write_text("payload")
+    assert tree_sha3(str(a)) != tree_sha3(str(b))
 
 
 def test_known_failures_hold_by_default_end_to_end(tmp_path):

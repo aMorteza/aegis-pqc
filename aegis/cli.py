@@ -504,6 +504,9 @@ def remediate_cmd(argv):
     for it in rec["items"]:
         print(f"{it['id']}  {it['policy']}  {it['directory'] or '.'}  attempts={it['attempts']}  "
               f"patch={it.get('patch_source', 'model')}  {it['verdict']}")
+        if it.get("baseline_tolerated"):
+            from .remediate.orchestrator import tolerated_note
+            print("  " + tolerated_note(it["baseline_tolerated"]))
     print(f"Run record: {a.out}/remediation-run.json  |  patched tree: {a.out}/tree")
     if a.answers:
         from .inference.adapters.answer_book import pending
