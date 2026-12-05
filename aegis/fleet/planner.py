@@ -11,8 +11,9 @@ Order: violations, then stage (code, accept-both, peer_keys, sign-hybrid, hybrid
 verifier role before the others, then service id. `blocked_by` reasons come in a fixed rule order, per-peer
 reasons sorted by peer id.
 
-A service's own actions also carry "held: <reasons>" when it is held and "violation at <id>" when it has an
-active violation. A signer's sign-hybrid carries "violation at <V>" for each verifier V with one, and a verifier's
+A held service's code action stays allowed (it is the retry; Task 8 skips it while the repo head is unchanged).
+Its own mode actions carry "held: <reasons joined by '; '>" while it is held, and "violation at <id>" while it
+has an active violation. A signer's sign-hybrid carries "violation at <V>" for each verifier V with one, and a verifier's
 hybrid-only carries "violation at <S>" for each trusted signer S with one. Code and peer_keys actions are never
 blocked by a violation: they are how it gets fixed.
 """
@@ -178,9 +179,9 @@ def plan(fleet, state, now):
     for sid in sorted(fleet.services):
         svc = fleet.services[sid]
         role = 0 if "verifier" in svc.roles else 1
-        own = ([f"held: {state.holds[sid]}"] if sid in state.holds else [])
+        own = [f"held: {'; '.join(state.holds[sid]['reasons'])}"] if sid in state.holds else []
         if svc.language.lower() == "python" and state.code_pr.get(sid) in (None, "closed"):
-            keyed.append(((_STAGE["code"], role, sid), Action(sid, "code", None, tuple(own))))
+            keyed.append(((_STAGE["code"], role, sid), Action(sid, "code", None, ())))
         for target in _sequence(fleet, sid):
             if rank(target) <= _r(state, sid):
                 continue

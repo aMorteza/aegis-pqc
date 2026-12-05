@@ -5,7 +5,7 @@ Entry `data` shapes. Every writer must use exactly these:
   key_collected   {"signer": id, "ed25519": hex, "ml_dsa": hex}
   pr_opened       {"service": id, "kind": "code" | "mode" | "peer_keys", "url": str, "branch": str, "mode"?: MODE}
   pr_merged / pr_closed  {"url": str}
-  hold            {"service": id, "reasons": [str, ...]}
+  hold            {"service": id, "reasons": [str, ...], "head": str}  (head: the repo commit the attempt ran on)
   mode_confirmed  {"service": id, "mode": MODE, "manual": bool, "peer_keys_sha3": hex | None, "out_of_order": bool}
   override        {"signer": id, "what": "external-verifiers", "reason": str}
 genesis and trust_update carry no planner state. `at_utc` is ISO 8601 (naive means UTC) and becomes epoch seconds.
@@ -16,7 +16,8 @@ Folding rules (entries are applied in `seq` order, so the input order does not m
   confirmed is at `classical`.
 - manual: services whose latest `mode_confirmed` has `manual: true`.
 - code_pr: only `pr_opened` with kind "code"; `pr_merged` / `pr_closed` apply to that service's latest code URL.
-- holds: the latest `hold` per service, reasons joined with "; ". No ledger kind clears a hold.
+- holds: service -> {"reasons": [...], "head": str | None} from its latest `hold`; a later `pr_opened` with kind
+  "code" for that service clears it.
 - keys: signer -> {ed25519: ml_dsa}; a later `key_collected` for the same Ed25519 key replaces the earlier one.
 - peer_keys_confirmed: the latest non-null `peer_keys_sha3` per service, whatever mode the entry carries.
 - edges: manifest trust edges, plus ledger-confirmed edges not later rejected (confirm and reject apply in order),
@@ -92,12 +93,13 @@ def state_from_ledger(entries, fleet):
             if d.get("kind") == "code":
                 code_url[d["service"]] = d["url"]
                 st.code_pr[d["service"]] = "open"
+                st.holds.pop(d["service"], None)
         elif kind in ("pr_merged", "pr_closed"):
             for sid, url in code_url.items():
                 if url == d.get("url"):
                     st.code_pr[sid] = "merged" if kind == "pr_merged" else "closed"
         elif kind == "hold":
-            st.holds[d["service"]] = "; ".join(d.get("reasons") or [])
+            st.holds[d["service"]] = {"reasons": list(d.get("reasons") or []), "head": d.get("head")}
         elif kind == "mode_confirmed":
             sid, mode = d["service"], d["mode"]
             rank(mode)  # unknown modes fail loudly

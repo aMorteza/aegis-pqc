@@ -97,8 +97,9 @@ CASES = [
         ("api", "mode", "hybrid-only", ("api below accept-both", "signer tok not at sign-hybrid")),
         ("tok", "mode", "hybrid-only", ("tok below accept-both", "tok not at sign-hybrid")),
     ]),
-    ("held_signer_code_blocked", B, L().add("hold", service="tok", reasons=["no SHIP", "verify HOLD"]), T0, [
-        ("tok", "code", None, ("held: no SHIP; verify HOLD",)),
+    ("held_signer_code_retry_allowed", B,
+     L().add("hold", service="tok", reasons=["no SHIP", "verify HOLD"], head="c0ffee"), T0, [
+        ("tok", "code", None, ()),
         ("tok", "mode", "accept-both", ("code pull request not merged", "held: no SHIP; verify HOLD")),
         ("tok", "mode", "sign-hybrid", ("tok below accept-both", "key not collected",
                                         "held: no SHIP; verify HOLD")),
@@ -394,14 +395,36 @@ def test_state_folding():
     led = (L().add("edge_suggested", verifier="web", signer="tok").add("edge_confirmed", verifier="web", signer="tok")
            .add("edge_rejected", verifier="web", signer="tok").add("edge_suggested", verifier="api", signer="tok")
            .add("override", signer="tok", what="external-verifiers", reason="r")
-           .add("hold", service="api", reasons=["a", "b"])
+           .add("hold", service="api", reasons=["a", "b"], head="c1")
            .confirm("tok", "accept-both", at=T0 + 1).confirm("tok", "accept-both", at=T0 + 2, sha3="ab" * 32))
     st = state_from_ledger(led.entries, f)
     assert st.edges == {("api", "tok"), ("tok", "tok")}
     assert st.rejected == {("web", "tok")}
     assert st.suggested_open == set()
     assert st.overrides == {"tok": "r"}
-    assert st.holds == {"api": "a; b"}
+    assert st.holds == {"api": {"reasons": ["a", "b"], "head": "c1"}}
     assert st.modes == {"tok": ("accept-both", T0 + 1)}
     assert st.peer_keys_confirmed == {"tok": "ab" * 32}
     assert st.out_of_order == [] and st.manual == set()
+
+
+def test_held_verifier_code_retry_allowed_and_signers_blocked():
+    led = L().merged("tok").confirm("tok", "accept-both").key("tok").add("hold", service="api", reasons=["HOLD"],
+                                                                        head="c1")
+    st = state_from_ledger(led.entries, A)
+    assert st.holds == {"api": {"reasons": ["HOLD"], "head": "c1"}}
+    acts = {(a.service, a.kind, a.target_mode): a.blocked_by for a in plan(A, st, T0)}
+    assert acts[("api", "code", None)] == ()
+    assert acts[("api", "mode", "accept-both")] == ("code pull request not merged", "held: HOLD")
+    assert "verifier api held" in acts[("tok", "mode", "sign-hybrid")]
+
+
+def test_code_pr_after_hold_clears_it():
+    led = L().add("hold", service="api", reasons=["HOLD"], head="c1")
+    led.add("pr_opened", service="api", kind="code", url="u2", branch="aegis/api/pqc-staged")
+    st = state_from_ledger(led.entries, A)
+    assert st.holds == {} and st.code_pr == {"api": "open"}
+    # a non-code pull request does not clear a hold
+    led2 = L().add("hold", service="api", reasons=["HOLD"], head="c1")
+    led2.add("pr_opened", service="api", kind="peer_keys", url="u3", branch="aegis/api/pqc-peer-keys")
+    assert "api" in state_from_ledger(led2.entries, A).holds
