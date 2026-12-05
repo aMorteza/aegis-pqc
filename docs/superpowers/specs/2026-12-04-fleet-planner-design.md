@@ -238,19 +238,54 @@ The ledger is append-only and hash-chained. Each entry is
 - `entry_sha3` is the SHA3-256 of the canonical JSON of the entry without `entry_sha3`;
 - `prev_sha3` chains to the previous entry.
 
-**Every entry is signed** by the writer's ML-DSA-65 bundle key (the existing `aegis keygen` key in `AEGIS_HOME`).
-The entry records `signer_fp`. The trusted writers are listed in the manifest:
+**Every entry is signed** and records `signer_fp`. Two classes of key sign entries.
+
+**Writer keys.** The existing ML-DSA-65 bundle key in `AEGIS_HOME`, used by the CLI or the MCP server. A writer key
+may sign the automation kinds only:
+
+- `edge_suggested`;
+- `pr_opened`, `pr_merged`, `pr_closed`;
+- `hold`.
+
+**Operator keys** (user decision: a passphrase-protected key). They are the only keys that can sign the
+operator-only kinds, which record facts about the real world:
+
+- `edge_confirmed`, `edge_rejected`;
+- `key_collected`;
+- `mode_confirmed`;
+- `override`.
+
+How the operator key works:
+
+- `aegis keygen operator` creates an ML-DSA-65 key pair. The private key is stored encrypted under a passphrase:
+  scrypt (n = 2^17, r = 8, p = 1) derives a key that seals the private key with AES-256-GCM. Both are already
+  available through `cryptography`.
+- The passphrase is read **only from an interactive prompt** (`getpass`, with a real TTY required). There is no
+  flag, environment variable or file for it. So an agent without a person present cannot produce a valid
+  operator-only entry, even with a shell.
+- In v1 the prompt appears once per operator-only command. Caching the unlocked key for a session is out of scope.
+- The private key never leaves `AEGIS_HOME`. Its file permissions are 0600, as for the bundle key.
+
+The manifest lists both trusted sets. More than one operator may be listed:
 
 ```toml
 [ledger]
-trusted = ["<fingerprint>", ...]
+writers   = ["<bundle-key fingerprint>", ...]    # CLI and MCP automation entries
+operators = ["<operator-key fingerprint>", ...]  # operator-only entries
 ```
 
-That list allows more than one operator. The MCP server signs its own entries with the key it already uses for
-bundles, so its fingerprint must be trusted too.
+**The manifest itself must be protected.** Adding a fingerprint to `operators` would otherwise let anyone grant
+themselves operator rights. So the ledger's first entry, `genesis`, records the SHA3-256 of the `[ledger]` table and
+is signed by an operator key. Changing the trusted sets requires `aegis fleet trust update`, an operator-only entry
+signed by a key already in `operators`.
 
-Every fleet command verifies the chain, and each entry's signature against `[ledger].trusted`, before acting. It
-refuses a broken chain, an untrusted signer or a bad signature. `aegis fleet verify` runs that check on its own.
+Every fleet command verifies the following before acting, and refuses on any failure:
+
+- the hash chain;
+- each entry's signature, against the right trusted set for its kind;
+- the `[ledger]` table's hash, against the latest genesis or trust-update entry.
+
+`aegis fleet verify` runs that check on its own.
 
 There is one ledger per fleet, at `<fleet-dir>/fleet-state.json`. Writes take an exclusive file lock.
 
@@ -276,8 +311,10 @@ Read and plan tools, with agents allowed to call them:
 - `aegis_fleet_next`, which runs as a dry run unless the **server** was started with `--fleet-execute`. No tool
   argument enables execution, the same rule as `--rollout`.
 
-**No MCP tool can confirm an edge, record a key, confirm a mode or override.** Those commands are CLI-only, and
-their ledger entries carry `actor: cli`. A test asserts that no tool schema exposes them.
+**No MCP tool can confirm an edge, record a key, confirm a mode, override, or update trust.** Those commands are
+CLI-only. They also need the operator key's passphrase from an interactive prompt (§7), so having a shell is not
+enough. Tests assert that no tool schema exposes them, and that a ledger entry of an operator-only kind signed by a
+writer key is rejected.
 
 ### 9. Invariant change: Aegis opens pull requests
 
@@ -292,7 +329,9 @@ Those three documents are updated to say this.
 ### 10. CLI summary
 
 ```
-aegis fleet init                         # writes a starter aegis-fleet.toml from a list of repos
+aegis keygen operator                    # passphrase-protected operator key (interactive)
+aegis fleet init                         # writes a starter aegis-fleet.toml from a list of repos; genesis entry (operator)
+aegis fleet trust update                 # operator only: change [ledger] writers/operators
 aegis fleet discover                     # suggested edges -> ledger
 aegis fleet edge accept|reject V S       # CLI only
 aegis fleet key add S FILE [--ed25519 H] # CLI only
@@ -316,8 +355,11 @@ The manifest path is `--manifest` (default `aegis-fleet.toml`).
   `confirm`, `key add`, peer keys, `sign-hybrid`, lifetime elapsed, `hybrid-only`.
 - **Planner tests.** A table of fleet states mapped to the expected `Action` lists and `blocked_by` reasons, one
   per unlock rule, including each anti-goal: out-of-order attempts are blocked with the right reason.
-- **Ledger tests.** Editing, deleting or reordering an entry, or a bad signature, makes `verify` and every command
-  refuse.
+- **Ledger tests.** Editing, deleting or reordering an entry, a bad signature, an operator-only entry signed by a
+  writer key, or an edited `[ledger]` table makes `verify` and every command refuse.
+- **Operator key tests.** The passphrase is never read from a flag, environment variable or non-TTY stdin, so
+  operator-only commands fail without a TTY. Tests inject a fake prompt through a seam that only the test harness
+  can set (not reachable from the CLI). A wrong passphrase fails without leaking timing or partial output.
 - **MCP tests.** No tool can confirm, record keys or override. `next` stays a dry run without the server flag.
 - **Idempotence.** Running `next --execute` twice opens no duplicate pull requests.
 
