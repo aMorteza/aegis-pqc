@@ -167,3 +167,18 @@ def test_monorepo_nested_paths_deepest_wins(tmp_path):
     r2 = repo(tmp_path, "mono2", {"svc/a/top.txt": HEX, "svc/a/b/cfg.txt": HEX})
     out = discover.suggest(_mono_fleet("svc/a", "svc/a/b"), {"s": r2, "v": r2}, FleetState())
     assert [e["file"] for e in out[0]["evidence"]] == ["svc/a/b/cfg.txt"]
+
+
+def test_unterminated_pem_begin_is_fast(tmp_path):
+    import time
+    body = "-----BEGIN PUBLIC KEY-----" * (1_000_000 // 26)
+    r = repo(tmp_path, "dos", {"x.txt": body})
+    t = time.time()
+    out = discover.suggest(_fleet(), {"v": r, "s": repo(tmp_path, "s", {"a": "x"})}, FleetState())
+    assert out == [] and time.time() - t < 2
+
+
+def test_git_failure_raises_naming_service(tmp_path):
+    with pytest.raises(discover.DiscoverError, match="'v'"):
+        discover.suggest(_fleet(), {"v": str(tmp_path / "missing"), "s": repo(tmp_path, "s", {"a": "x"})},
+                         FleetState())

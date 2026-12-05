@@ -13,7 +13,9 @@ import subprocess
 
 MAX_BYTES = 1_000_000
 _SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
-_PEM = re.compile(r"-----BEGIN PUBLIC KEY-----(.*?)-----END PUBLIC KEY-----", re.S)
+_BEGIN = "-----BEGIN PUBLIC KEY-----"
+_END = "-----END PUBLIC KEY-----"
+_PEM_WINDOW = 4096
 _MIN_LEN = 4
 _Q = r"""["']"""
 # Issued: `"iss": "x"`, `iss="x"`, `kid: 'x'`, `iss = "x"`.
@@ -27,12 +29,16 @@ _CHECKED_L = re.compile(
     rf"""{_Q}([^"'\n]{{{_MIN_LEN},}}){_Q}\s*(?:===?|!==?)\s*[\w.\[\]()"']*?\b(?:iss|kid)\b""")
 
 
+class DiscoverError(RuntimeError):
+    """A checkout could not be listed (a failed scan must not look like a clean one)."""
+
+
 def _tracked_texts(root):
-    """Yield (relative path, text) for each tracked, regular, small, non-binary file."""
+    """Yield (relative path, text) for each tracked, regular, small, non-binary file; raise DiscoverError if git fails."""
     try:
         out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise DiscoverError(f"git ls-files failed in {root}: {e}") from e
     for rel in sorted(p for p in out.decode("utf-8", "replace").split("\0") if p):
         path = os.path.join(root, rel)
         try:
@@ -64,16 +70,31 @@ def _key_patterns(hex_key):
     return pats
 
 
+def _pem_blocks(text):
+    """Yield (offset of BEGIN, body) for each BEGIN..END within a bounded window; linear in len(text)."""
+    pos = text.find(_BEGIN)
+    end = -1
+    while pos != -1:
+        body_start = pos + len(_BEGIN)
+        if end < body_start:
+            end = text.find(_END, body_start)
+            if end == -1:
+                return
+        if end - body_start <= _PEM_WINDOW:
+            yield pos, text[body_start:end]
+        pos = text.find(_BEGIN, body_start)
+
+
 def _pem_hits(text, raw):
-    for m in _PEM.finditer(text):
-        body = re.sub(r"\\[nr]|\s", "", m.group(1)).strip("\"'+,")
+    for start, body in _pem_blocks(text):
+        body = re.sub(r"\\[nr]|\s", "", body).strip("\"'+,")
         body = re.sub(r"[\"'+,]", "", body)
         try:
             der = base64.b64decode(body + "=" * (-len(body) % 4), validate=True)
         except (binascii.Error, ValueError):
             continue
         if der == _SPKI_PREFIX + raw:
-            yield _line(text, m.start())
+            yield _line(text, start)
 
 
 def _json_maps_key(text, keys):
@@ -157,7 +178,10 @@ def suggest(fleet, checkouts, state):
                 owned[sid] = []
             else:
                 if root_of[sid] not in repo_texts:
-                    repo_texts[root_of[sid]] = list(_tracked_texts(checkouts[sid]))
+                    try:
+                        repo_texts[root_of[sid]] = list(_tracked_texts(checkouts[sid]))
+                    except DiscoverError as e:
+                        raise DiscoverError(f"service {sid!r}: {e}") from e
                 owned[sid] = [(r, t) for r, t in repo_texts[root_of[sid]] if sid in owners(sid, r)]
         return owned[sid]
 
