@@ -4,7 +4,7 @@
 no model call; it still clones or fetches into the work directory to count work items). `refresh` (also run by the
 `next` and `status` commands, dry run included) asks the forge about known pull requests and may record `pr_merged` /
 `pr_closed` writer entries. `confirm`, `override`, `edge_accept` and `edge_reject` append operator-only entries (one
-passphrase prompt each). Writer entries (`pr_opened`, `pr_merged`, `pr_closed`, `hold`) use the caller's `actor`.
+passphrase prompt each), as does `graph_ack`. Writer entries (`pr_opened`, `pr_merged`, `pr_closed`, `hold`) use the caller's `actor`.
 
 Work directory: `<workdir>/<service>` is that service's clone (several services of a monorepo get a clone each),
 reset to the origin default branch before every action; `<workdir>/runs/<service>` holds the orchestrator output;
@@ -24,6 +24,7 @@ head too, so the model is not paid for again until the head moves.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import re
@@ -32,6 +33,7 @@ import subprocess
 
 from ..attest import canonical_json
 from . import config_edit, keys, planner
+from .manifest import graph_sha3
 from .forge import _GIT_SAFE, ForgeConflict, ForgeError, _run
 from .state import MODES, rank, state_from_ledger
 
@@ -108,12 +110,24 @@ def confirm(ledger, fleet, service, mode, *, manual: bool, peer_keys_sha3: str |
     elif mode == current:
         out_of_order = False
     else:
-        step = [a for a in planner.plan(fleet, state, now)
+        # this entry records the current manifest graph itself, so the graph rule is not held against it
+        acked = dataclasses.replace(state, graph_sha3=graph_sha3(fleet))
+        step = [a for a in planner.plan(fleet, acked, now)
                 if a.service == service and a.kind == "mode" and a.target_mode == mode]
         out_of_order = not (step and step[0].allowed)
     data = {"service": service, "mode": mode, "manual": bool(manual) or svc.language.lower() != "python",
             "peer_keys_sha3": peer_keys_sha3, "out_of_order": out_of_order}
     return ledger.append("mode_confirmed", data, actor)
+
+
+def graph_ack(ledger, actor):
+    """Acknowledge the current manifest graph (`graph_ack`, operator-only). Returns the entry, or None when the latest
+    operator entry already recorded this graph (nothing written, no prompt)."""
+    ledger.verify()
+    current = graph_sha3(ledger.fleet)
+    if state_from_ledger(ledger.entries(), ledger.fleet).graph_sha3 == current:
+        return None
+    return ledger.append("graph_ack", {"graph_sha3": current}, actor)
 
 
 def override(ledger, signer, reason, actor):

@@ -6,7 +6,7 @@ error (no TTY, wrong passphrase, key missing), 5 forge conflict or error in `nex
 Every command except `init`, `verify`, `trust update` and `repin` loads the manifest and verifies the ledger first.
 `trust update` cannot: the edited manifest no longer matches the ledger by design, so it checks the chain only
 (ledger.trust_update); `repin` checks chain and manifest but not the genesis pin it replaces (ledger.repin).
-Operator-only commands (`init`, `edge`, `key add`, `confirm`, `override`, `trust update`, `repin`) end in
+Operator-only commands (`init`, `edge`, `key add`, `confirm`, `override`, `trust update`, `repin`, `ack-graph`) end in
 operator_key.sign, which needs an interactive prompt.
 """
 import argparse
@@ -58,6 +58,7 @@ def _parser():
     ts = p.add_subparsers(dest="sub", required=True)
     add(ts, "update")
     add(sub, "repin", help="pin this machine to a rebuilt ledger (signed by an operator already pinned here)")
+    add(sub, "ack-graph", help="acknowledge the current manifest graph (services, roles, keys, lifetimes, edges)")
     add(sub, "discover")
     p = add(sub, "edge")
     es = p.add_subparsers(dest="sub", required=True)
@@ -148,6 +149,15 @@ def _init(a):
     if not L.pin_matches(a.fleet_dir, [e]):
         _out("this fleet directory is pinned to a different genesis on this machine: every command refuses this "
              "ledger until an operator pinned here runs `aegis fleet repin`")
+    return 0
+
+
+def _ack_graph(a):
+    fleet, led = _open(a)
+    e = executor.graph_ack(led, L.actor("cli"))
+    current = manifest.graph_sha3(fleet)
+    _out(f"manifest graph {current} already acknowledged" if e is None
+         else f"manifest graph {current} acknowledged (seq {e['seq']})")
     return 0
 
 
@@ -322,6 +332,8 @@ def _status(a):
     if a.json:
         _out(json.dumps(doc, indent=2))
         return 0
+    if doc["graph"]["changed"]:
+        _out(f"GRAPH CHANGED: {planner.GRAPH_CHANGED}")
     for v in doc["violations"]:
         _out(f"VIOLATION {v['service']}: {v['reason']}")
     for s in services:
@@ -365,7 +377,7 @@ def main(argv=None):
     try:
         if a.cmd == "next":
             return _next(a, argv)
-        fn = {("init", None): _init, ("trust", "update"): _trust_update, ("repin", None): _repin, ("discover", None): _discover,
+        fn = {("init", None): _init, ("trust", "update"): _trust_update, ("repin", None): _repin, ("ack-graph", None): _ack_graph, ("discover", None): _discover,
               ("edge", "accept"): _edge, ("edge", "reject"): _edge, ("key", "add"): _key_add,
               ("peer-keys", None): _peer_keys, ("plan", None): _plan, ("confirm", None): _confirm,
               ("override", None): _override, ("status", None): _status, ("verify", None): _verify}[key]

@@ -315,7 +315,7 @@ def test_mcp_staged_patch_bypassing_the_helper_holds(ws):
 
 
 # ------------------------------------------------------------------ fleet tools (Task 10)
-OPERATOR_WORDS = ("confirm", "edge", "key", "override", "trust", "operator")
+OPERATOR_WORDS = ("confirm", "edge", "key", "override", "trust", "operator", "ack", "repin", "pin")
 
 
 @pytest.fixture
@@ -430,7 +430,7 @@ def test_mcp_cannot_write_operator_kind(fleet_ws):
     import aegis.mcp_server as m
     src = inspect.getsource(m)
     for word in ("mode_confirmed", "edge_confirmed", "edge_rejected", "key_collected", "operator_key", "executor.confirm",
-                 "executor.override", "edge_accept", "add_key", "trust_update"):
+                 "executor.override", "edge_accept", "add_key", "trust_update", "graph_ack", "repin"):
         assert word not in src, word
 
 

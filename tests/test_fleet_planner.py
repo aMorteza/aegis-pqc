@@ -6,8 +6,10 @@ import random
 import pytest
 
 from aegis.attest import canonical_json
-from aegis.fleet.manifest import Fleet, Service, Trust
-from aegis.fleet.planner import Action, peer_key_map, peer_keys_sha3, plan
+import dataclasses
+
+from aegis.fleet.manifest import Fleet, Service, Trust, graph_sha3
+from aegis.fleet.planner import GRAPH_CHANGED, Action, peer_key_map, peer_keys_sha3, plan
 from aegis.fleet.state import MODES, rank, state_from_ledger
 
 T0 = 1_800_000_000.0
@@ -534,3 +536,50 @@ def test_code_pr_after_hold_clears_it():
     led2 = L().add("hold", service="api", reasons=["HOLD"], head="c1")
     led2.add("pr_opened", service="api", kind="peer_keys", url="u3", branch="aegis/api/pqc-peer-keys")
     assert "api" in state_from_ledger(led2.entries, A).holds
+
+
+# ---------------------------------------------------------------- manifest graph binding (final review, Important 5)
+G0 = fleet([svc("tok", ["signer"], external_verifiers="unknown", self_verifies=True), svc("api", ["verifier"]),
+            svc("api2", ["verifier"]), svc("x", ["verifier"])], [("api", "tok"), ("api2", "tok")])
+
+
+def _edited(edit):
+    tok = G0.services["tok"]
+    if edit == "edge deleted":
+        return dataclasses.replace(G0, trust=G0.trust[:1])
+    change = {"external_verifiers none": {"external_verifiers": "none"}, "self_verifies false": {"self_verifies": False},
+              "shorter lifetime": {"max_signature_lifetime_s": 60}}[edit]
+    return dataclasses.replace(G0, services={**G0.services, "tok": dataclasses.replace(tok, **change)})
+
+
+def _graph_ledger():
+    return (L().add("genesis", graph_sha3=graph_sha3(G0)).merged("tok").merged("api").merged("api2")
+            .confirm("api", "accept-both").confirm("api2", "accept-both").key("tok"))
+
+
+@pytest.mark.parametrize("edit", ["edge deleted", "external_verifiers none", "self_verifies false",
+                                  "shorter lifetime"])
+def test_manifest_graph_edit_blocks_mode_and_peer_keys_until_operator_ack(edit):
+    led = _graph_ledger()
+    assert all(GRAPH_CHANGED not in a.blocked_by for a in plan(G0, state_from_ledger(led.entries, G0), T0))
+    g = _edited(edit)
+    assert graph_sha3(g) != graph_sha3(G0)
+    acts = plan(g, state_from_ledger(led.entries, g), T0)
+    gated = [a for a in acts if a.kind in ("mode", "peer_keys")]
+    assert gated and {a.kind for a in gated} == {"mode", "peer_keys"}
+    assert all(a.blocked_by[-1] == GRAPH_CHANGED for a in gated)
+    assert [a for a in acts if a.kind == "code"] == [Action("x", "code", None, ())]  # code actions unaffected
+    # a writer-kind entry carrying graph_sha3 is not an acknowledgement (that would be the MCP path)
+    led.add("hold", service="x", reasons=["r"], head="h", graph_sha3=graph_sha3(g))
+    assert all(GRAPH_CHANGED in a.blocked_by for a in plan(g, state_from_ledger(led.entries, g), T0)
+               if a.kind in ("mode", "peer_keys"))
+    led.add("graph_ack", graph_sha3=graph_sha3(g))
+    assert all(GRAPH_CHANGED not in a.blocked_by for a in plan(g, state_from_ledger(led.entries, g), T0))
+
+
+def test_graph_sha3_ignores_order_and_config_locations():
+    swapped = dataclasses.replace(G0, trust=tuple(reversed(G0.trust)),
+                                  services=dict(reversed(list(G0.services.items()))))
+    cfg = dataclasses.replace(G0, services={**G0.services, "api": dataclasses.replace(
+        G0.services["api"], mode_config={"file": "a.yaml", "key": "k"})})
+    assert graph_sha3(swapped) == graph_sha3(cfg) == graph_sha3(G0)

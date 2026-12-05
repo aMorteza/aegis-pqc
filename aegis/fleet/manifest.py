@@ -241,5 +241,18 @@ def ledger_sha3_of(writers, operators):
     return hashlib.sha3_256(canonical_json(table)).hexdigest()
 
 
+def graph_sha3(fleet):
+    """SHA3-256 of everything the unlock rules read from the manifest graph: per service id, repo, path, language,
+    roles, signer keys, signature lifetime, external_verifiers, self_verifies; and the [[trust]] edges. Canonical
+    (sorted) so the order in the file does not matter. mode_config / peer_keys_config are deliberately left out:
+    they change where a pull request goes, not what is safe."""
+    services = [{"id": s.id, "repo": s.repo, "path": s.path, "language": s.language, "roles": sorted(s.roles),
+                 "signer_ed25519_public_keys": sorted(s.signer_ed25519_public_keys),
+                 "max_signature_lifetime_s": s.max_signature_lifetime_s, "external_verifiers": s.external_verifiers,
+                 "self_verifies": bool(s.self_verifies)} for _, s in sorted(fleet.services.items())]
+    trust = sorted([t.verifier, t.signer] for t in fleet.trust)
+    return hashlib.sha3_256(canonical_json({"services": services, "trust": trust})).hexdigest()
+
+
 def ledger_table_sha3(fleet):
     return ledger_sha3_of(fleet.ledger["writers"], fleet.ledger["operators"])

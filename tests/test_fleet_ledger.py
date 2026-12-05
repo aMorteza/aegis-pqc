@@ -5,7 +5,7 @@ from aegis import keystore, signing
 from aegis.attest import canonical_json
 from aegis.fleet import ledger as L
 from aegis.fleet import operator_key as ok
-from aegis.fleet.manifest import Fleet
+from aegis.fleet.manifest import Fleet, graph_sha3
 
 PASS = "correct horse battery"
 ACTOR = "tester/cli"
@@ -67,7 +67,7 @@ def test_genesis_and_append_verify(env):
     g = led.entries()[0]
     assert g["seq"] == 0 and g["kind"] == "genesis" and g["signer_fp"] == env["op"]
     assert g["data"] == {"fleet": "f", "writers": [env["writer"]], "operators": [env["op"]],
-                         "ledger_sha3": L.ledger_table_sha3(env["fleet"])}
+                         "ledger_sha3": L.ledger_table_sha3(env["fleet"]), "graph_sha3": graph_sha3(env["fleet"])}
     w = led.append("edge_suggested", {"signer": "a", "verifier": "b"}, ACTOR)
     assert w["signer_fp"] == env["writer"] and len(env["prompts"]) == 1
     o = led.append("mode_confirmed", {"mode": "pqc", "manual": False, "peer_keys": []}, ACTOR)

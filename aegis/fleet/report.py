@@ -1,4 +1,6 @@
 """JSON documents for fleet status and plan, shared by `aegis fleet` and the MCP tools (one definition of the shape)."""
+from .manifest import graph_sha3
+from .planner import graph_changed
 
 
 def action_dict(x):
@@ -23,6 +25,7 @@ def status_doc(fleet, st, actions, refreshed):
                          "hold": st.holds[sid]["reasons"] if sid in st.holds else None, "blocked_by": blocked,
                          "next": [action_dict(x) for x in mine]})
     return {"fleet": fleet.name,
+            "graph": {"sha3": graph_sha3(fleet), "acknowledged": st.graph_sha3, "changed": graph_changed(fleet, st)},
             "violations": [{"service": x.service, "reason": x.blocked_by[0]} for x in actions if x.kind == "violation"],
             "services": services, "suggested_edges": [list(e) for e in sorted(st.suggested_open)],
             "pull_requests": refreshed}

@@ -43,10 +43,9 @@ from contextlib import contextmanager
 from .. import keystore, signing
 from ..attest import canonical_json
 from . import operator_key
-from .manifest import ledger_sha3_of, ledger_table_sha3
+from .manifest import graph_sha3, ledger_sha3_of, ledger_table_sha3
+from .state import OPERATOR_KINDS  # the one definition (state.py stays import-free)
 
-OPERATOR_KINDS = frozenset({"genesis", "trust_update", "edge_confirmed", "edge_rejected", "key_collected",
-                            "mode_confirmed", "override"})
 WRITER_KINDS = frozenset({"edge_suggested", "pr_opened", "pr_merged", "pr_closed", "hold"})
 DOMAIN = b"AEGIS-FLEET-LEDGER-v1\n"
 LEDGER_FILE = "fleet-state.json"
@@ -100,8 +99,10 @@ def _trust_data(fleet) -> dict:
 
 def _check_trust_data(data: dict, kind: str, where: str) -> dict:
     keys = {"writers", "operators", "ledger_sha3"} | ({"fleet"} if kind == "genesis" else set())
-    if set(data) != keys:
-        raise LedgerError(f"{where}: {kind} data must have exactly the keys {sorted(keys)}")
+    if set(data) - {"graph_sha3"} != keys:  # graph_sha3: optional, so entries written before it existed still verify
+        raise LedgerError(f"{where}: {kind} data must have exactly the keys {sorted(keys)} (and graph_sha3)")
+    if "graph_sha3" in data and (not isinstance(data["graph_sha3"], str) or len(data["graph_sha3"]) != 64):
+        raise LedgerError(f"{where}: {kind} graph_sha3 must be a SHA3-256 hex string")
     for k in ("writers", "operators"):
         v = data[k]
         if not isinstance(v, list) or not all(isinstance(x, str) for x in v) or v != sorted(set(v)):
@@ -493,7 +494,10 @@ class Ledger:
         return self._append(kind, data, actor, skip_if=skip_if)
 
     def _append(self, kind: str, data: dict, actor: str, manifest_first: bool = True, skip_if=None) -> dict | None:
-        """manifest_first=False (trust_update only) skips the pre-append manifest match, never the chain check."""
+        """manifest_first=False (trust_update only) skips the pre-append manifest match, never the chain check.
+        An operator entry records the manifest graph it was signed against (data["graph_sha3"], state.py)."""
+        if kind in OPERATOR_KINDS and isinstance(data, dict):
+            data = {**data, "graph_sha3": graph_sha3(self.fleet)}
         with _locked(self.lock_path):
             entries = _read(self.path)
             state = _verify_pinned(self.fleet_dir, entries)
@@ -514,7 +518,7 @@ def init_genesis(fleet_dir: str, fleet, actor: str) -> dict:
     """Write the genesis entry (operator-signed, one prompt). Refuses if the ledger file exists. Pins it on first
     sight; an existing pin for this fleet directory is left alone (a rebuilt ledger is refused until `repin()`)."""
     led = Ledger(fleet_dir, fleet)
-    data = {"fleet": fleet.name, **_trust_data(fleet)}
+    data = {"fleet": fleet.name, **_trust_data(fleet), "graph_sha3": graph_sha3(fleet)}
     with _locked(led.lock_path):
         if os.path.exists(led.path):
             raise LedgerError(f"ledger already exists: {led.path}")

@@ -9,7 +9,10 @@ Entry `data` shapes. Every writer must use exactly these:
   hold            {"service": id, "reasons": [str, ...], "head": str}  (head: the repo commit the attempt ran on)
   mode_confirmed  {"service": id, "mode": MODE, "manual": bool, "peer_keys_sha3": hex | None, "out_of_order": bool}
   override        {"signer": id, "what": "external-verifiers", "reason": str}
-genesis and trust_update carry no planner state. `at_utc` is ISO 8601 (naive means UTC) and becomes epoch seconds.
+  graph_ack       {"graph_sha3": hex}
+Every operator kind (OPERATOR_KINDS, genesis and trust_update included) written by this version also carries
+"graph_sha3": manifest.graph_sha3 of the manifest it was signed against (the ledger adds it); older entries without
+it are tolerated. genesis and trust_update carry no other planner state. `at_utc` is ISO 8601 (naive means UTC) and becomes epoch seconds.
 
 Folding rules (entries are applied in `seq` order, so the input order does not matter):
 - modes: the latest `mode_confirmed` per service. Its timestamp changes only when the mode changes, so a peer-key
@@ -31,6 +34,8 @@ Folding rules (entries are applied in `seq` order, so the input order does not m
 - signed_hybrid_at: service -> epoch of its latest move from below sign-hybrid to sign-hybrid or above (the
   signature-lifetime anchor); dropped when it goes back below sign-hybrid.
 - overrides: signer -> reason, for `what == "external-verifiers"`.
+- graph_sha3: the "graph_sha3" of the latest OPERATOR-kind entry that carries one (None if none does). A writer-kind
+  entry never sets it, so automation (MCP) cannot acknowledge a manifest graph change.
 - out_of_order: per service, the `mode_confirmed` entry flagged `out_of_order` that set (or re-confirmed) its
   current mode, as {seq, service, mode, previous_mode, at}. It is dropped when a later entry changes that service's
   mode. Recorded information only: the planner derives violations from current-state invariants, not this flag.
@@ -39,6 +44,9 @@ import datetime
 from dataclasses import dataclass, field
 
 MODES = ("classical", "accept-both", "sign-hybrid", "hybrid-only")
+# Entry kinds only an operator key may sign (the ledger enforces it; defined here so this module stays import-free).
+OPERATOR_KINDS = frozenset({"genesis", "trust_update", "edge_confirmed", "edge_rejected", "key_collected",
+                            "mode_confirmed", "override", "graph_ack"})
 
 
 def rank(mode):
@@ -59,6 +67,7 @@ class FleetState:
     overrides: dict = field(default_factory=dict)
     out_of_order: list = field(default_factory=list)
     signed_hybrid_at: dict = field(default_factory=dict)
+    graph_sha3: str | None = None
 
 
 def epoch(at_utc):
@@ -84,6 +93,8 @@ def state_from_ledger(entries, fleet):
     ooo = {}
     for e in sorted(entries, key=lambda e: e["seq"]):
         kind, d = e["kind"], e.get("data") or {}
+        if kind in OPERATOR_KINDS and isinstance(d.get("graph_sha3"), str):
+            st.graph_sha3 = d["graph_sha3"]
         if kind in ("edge_suggested", "edge_confirmed", "edge_rejected"):
             edge = _edge(fleet, d)
             if edge is None:

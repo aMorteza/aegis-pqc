@@ -7,7 +7,7 @@ import pytest
 
 from aegis.data import aegis_pqc_rollout as rollout
 from aegis.fleet import keys
-from aegis.fleet.manifest import Service, Trust
+from aegis.fleet.manifest import Service, Trust, graph_sha3
 from aegis.fleet.planner import peer_keys_sha3
 from aegis.fleet.state import state_from_ledger
 from tests._fleet_helpers import ACTOR, make_env
@@ -56,7 +56,7 @@ def test_add_key_validates_length_and_signer(env):
         keys.add_key(led, fleet, "s", bytes(1952), None, ACTOR)  # all zeros
     e = keys.add_key(led, fleet, "s", pk(1), None, ACTOR)
     assert e["kind"] == "key_collected"
-    assert e["data"] == {"signer": "s", "ed25519": K1, "ml_dsa": pk(1).hex()}
+    assert e["data"] == {"signer": "s", "ed25519": K1, "ml_dsa": pk(1).hex(), "graph_sha3": graph_sha3(fleet)}
     with pytest.raises(ValueError):
         keys.add_key(led, fleet, "m", pk(1), K2, ACTOR)  # copy of s's key
     assert len(led.entries()) == 2

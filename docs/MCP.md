@@ -100,6 +100,6 @@ Every tool verifies the ledger first. A broken ledger or an invalid manifest ret
 
 **There are no operator tools, on purpose.** Confirming a mode, accepting or rejecting a trust edge, adding a signer key,
 overriding a hold and updating the trust anchor are signed with the operator key, which needs its passphrase at an
-interactive terminal (`aegis fleet confirm|edge|key add|override|trust update`). The MCP server signs only with the writer
+interactive terminal (`aegis fleet confirm|edge|key add|override|trust update|ack-graph|repin`). The MCP server signs only with the writer
 key (ledger actor `<user>/mcp`) and only writes writer kinds (`edge_suggested`, `pr_opened`, `pr_merged`, `pr_closed`,
 `hold`); the ledger refuses anything else without the passphrase prompt, which the server never has.

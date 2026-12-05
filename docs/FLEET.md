@@ -63,7 +63,7 @@ TOML, strict: unknown keys are an error.
 ## Operator key and threat model
 
 Operator-only ledger entries record facts about the real world: `genesis`, `trust_update`, `edge_confirmed`,
-`edge_rejected`, `key_collected`, `mode_confirmed`, `override`. They are signed only by the **operator key**, an
+`edge_rejected`, `key_collected`, `mode_confirmed`, `override`, `graph_ack`. They are signed only by the **operator key**, an
 ML-DSA-65 key whose secret is sealed with AES-256-GCM under a scrypt-derived key (n=2^17, r=8, p=1), stored in
 `AEGIS_HOME` with mode 0600. Automation entries (`edge_suggested`, `pr_opened`, `pr_merged`, `pr_closed`, `hold`)
 are signed by a **writer key**, the normal bundle key, which cannot sign operator kinds.
@@ -100,6 +100,18 @@ Also: a held service carries `held: <reasons>` on its own mode actions (its code
 it reruns only when the repo head changed). Unknown, suggested or unconfirmed verifiers block; they are never
 treated as ready. If any work item of a service with a verify path HOLDs (a verifier, or a self-verifying signer), the service counts
 as held; it also counts as held when nothing ships.
+
+**Manifest graph binding.** Every operator entry records `graph_sha3`, the hash of the manifest graph it was
+signed against: per service its id, repo, path, language, roles, signer keys, `max_signature_lifetime`,
+`external_verifiers` and `self_verifies`, plus every `[[trust]]` edge (order-independent; `mode_config` and
+`peer_keys_config` are not part of it). When the current manifest's graph differs from the latest operator entry's,
+every mode and peer-key action is blocked with ``manifest graph changed since last operator entry — review and run
+`aegis fleet ack-graph` ``, and `status` says so on its first line. So deleting an edge, setting `external_verifiers =
+"none"` or `self_verifies = false`, or shortening a lifetime never unlocks a step by itself. Code pull requests are
+not affected. Review the manifest change, then run `aegis fleet ack-graph` (operator passphrase; writes a `graph_ack`
+entry). Any other operator entry also records the current graph; `confirm` does not flag a step as out of order
+because of the graph alone. Automation (writer key, MCP) cannot acknowledge a graph. A ledger written before this
+field existed has no recorded graph and is not checked until its next operator entry.
 
 **Violations.** The planner recomputes two invariants from current state on every call, so a violation clears by
 itself when the state is fixed:
@@ -159,6 +171,7 @@ too, so a command waits while an operator command sits at its passphrase prompt.
 | `key_collected` | `key add` | operator |
 | `mode_confirmed` | `confirm` (fields: mode, manual, peer-keys hash) | operator |
 | `override` | `override` | operator |
+| `graph_ack` | `ack-graph` | operator |
 | `pr_opened`, `pr_merged`, `pr_closed`, `hold` | `next`, status refresh | writer |
 
 ## Pull requests (`aegis fleet next`)
@@ -236,8 +249,8 @@ lifetime. Downgrade with `confirm token-issuer accept-both` and the violations c
 - One fleet directory at a time; no concurrent writes across machines.
 - Ledger rollback and replacement are detected per machine only (see above). The operator passphrase must stay with
   a person.
-- Fleet commands that are operator-only (`init`, `trust update`, `repin`, `edge`, `key add`, `confirm`, `override`) need an
-  interactive terminal and are deliberately absent from MCP.
+- Fleet commands that are operator-only (`init`, `trust update`, `repin`, `ack-graph`, `edge`, `key add`, `confirm`,
+  `override`) need an interactive terminal and are deliberately absent from MCP.
 
 ## MCP
 

@@ -191,3 +191,19 @@ def test_repin_command_after_rebuild(env, capsys):
     assert env.run("repin") == 0
     assert "repinned" in capsys.readouterr().out
     assert env.run("plan") == 0
+
+
+def test_ack_graph_command(env, capsys):
+    env.man.write_text(env.man.read_text().replace('[[trust]]\nverifier = "ver"\nsigner = "sig"\n', ""))
+    capsys.readouterr()
+    assert env.run("status") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("GRAPH CHANGED:") and "ack-graph" in out
+    assert env.run("plan") == 0
+    assert "manifest graph changed" in capsys.readouterr().out
+    assert env.run("ack-graph") == 0
+    assert "acknowledged (seq 1)" in capsys.readouterr().out
+    assert env.run("plan") == 0
+    assert "manifest graph changed" not in capsys.readouterr().out
+    assert env.run("ack-graph") == 0
+    assert "already acknowledged" in capsys.readouterr().out

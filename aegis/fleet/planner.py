@@ -5,7 +5,7 @@ blocked, for every step a service has not reached yet, so status can show what b
   code         a Python service with no open or merged code pull request (non-Python services are manual);
   mode         every mode above the current one: signers go accept-both -> sign-hybrid -> hybrid-only,
                verifier-only services skip sign-hybrid;
-  peer_keys    a verifier whose current peer-key file differs from the confirmed one (emitted only when allowed);
+  peer_keys    a verifier whose current peer-key file differs from the confirmed one (blocked only by the graph rule);
   violation    one per breached current-state invariant, recomputed on every call (the ledger's out_of_order flag
                is recorded information only), so it clears by itself once the invariant holds again:
     I1  a signer S at sign-hybrid or above: its key is collected, and every verifier V of S (self edge included)
@@ -24,12 +24,21 @@ mode actions, on the sign-hybrid of each signer X verifies, and on the hybrid-on
 a violation is not counted against the one action that fixes it (a signer's sign-hybrid, for
 "signer <S> not at sign-hybrid while <V> rejects classical"). Code and peer_keys actions are never blocked by a
 violation: they are how one gets fixed.
+
+Graph rule: the manifest graph (manifest.graph_sha3: services, roles, keys, lifetimes, external_verifiers,
+self_verifies, trust edges) is bound by the latest operator entry (state.graph_sha3). When the current manifest's
+graph differs, every mode and peer_keys action also carries GRAPH_CHANGED (last), so deleting an edge or shortening a
+lifetime cannot silently unlock a step; code actions are unaffected. A ledger with no recorded graph (entries
+written before graph_sha3 existed) is not checked.
 """
 import hashlib
 from dataclasses import dataclass
 
 from ..attest import canonical_json
+from .manifest import graph_sha3
 from .state import rank
+
+GRAPH_CHANGED = "manifest graph changed since last operator entry — review and run `aegis fleet ack-graph`"
 
 AB, SH, HO = rank("accept-both"), rank("sign-hybrid"), rank("hybrid-only")
 _STAGE = {"code": 0, "accept-both": 1, "peer_keys": 2, "sign-hybrid": 3, "hybrid-only": 4}
@@ -190,7 +199,13 @@ def _sequence(fleet, sid):
     return ("accept-both", "hybrid-only")
 
 
+def graph_changed(fleet, state):
+    """True when the manifest graph differs from the one the latest operator entry recorded (None: not checked)."""
+    return state.graph_sha3 is not None and state.graph_sha3 != graph_sha3(fleet)
+
+
 def plan(fleet, state, now):
+    graph = [GRAPH_CHANGED] if graph_changed(fleet, state) else []
     found = _violations(fleet, state, now)
     viol = {}
     for sid, _, fix in found:
@@ -212,9 +227,9 @@ def plan(fleet, state, now):
                 reasons = _sign_hybrid(fleet, state, sid, viol)
             else:
                 reasons = _hybrid_only(fleet, state, sid, now, viol)
-            reasons += held + _violation_at(viol, sid, (sid, target))
+            reasons += held + _violation_at(viol, sid, (sid, target)) + graph
             keyed.append(((_STAGE[target], role, sid, 0), Action(sid, "mode", target, tuple(reasons))))
         if (_trusted(state, sid) and peer_key_map(fleet, state, sid)
                 and state.peer_keys_confirmed.get(sid) != peer_keys_sha3(fleet, state, sid)):
-            keyed.append(((_STAGE["peer_keys"], role, sid, 0), Action(sid, "peer_keys", None, ())))
+            keyed.append(((_STAGE["peer_keys"], role, sid, 0), Action(sid, "peer_keys", None, tuple(graph))))
     return [a for _, a in sorted(keyed, key=lambda x: x[0])]

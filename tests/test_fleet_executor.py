@@ -12,7 +12,7 @@ from _fleet_helpers import ACTOR, make_env
 from aegis.fleet import executor as ex
 from aegis.fleet import keys, planner
 from aegis.fleet.forge import FakeForge
-from aegis.fleet.manifest import Service, Trust
+from aegis.fleet.manifest import Service, Trust, graph_sha3
 from aegis.fleet.planner import Action
 from aegis.fleet.state import state_from_ledger
 from aegis.inference.adapters import RecordedPort
@@ -379,7 +379,8 @@ def test_confirm_out_of_order_flagged(tmp_path, monkeypatch):
     now = time.time()
     e = ex.confirm(ledger, fleet, "svc", "accept-both", manual=False, peer_keys_sha3=None, now=now, actor=ACTOR)
     assert e["kind"] == "mode_confirmed" and e["data"] == {
-        "service": "svc", "mode": "accept-both", "manual": False, "peer_keys_sha3": None, "out_of_order": True}
+        "service": "svc", "mode": "accept-both", "manual": False, "peer_keys_sha3": None, "out_of_order": True,
+        "graph_sha3": graph_sha3(fleet)}
     e = ex.confirm(ledger, fleet, "gosvc", "accept-both", manual=True, peer_keys_sha3=None, now=now, actor=ACTOR)
     assert e["data"]["out_of_order"] is False and e["data"]["manual"] is True
     sha = "c" * 64
@@ -415,15 +416,17 @@ def test_override_and_edge_decisions(tmp_path, monkeypatch):
     fleet, ledger = make_env(tmp_path, monkeypatch, services)
     e = ex.override(ledger, "sig", "all verifiers listed by the platform team", ACTOR)
     assert e["kind"] == "override" and e["data"] == {
-        "signer": "sig", "what": "external-verifiers", "reason": "all verifiers listed by the platform team"}
+        "signer": "sig", "what": "external-verifiers", "reason": "all verifiers listed by the platform team",
+        "graph_sha3": graph_sha3(fleet)}
     with pytest.raises(ValueError):
         ex.override(ledger, "sig", "  ", ACTOR)
     with pytest.raises(ValueError):
         ex.override(ledger, "ver", "reason", ACTOR)
     e = ex.edge_accept(ledger, "ver", "sig", ACTOR)
-    assert e["kind"] == "edge_confirmed" and e["data"] == {"verifier": "ver", "signer": "sig"}
+    g = graph_sha3(fleet)
+    assert e["kind"] == "edge_confirmed" and e["data"] == {"verifier": "ver", "signer": "sig", "graph_sha3": g}
     e = ex.edge_reject(ledger, "ver", "sig", ACTOR)
-    assert e["kind"] == "edge_rejected" and e["data"] == {"verifier": "ver", "signer": "sig"}
+    assert e["kind"] == "edge_rejected" and e["data"] == {"verifier": "ver", "signer": "sig", "graph_sha3": g}
     with pytest.raises(ValueError):
         ex.edge_accept(ledger, "ver", "ver", ACTOR)
     st = state_from_ledger(ledger.entries(), fleet)
@@ -622,3 +625,27 @@ def test_run_bytes_timeout_is_a_forge_error(monkeypatch):
     monkeypatch.setattr(ex.subprocess, "run", slow)
     with pytest.raises(ForgeError):
         ex._run_bytes(["git", "show", "x"])
+
+
+def test_graph_ack_by_operator_unblocks_and_confirm_is_not_flagged_for_the_graph(tmp_path, monkeypatch):
+    import dataclasses
+    from aegis.fleet import ledger as L
+    services = {"sig": _svc("sig", "u1"), "ver": _svc("ver", "u2", roles=("verifier",)),
+                "gov": _svc("gov", "u3", roles=("verifier",), language="Go")}
+    fleet, ledger = make_env(tmp_path, monkeypatch, services, [Trust("ver", "sig"), Trust("gov", "sig")])
+    assert ledger.entries()[0]["data"]["graph_sha3"] == graph_sha3(fleet)
+    edited = dataclasses.replace(fleet, trust=fleet.trust[:1])  # someone deletes the gov <- sig edge
+    led2 = L.Ledger(ledger.fleet_dir, edited)
+    blocked = [a for a in ex.next_actions(edited, led2, time.time()) if a.kind == "mode"]
+    assert blocked and all(planner.GRAPH_CHANGED in a.blocked_by for a in blocked)
+    # a manual node's accept-both is otherwise allowed: confirming it records the graph, not an out-of-order step
+    e = ex.confirm(led2, edited, "gov", "accept-both", manual=True, peer_keys_sha3=None, now=time.time(), actor=ACTOR)
+    assert e["data"]["out_of_order"] is False and e["data"]["graph_sha3"] == graph_sha3(edited)
+    edited2 = dataclasses.replace(edited, trust=())
+    led3 = L.Ledger(ledger.fleet_dir, edited2)
+    assert any(planner.GRAPH_CHANGED in a.blocked_by for a in ex.next_actions(edited2, led3, time.time()))
+    e = ex.graph_ack(led3, ACTOR)
+    assert e["kind"] == "graph_ack" and e["data"] == {"graph_sha3": graph_sha3(edited2)}
+    assert all(planner.GRAPH_CHANGED not in a.blocked_by for a in ex.next_actions(edited2, led3, time.time()))
+    n = len(ledger.entries())
+    assert ex.graph_ack(led3, ACTOR) is None and len(ledger.entries()) == n
