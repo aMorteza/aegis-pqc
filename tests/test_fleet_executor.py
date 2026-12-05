@@ -309,6 +309,7 @@ def test_mode_config_pr_and_checklist_fallback(tmp_path, monkeypatch):
     assert "AEGIS_PQC_SIGNATURE_MODE=accept-both" in res[1]["checklist"] and "fleet confirm nocfg" in res[1]["checklist"]
     assert "checklist" in res[2] and "env.MISSING" in res[2]["checklist"]
     assert _branches(r2) == [] and _branches(r3) == [] and len(_prs(forge)) == 1
+    assert ex.MERGE_CHECK in _prs(forge)[0]["body"]
     # idempotent: the same open PR is neither duplicated nor re-recorded
     n = len(ledger.entries())
     again = _run(fleet, ledger, forge, acts[:1], tmp_path, _never)
@@ -332,6 +333,7 @@ def test_peer_keys_pr_written_and_hash_recorded(tmp_path, monkeypatch):
     want = planner.peer_keys_sha3(fleet, st, "ver")
     br = "aegis/ver/pqc-peer-keys"
     assert res[0]["peer_keys_sha3"] == want and res[0]["branch"] == br and want in _prs(forge)[0]["body"]
+    assert ex.MERGE_CHECK in _prs(forge)[0]["body"]
     data = _git("show", f"{br}:deploy/peer-keys.json", cwd=rv).encode()
     assert hashlib.sha3_256(data).hexdigest() == want and json.loads(data) == {ED: "01" * 1952}
     entry = ledger.entries()[-1]

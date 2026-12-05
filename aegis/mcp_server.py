@@ -444,10 +444,11 @@ class AegisTools:
                 refreshed = [{"url": "", "error": str(err)}]
             st = state_from_ledger(led.entries(), fleet)
             doc = report.status_doc(fleet, st, planner.plan(fleet, st, time.time()), refreshed)
-            for k in ("violations", "suggested_edges", "pull_requests"):
+            lists = ("violations", "blocked_pull_requests", "suggested_edges", "pull_requests")
+            for k in lists:
                 meta, doc[k] = self._capped(doc[k])
                 doc[f"{k}_truncated"] = meta["truncated"]
-            doc["truncated"] = any(doc[f"{k}_truncated"] for k in ("violations", "suggested_edges", "pull_requests"))
+            doc["truncated"] = any(doc[f"{k}_truncated"] for k in lists)
             return doc
         return self._fleet(run)
 
@@ -457,8 +458,11 @@ class AegisTools:
         from .fleet.state import state_from_ledger
 
         def run(fleet, led):
-            doc = report.plan_doc(fleet, planner.plan(fleet, state_from_ledger(led.entries(), fleet), time.time()))
+            st = state_from_ledger(led.entries(), fleet)
+            doc = report.plan_doc(fleet, st, planner.plan(fleet, st, time.time()))
             meta, doc["actions"] = self._capped(doc["actions"])
+            doc["blocked_pull_requests_truncated"] = len(doc["blocked_pull_requests"]) > FLEET_LIST_CAP
+            doc["blocked_pull_requests"] = doc["blocked_pull_requests"][:FLEET_LIST_CAP]
             return {**doc, **meta}
         return self._fleet(run)
 

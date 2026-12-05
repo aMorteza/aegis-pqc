@@ -192,6 +192,12 @@ items. `--execute` performs the actions, with your own `gh` and `git` identity. 
 - **Peer-key PR** `aegis/<service>/pqc-peer-keys`: writes the `AEGIS_PQC_PEER_KEYS` JSON. Without
   `peer_keys_config` the file goes to `<fleet-dir>/work/peer-keys/<service>.json` for you to deploy.
 
+A config or peer-key pull request is safe when it is opened, but can sit open while the fleet changes (a verifier
+is downgraded, an edge appears, the manifest graph changes). Their bodies say: Run `aegis fleet plan` immediately
+before merging; do not merge if this step is blocked. `status` and `plan` (text and `--json`
+`blocked_pull_requests`) list every open mode or peer-key pull request whose step is now blocked, right after the
+violations: `open PR <url> for <service> <mode> — now blocked: <reasons>`.
+
 Safety properties: only files the pipeline recorded (run record intersected with the tree diff) are pushed, and any
 extra change is a hold; repository hooks are disabled; pushes use an exact-SHA force-with-lease, so another
 person's commits are never overwritten (a conflict is reported instead); a rerun finds the existing PR rather than

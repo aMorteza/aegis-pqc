@@ -18,7 +18,7 @@ import time
 
 from .. import keystore
 from . import discover, executor, keys, ledger as L, manifest, operator_key, planner
-from .report import action_dict as _action_dict, plan_doc, status_doc
+from .report import blocked_pr_line, plan_doc, status_doc
 from .forge import ForgeError
 from .state import MODES, state_from_ledger
 
@@ -232,11 +232,19 @@ def _peer_keys(a):
 
 def _plan(a):
     fleet, led = _open(a)
-    actions = planner.plan(fleet, _state(fleet, led), _now())
+    st = _state(fleet, led)
+    actions = planner.plan(fleet, st, _now())
+    doc = plan_doc(fleet, st, actions)
     if a.json:
-        _out(json.dumps(plan_doc(fleet, actions), indent=2))
+        _out(json.dumps(doc, indent=2))
         return 0
+    # violations first, then open config pull requests that must not be merged now, then the rest
+    actions = [x for x in actions if x.kind == "violation"] + [None] + [x for x in actions if x.kind != "violation"]
     for x in actions:
+        if x is None:
+            for p in doc["blocked_pull_requests"]:
+                _out(blocked_pr_line(p))
+            continue
         what = x.kind if x.target_mode is None or x.kind == "violation" else f"{x.kind} -> {x.target_mode}"
         tag = "VIOLATION" if x.kind == "violation" else ("ALLOW" if x.allowed else "BLOCK")
         _out(f"{tag:9} {x.service}: {what}" + ("" if x.allowed and x.kind != "violation" else f"  [{'; '.join(x.blocked_by)}]"))
@@ -336,6 +344,8 @@ def _status(a):
         _out(f"GRAPH CHANGED: {planner.GRAPH_CHANGED}")
     for v in doc["violations"]:
         _out(f"VIOLATION {v['service']}: {v['reason']}")
+    for p in doc["blocked_pull_requests"]:
+        _out(blocked_pr_line(p))
     for s in services:
         _out(f"{s['id']}: mode={s['mode']}{' (manual)' if s['manual'] else ''} code_pr={s['code_pr'] or 'none'}")
         if s["hold"]:

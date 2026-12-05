@@ -84,8 +84,8 @@ The manifest and the ledger directory are server configuration, resolved inside 
 
 | Tool | What it does |
 |---|---|
-| `aegis_fleet_status()` | Per-service mode, code PR, holds, blockers, violations and unconfirmed suggested edges (same document as `aegis fleet status --json`); refreshes pull request states |
-| `aegis_fleet_plan()` | The planner's next actions, allowed or blocked with reasons (same as `aegis fleet plan --json`) |
+| `aegis_fleet_status()` | Per-service mode, code PR, holds, blockers, violations, open config PRs whose step is now blocked (`blocked_pull_requests`), the manifest graph state (`graph`) and unconfirmed suggested edges (same document as `aegis fleet status --json`); refreshes pull request states |
+| `aegis_fleet_plan()` | The planner's next actions, allowed or blocked with reasons, and `blocked_pull_requests` (same as `aegis fleet plan --json`) |
 | `aegis_fleet_discover()` | Looks for undeclared signer-verifier relationships; records `edge_suggested` entries only, never accepts one |
 | `aegis_fleet_next()` | Next fleet step. **A dry run** (no pushes, no model calls) unless the server was started with `--fleet-execute` |
 

@@ -207,3 +207,26 @@ def test_ack_graph_command(env, capsys):
     assert "manifest graph changed" not in capsys.readouterr().out
     assert env.run("ack-graph") == 0
     assert "already acknowledged" in capsys.readouterr().out
+
+
+def test_status_and_plan_list_blocked_config_prs_after_violations(env, monkeypatch, tmp_path, capsys):
+    forge = FakeForge(str(tmp_path / "forge"))
+    monkeypatch.setattr(fc, "_forge", lambda: forge)
+    url = forge.create_pr("/nonexistent/sig.git", "aegis/sig/pqc-mode-hybrid-only", "main", "t", "b")
+    led = Ledger(str(env.fdir), load(str(env.man)))
+    led.append("pr_opened", {"service": "sig", "kind": "mode", "url": url, "mode": "hybrid-only",
+                             "branch": "aegis/sig/pqc-mode-hybrid-only"}, "tester/cli")
+    assert env.run("confirm", "sig", "sign-hybrid") == 0  # out of order: a violation, and hybrid-only blocked
+    capsys.readouterr()
+    assert env.run("status") == 0
+    out = capsys.readouterr().out.splitlines()
+    i = next(n for n, line in enumerate(out) if line.startswith("open PR "))
+    assert out[0].startswith("VIOLATION") and all(line.startswith("VIOLATION") for line in out[:i])
+    assert out[i].startswith(f"open PR {url} for sig hybrid-only — now blocked: ") and "mode=" in out[i + 1]
+    assert env.run("plan") == 0
+    out = capsys.readouterr().out.splitlines()
+    i = next(n for n, line in enumerate(out) if line.startswith("open PR "))
+    assert all(line.startswith("VIOLATION") for line in out[:i]) and not out[i + 1].startswith("VIOLATION")
+    assert env.run("plan", "--json") == 0
+    (p,) = json.loads(capsys.readouterr().out)["blocked_pull_requests"]
+    assert p["url"] == url and p["mode"] == "hybrid-only" and p["blocked_by"]

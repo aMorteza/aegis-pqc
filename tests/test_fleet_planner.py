@@ -583,3 +583,28 @@ def test_graph_sha3_ignores_order_and_config_locations():
     cfg = dataclasses.replace(G0, services={**G0.services, "api": dataclasses.replace(
         G0.services["api"], mode_config={"file": "a.yaml", "key": "k"})})
     assert graph_sha3(swapped) == graph_sha3(cfg) == graph_sha3(G0)
+
+
+# ---------------------------------------------------------------- open config PRs now blocked (final review, Important 4)
+def test_open_mode_and_peer_key_prs_listed_when_their_step_is_blocked():
+    from aegis.fleet.report import blocked_pr_line, blocked_prs
+    led = ready().add("pr_opened", service="tok", kind="mode", url="u-sh", branch="b1", mode="sign-hybrid")
+    led.add("pr_opened", service="api", kind="mode", url="u-ab", branch="b2", mode="accept-both")  # api is there
+    st = state_from_ledger(led.entries, A)
+    assert set(st.config_prs) == {"u-sh", "u-ab"}
+    assert blocked_prs(st, plan(A, st, T0)) == []  # sign-hybrid allowed; api accept-both has no action any more
+    led.confirm("api", "classical")  # a downgrade: tok's sign-hybrid is blocked again
+    st = state_from_ledger(led.entries, A)
+    (p,) = blocked_prs(st, plan(A, st, T0))
+    assert p["url"] == "u-sh" and p["kind"] == "mode" and "verifier api below accept-both" in p["blocked_by"]
+    assert blocked_pr_line(p).startswith("open PR u-sh for tok sign-hybrid — now blocked: verifier api below")
+    led.add("pr_closed", url="u-sh")
+    st = state_from_ledger(led.entries, A)
+    assert "u-sh" not in st.config_prs and blocked_prs(st, plan(A, st, T0)) == []
+    # a peer-key PR is blocked once the manifest graph changes under it
+    led2 = _graph_ledger().add("pr_opened", service="api", kind="peer_keys", url="u-pk", branch="b3")
+    g = _edited("shorter lifetime")
+    st = state_from_ledger(led2.entries, g)
+    (p,) = blocked_prs(st, plan(g, st, T0))
+    assert p["url"] == "u-pk" and p["mode"] is None and p["blocked_by"] == [GRAPH_CHANGED]
+    assert " for api peer keys — now blocked: manifest graph changed" in blocked_pr_line(p)

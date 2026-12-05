@@ -20,6 +20,8 @@ Folding rules (entries are applied in `seq` order, so the input order does not m
   confirmed is at `classical`.
 - manual: services whose latest `mode_confirmed` has `manual: true`.
 - code_pr: only `pr_opened` with kind "code"; `pr_merged` / `pr_closed` apply to that service's latest code URL.
+- config_prs: url -> {"url", "service", "kind", "mode"} for every `pr_opened` with kind "mode" or "peer_keys" (mode
+  None for peer_keys) not followed by a `pr_merged` / `pr_closed` for that url: the open config pull requests.
 - holds: service -> {"reasons": [...], "head": str | None} from its latest `hold`; a later `pr_opened` with kind
   "code" for that service clears it.
 - keys: signer -> {ed25519: ml_dsa}; a later `key_collected` for the same Ed25519 key replaces the earlier one.
@@ -58,6 +60,7 @@ class FleetState:
     modes: dict = field(default_factory=dict)
     manual: set = field(default_factory=set)
     code_pr: dict = field(default_factory=dict)
+    config_prs: dict = field(default_factory=dict)
     holds: dict = field(default_factory=dict)
     keys: dict = field(default_factory=dict)
     peer_keys_confirmed: dict = field(default_factory=dict)
@@ -114,7 +117,11 @@ def state_from_ledger(entries, fleet):
                 code_url[d["service"]] = d["url"]
                 st.code_pr[d["service"]] = "open"
                 st.holds.pop(d["service"], None)
+            elif d.get("kind") in ("mode", "peer_keys"):
+                st.config_prs[d["url"]] = {"url": d["url"], "service": d["service"], "kind": d["kind"],
+                                           "mode": d.get("mode") if d["kind"] == "mode" else None}
         elif kind in ("pr_merged", "pr_closed"):
+            st.config_prs.pop(d.get("url"), None)
             for sid, url in code_url.items():
                 if url == d.get("url"):
                     st.code_pr[sid] = "merged" if kind == "pr_merged" else "closed"

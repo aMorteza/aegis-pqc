@@ -40,6 +40,7 @@ from .state import MODES, rank, state_from_ledger
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _JUNK_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "node_modules", "target"})
 MODE_VAR = "AEGIS_PQC_SIGNATURE_MODE"
+MERGE_CHECK = "Run `aegis fleet plan` immediately before merging; do not merge if this step is blocked."
 
 
 class CheckoutError(RuntimeError):
@@ -367,8 +368,8 @@ class _Run:
         with open(full, "rb") as f:
             content = f.read()
         title = f"Aegis PQC: set {sid} to {mode}"
-        body = (f"Sets `{svc.mode_config['key']}` in `{rel}` to `{mode}`.\n\nMerging does not record the change: after "
-                f"it is deployed, run `aegis fleet confirm {sid} {mode}`.")
+        body = (f"Sets `{svc.mode_config['key']}` in `{rel}` to `{mode}`.\n\n{MERGE_CHECK}\n\nMerging does not record "
+                f"the change: after it is deployed, run `aegis fleet confirm {sid} {mode}`.")
         return self._config_pr(svc, co, "mode", branch, rel, content, title, body, mode)
 
     # -- peer keys
@@ -394,7 +395,7 @@ class _Run:
         written = keys.write_peer_keys(full, mapping)
         title = f"Aegis PQC: peer keys for {sid}"
         body = (f"Writes the `AEGIS_PQC_PEER_KEYS` file `{rel}` ({len(mapping)} key(s)), SHA3-256 `{written}`.\n\n"
-                f"After it is deployed, run `aegis fleet confirm {sid} <mode> --peer-keys {written}`.")
+                f"{MERGE_CHECK}\n\nAfter it is deployed, run `aegis fleet confirm {sid} <mode> --peer-keys {written}`.")
         res = self._config_pr(svc, co, "peer_keys", branch, rel, content, title, body)
         res["peer_keys_sha3"] = written
         return res
