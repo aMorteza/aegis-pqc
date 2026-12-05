@@ -51,6 +51,7 @@ confirming what is deployed.
   Python.
 - Infrastructure and PKI agents (Terraform, Helm, KMS provisioning).
 - A GitHub App. The operator's `gh` login is used.
+- Concurrent writes across machines. One fleet directory is used at a time; a shared ledger service comes later.
 
 ## Anti-goals (a failure even if it works)
 
@@ -141,14 +142,32 @@ Mode ranks run `classical` < `accept-both` < `sign-hybrid` < `hybrid-only`.
 |---|---|
 | **Code** (open the staged patch pull request) | Always, for an eligible Python service with no open or merged code pull request. Subject to `max_repos_per_run` |
 | Any service → **`accept-both`** | Its code pull request is merged |
-| Signer S → **`sign-hybrid`** | S is at `accept-both` **and** S's ML-DSA key has been collected **and** every confirmed verifier V of S is confirmed at ≥ `accept-both` with S's key in V's peer-key file (the file has been generated and its config pull request merged, or `fleet confirm --peer-keys` recorded it) **and** S has no open suggested edge **and** S's `external_verifiers` is not `unknown`, unless overridden (§6) |
+| Signer S → **`sign-hybrid`** | S is at `accept-both` **and** S's ML-DSA key has been collected **and** every confirmed verifier V of S (S itself included when it self-verifies) is confirmed at ≥ `accept-both` **and** has peer keys confirmed as deployed for the current file (§5: `confirm --peer-keys <sha3>` matching the file generated now; a merged pull request is not enough) **and** S has no open suggested edge **and** S's `external_verifiers` is not `unknown`, unless overridden (§6). A dual-role S also needs its own peer keys deployed for every signer it trusts, because at `sign-hybrid` its `verify()` raises without them |
 | Verifier V → **`hybrid-only`** | V is at ≥ `accept-both` **and** every signer S that V trusts is confirmed at `sign-hybrid` **and** each such S's `max_signature_lifetime` has passed since S's `sign-hybrid` confirmation timestamp |
-| A signer-only service → **`hybrid-only`** | It is at `sign-hybrid`. A signer that verifies nothing has no classical input left to reject |
+| A signer that verifies nothing → **`hybrid-only`** | It is at `sign-hybrid` and `self_verifies = false`. A self-verifying signer is a verifier of itself and follows the verifier rule above, lifetime included |
+
+**Self-verification.** A service with role `signer` gets an implicit trust edge to itself unless the manifest says
+`self_verifies = false`. A token service that checks its own tokens is the common case.
+
+**Out-of-order confirmations.** `fleet confirm` always records what the operator says is deployed. It never refuses
+a truthful report. If the report breaks an unlock rule (a mode ahead of what the plan allows, a downgrade, or a new
+edge whose verifier is below its signer's mode), the entry is recorded with `out_of_order: true`. The planner then
+emits `Action(kind="violation", ...)` naming the broken rule, and blocks every action that depends on it until the
+operator resolves it (downgrades the offending service, or confirms the missing prerequisite). `status` shows
+violations first.
 
 **HOLDs.** A per-repository HOLD (the code pull request could not be produced) blocks:
 
 - a held **verifier**: every signer it verifies;
 - a held **signer**: only itself.
+
+**One code pull request per service.** It bundles every work item that SHIPs for that service's `path`, with one
+bundle per item. If any work item of a **verifier** HOLDs, the service counts as held, because an unpatched verify
+path would reject hybrid signatures. For a signer-only service, the items that SHIPped still ship and the HOLD is
+reported.
+
+**Monorepos** are in scope. Several services can share a `repo` with different `path` values. Branch names carry
+the service id: `aegis/<service>/pqc-staged` and `aegis/<service>/pqc-mode-<mode>`.
 
 **Output.** `plan()` returns a list of `Action(service, kind, target_mode | None, blocked_by: list[str])` in a
 deterministic order: topological (verifiers before signers at each stage), then by service id. `blocked_by`
@@ -162,12 +181,12 @@ repositories, and an estimate of the model calls. `--execute` performs them.
 - **Code pull request.** For each service whose next action is `code`:
   - clone or update the repository into a fleet work directory;
   - run the existing per-repository pipeline (the `aegis remediate` orchestrator) with staged rollout;
-  - on SHIP, push a branch `aegis/pqc-staged-<work-item>` and open a pull request whose body is the PR text #55
+  - on SHIP, push the branch `aegis/<service>/pqc-staged` and open a pull request whose body is the PR text #55
     already generates (the model's description plus the Rollout section), with the signed bundle committed at
     `.aegis/attestations/`;
   - on HOLD, record the HOLD and its reason. Nothing is pushed.
 - **Config pull request.** For a mode change, where the service has `mode_config`: edit that one key (YAML, TOML,
-  JSON or `.env`, by file extension), push `aegis/pqc-mode-<mode>`, and open a pull request. Without `mode_config`,
+  JSON or `.env`, by file extension), push `aegis/<service>/pqc-mode-<mode>`, and open a pull request. Without `mode_config`,
   the action is a checklist item for the operator, and progress needs `fleet confirm`.
 - **Peer-key pull request.** Where a verifier has `peer_keys_config`: write the generated peer-key JSON (§5) and
   open a pull request. Otherwise Aegis writes the file to the fleet output for the operator to deploy.
@@ -188,6 +207,10 @@ repositories, and an estimate of the model calls. `--execute` performs them.
   `pqc_public_key_bytes()`. Aegis checks that it is a valid ML-DSA-65 public key (1,952 bytes) and stores it in the
   ledger together with the signer's Ed25519 key it belongs to. If the signer has several Ed25519 keys, the command
   takes `--ed25519 <hex>`.
+- **Peer keys count as ready only when confirmed deployed.** `aegis fleet confirm <verifier> --peer-keys <sha3>`
+  records that the deployed peer-key file has that SHA3-256. The planner accepts it only while it equals the hash of
+  the file `peer-keys` would generate now. A later edge, key addition or key rotation changes the hash, and the
+  verifier drops back to "peer keys stale" until it is re-confirmed.
 - `aegis fleet peer-keys <verifier>` generates that verifier's `AEGIS_PQC_PEER_KEYS` JSON from the collected keys
   of every signer it trusts, as `{"<ed25519 hex>": "<ml-dsa hex>"}`.
 - **Limit carried over from #55.** A service that receives an injected Ed25519 key cannot export its ML-DSA key
@@ -215,11 +238,21 @@ The ledger is append-only and hash-chained. Each entry is
 - `entry_sha3` is the SHA3-256 of the canonical JSON of the entry without `entry_sha3`;
 - `prev_sha3` chains to the previous entry.
 
-The chain head is signed with the operator's bundle key (ML-DSA-65, the existing `aegis keygen` key) after each
-command. The signature goes in `fleet-state.sig`.
+**Every entry is signed** by the writer's ML-DSA-65 bundle key (the existing `aegis keygen` key in `AEGIS_HOME`).
+The entry records `signer_fp`. The trusted writers are listed in the manifest:
 
-`aegis fleet verify` checks the chain and the signature against `--trust <fingerprint>`. Every fleet command
-verifies the ledger before acting and refuses a broken chain or a bad signature.
+```toml
+[ledger]
+trusted = ["<fingerprint>", ...]
+```
+
+That list allows more than one operator. The MCP server signs its own entries with the key it already uses for
+bundles, so its fingerprint must be trusted too.
+
+Every fleet command verifies the chain, and each entry's signature against `[ledger].trusted`, before acting. It
+refuses a broken chain, an untrusted signer or a bad signature. `aegis fleet verify` runs that check on its own.
+
+There is one ledger per fleet, at `<fleet-dir>/fleet-state.json`. Writes take an exclusive file lock.
 
 **Entry kinds:**
 
