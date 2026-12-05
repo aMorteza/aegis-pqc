@@ -316,6 +316,15 @@ def test_mode_config_pr_and_checklist_fallback(tmp_path, monkeypatch):
     assert again[0]["pr"] == res[0]["pr"] and len(_prs(forge)) == 1 and len(ledger.entries()) == n
 
 
+def test_dry_run_with_missing_mode_config_file_is_a_checklist(tmp_path, monkeypatch):
+    repo = _origin(tmp_path, "cfg", src=None)  # mode_config names a file the repository does not have
+    services = {"cfg": _svc("cfg", repo, mode_config={"file": "deploy/values.yaml", "key": "env.MODE"})}
+    fleet, ledger = make_env(tmp_path, monkeypatch, services)
+    (res,) = _run(fleet, ledger, FakeForge(str(tmp_path / "forge")), [Action("cfg", "mode", "accept-both", ())],
+                  tmp_path, _never, dry_run=True)
+    assert res.get("would") == "checklist" and "error" not in res
+
+
 def test_peer_keys_pr_written_and_hash_recorded(tmp_path, monkeypatch):
     rv = _origin(tmp_path, "ver", src=None)
     services = {"sig": _svc("sig", "unused-sig"), "sig2": _svc("sig2", "unused-sig2", keys_=(ED2,)),

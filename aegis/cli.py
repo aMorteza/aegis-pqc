@@ -363,12 +363,17 @@ def keygen_show():
     from . import keystore
     found=False
     for name,fields in (("aegis.key.json",[("bundle key (ML-DSA-65)","public_key")]),
-                        ("anchor.key.json",[("anchor key ML-DSA-65","ml_pk"),("anchor key SLH-DSA","slh_pk")]),
-                        ("operator-key.json",[("operator key (ML-DSA-65)","public_key")])):
+                        ("anchor.key.json",[("anchor key ML-DSA-65","ml_pk"),("anchor key SLH-DSA","slh_pk")])):
         try: d=keystore.load(name)
         except keystore.KeyMissing: continue
         found=True
         for label,f in fields: print(f"{label} fingerprint: {keystore.fp(keystore.unb64(d[f]))}")
+    from .fleet import operator_key  # its own loader validates the record (key_id == fp(public_key), KDF, AEAD)
+    try:
+        print(f"operator key (ML-DSA-65) fingerprint: {operator_key.fingerprint()}"); found=True
+    except keystore.KeyMissing: pass
+    except operator_key.OperatorKeyError as e:
+        print(f"operator key (ML-DSA-65): {e}"); found=True
     if not found: print(f"no keys under {keystore.home()}; run `python -m aegis keygen`")
     return 0 if found else 1
 

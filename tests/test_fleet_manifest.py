@@ -205,8 +205,8 @@ def test_bad_service_id_rejected(tmp_path, bad):
 
 
 def test_good_service_id(tmp_path):
-    t = SPEC.replace("orders-api", "o.r_d-1" + "x" * 56)
-    assert len(next(iter(load(tmp_path, t).services))) >= 0
+    sid = "o.r_d-1" + "x" * 56
+    assert sid in load(tmp_path, SPEC.replace("orders-api", sid)).services
 
 
 def test_duplicates_rejected(tmp_path):

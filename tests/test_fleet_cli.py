@@ -144,7 +144,7 @@ def test_next_answers_must_be_a_directory(env, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(fc, "_forge", lambda: FakeForge(str(tmp_path / "forge")))
     capsys.readouterr()
     assert env.run("next", "--execute", "--answers", str(tmp_path / "missing")) == 2
-    assert "--answers: not a directory" in capsys.readouterr().out
+    assert "--answers: not a directory" in capsys.readouterr().err
     assert len(Ledger(str(env.fdir), load(str(env.man))).entries()) == 1
 
 
@@ -230,3 +230,17 @@ def test_status_and_plan_list_blocked_config_prs_after_violations(env, monkeypat
     assert env.run("plan", "--json") == 0
     (p,) = json.loads(capsys.readouterr().out)["blocked_pull_requests"]
     assert p["url"] == url and p["mode"] == "hybrid-only" and p["blocked_by"]
+
+
+def test_peer_keys_output_streams(env, tmp_path, capsys):
+    capsys.readouterr()
+    assert env.run("peer-keys", "ver") == 0
+    r = capsys.readouterr()
+    assert json.loads(r.out) == {} and r.err.startswith("peer_keys_sha3 ")
+    out = tmp_path / "pk.json"
+    assert env.run("peer-keys", "ver", "--out", str(out)) == 0
+    r2 = capsys.readouterr()
+    assert r2.out == "" and r2.err == r.err and json.loads(out.read_text()) == {}
+    assert env.run("peer-keys", "sig") == 2
+    r3 = capsys.readouterr()
+    assert r3.out == "" and "is not a verifier" in r3.err

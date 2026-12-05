@@ -217,16 +217,17 @@ def _peer_keys(a):
     fleet, led = _open(a)
     svc = fleet.services.get(a.verifier)
     if svc is None or "verifier" not in svc.roles:
-        _out(f"{a.verifier!r} is not a verifier in the manifest")
+        print(f"error: {a.verifier!r} is not a verifier in the manifest", file=sys.stderr)
         return 2
     st = _state(fleet, led)
     mapping = keys.peer_keys(fleet, st, a.verifier)
+    # the JSON goes to stdout (or --out); the hash line always goes to stderr, so stdout stays pipeable
     if a.out:
         sha = keys.write_peer_keys(a.out, mapping)
     else:
         sha = planner.peer_keys_sha3(fleet, st, a.verifier)
         _out(json.dumps(mapping, sort_keys=True, separators=(",", ":")))
-    print(f"peer_keys_sha3 {sha}", file=sys.stderr if not a.out else sys.stdout)
+    print(f"peer_keys_sha3 {sha}", file=sys.stderr)
     return 0
 
 
@@ -269,7 +270,7 @@ def _next(a, argv):
     if a.answers:
         from ..inference.adapters import AnswerBookPort
         if not os.path.isdir(a.answers):
-            _out(f"--answers: not a directory: {a.answers}")
+            print(f"error: --answers: not a directory: {a.answers}", file=sys.stderr)
             return 2
         port = lambda sid: AnswerBookPort(os.path.join(a.answers, sid), model=a.answers_model)
     else:

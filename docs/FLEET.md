@@ -45,7 +45,7 @@ TOML, strict: unknown keys are an error.
 | `fleet` | Fleet name |
 | `[defaults]` | `provider` (`anthropic`, `bedrock`, `vertex`, `foundry`, `openai-compat`), `model`, `region`, `project`, `base_url`, `max_repos_per_run` (default 5, integer >= 1). CLI model options override these |
 | `[[service]]` `id` | Unique; `[a-z0-9][a-z0-9._-]{0,62}` |
-| `repo` | Git URL or local path |
+| `repo` | Git URL or local path. Pull requests go through `gh`, which needs a forge-hosted repository: for a local path, `next --execute` reports a forge error instead of opening one (dry runs and `discover` work) |
 | `path` | Subdirectory of the repo (default `.`). Several services may share a repo with different paths (monorepo) |
 | `language` | Anything but `Python` makes a **manual node**: no code pull request, you confirm its modes with `--manual` |
 | `roles` | `["signer"]`, `["verifier"]` or both |
@@ -212,7 +212,8 @@ request file and the item HOLDs). `--answers-model` sets the model name recorded
 
 `aegis fleet key add <signer> <file> [--ed25519 HEX]` records a signer's exported ML-DSA-65 public key (1,952 bytes)
 with the Ed25519 key it belongs to. `aegis fleet peer-keys <verifier> [--out FILE]` generates that verifier's
-`{"<ed25519 hex>": "<ml-dsa hex>"}` file from every signer it trusts, printing the JSON to stdout and `peer_keys_sha3 <hex>` to stderr. After deploying it,
+`{"<ed25519 hex>": "<ml-dsa hex>"}` file from every signer it trusts. The JSON goes to stdout (to `FILE` with
+`--out`) and the `peer_keys_sha3 <hex>` line always goes to stderr. After deploying it,
 `aegis fleet confirm <verifier> <mode> --peer-keys <sha3>` records it. Peer keys count only when confirmed
 deployed with the *current* hash: a new edge, key or rotation makes them stale until reconfirmed.
 

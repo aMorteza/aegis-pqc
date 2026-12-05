@@ -370,7 +370,8 @@ class _Run:
         full = os.path.join(co.path, rel)
         editable = config_edit.set_key(full, svc.mode_config["key"], mode, root=co.path)
         if dry_run:
-            co.restore(rel)  # the edit was only a check
+            if editable:
+                co.restore(rel)  # the edit was only a check (set_key leaves the file untouched when it refuses)
             return {"would": "pr", "repo": svc.repo, "branch": branch} if editable else {"would": "checklist"}
         if not editable:
             return {"checklist": f"{checklist} (could not edit {svc.mode_config['key']} in {rel} safely)"}

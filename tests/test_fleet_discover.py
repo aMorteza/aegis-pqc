@@ -182,3 +182,12 @@ def test_git_failure_raises_naming_service(tmp_path):
     with pytest.raises(discover.DiscoverError, match="'v'"):
         discover.suggest(_fleet(), {"v": str(tmp_path / "missing"), "s": repo(tmp_path, "s", {"a": "x"})},
                          FleetState())
+
+
+def test_record_caps_evidence(tmp_path, monkeypatch):
+    fleet, led = make_env(tmp_path, monkeypatch, _svcs())
+    ev = [{"kind": "ed25519_key_literal", "file": "d/" * 300 + f"f{i}.txt", "line": i} for i in range(50)]
+    (e,) = discover.record(led, [{"verifier": "v", "signer": "s", "evidence": ev}], ACTOR)
+    got = e["data"]["evidence"]
+    assert len(got) == discover.EVIDENCE_MAX_ITEMS == 20
+    assert all(len(x["file"]) == discover.EVIDENCE_MAX_CHARS == 200 and x["line"] == i for i, x in enumerate(got))

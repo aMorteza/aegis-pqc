@@ -194,3 +194,54 @@ def test_cli_keygen_all_excludes_operator(home, monkeypatch):
     assert keygen_cmd(["all"]) == 0
     assert asked == []
     assert not _key_path(home).exists()
+
+
+def test_key_id_is_bound_in_the_aead_aad(home, monkeypatch):
+    _answers(monkeypatch, PASS, PASS)
+    key_id = ok.keygen()
+    rec = json.loads(_key_path(home).read_text())
+    kek = ok._derive(PASS, keystore.unb64(rec["kdf"]["salt"]))
+    nonce, sealed = keystore.unb64(rec["aead"]["nonce"]), keystore.unb64(rec["secret_key_sealed"])
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    assert AESGCM(kek).decrypt(nonce, sealed, ok._aad(key_id))
+    other_pk, _ = ok._ml().keygen()
+    other = keystore.fp(other_pk)
+    with pytest.raises(InvalidTag):
+        AESGCM(kek).decrypt(nonce, sealed, ok._aad(other))
+    # a consistent (public_key, key_id) swap passes _load, and the AAD then refuses to unseal
+    _rewrite(home, lambda r: r.update(public_key=keystore.b64(other_pk), key_id=other))
+    assert ok.fingerprint() == other
+    _answers(monkeypatch, PASS)
+    with pytest.raises(ok.OperatorKeyError, match="wrong passphrase or tampered key file"):
+        ok.sign(b"m")
+
+
+def test_tty_but_getpass_fallback_warning_is_refused(home, monkeypatch):
+    import getpass
+    import warnings
+
+    class TTY(io.StringIO):
+        def isatty(self):
+            return True
+
+    def fallback(label):
+        warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning)
+        return PASS
+    monkeypatch.setattr("sys.stdin", TTY(PASS + "\n"))
+    monkeypatch.setattr(getpass, "getpass", fallback)
+    with pytest.raises(ok.OperatorKeyError, match="interactive terminal"):
+        ok._prompt("Operator passphrase: ")
+
+
+def test_keygen_show_validates_the_operator_record(home, monkeypatch, capsys):
+    from aegis.cli import keygen_cmd
+    _answers(monkeypatch, PASS, PASS)
+    ok.keygen()
+    other_pk, _ = ok._ml().keygen()
+    _rewrite(home, lambda r: r.__setitem__("public_key", keystore.b64(other_pk)))  # key_id no longer matches
+    capsys.readouterr()
+    assert keygen_cmd(["--show"]) == 0
+    out = capsys.readouterr().out
+    assert "operator key (ML-DSA-65): wrong passphrase or tampered key file" in out
+    assert keystore.fp(other_pk) not in out

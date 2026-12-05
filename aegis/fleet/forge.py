@@ -105,8 +105,17 @@ def _git_push_branch(checkout: str, branch: str, message: str, paths: list[str],
     return sha
 
 
+def _gh_repo(repo: str) -> str:
+    """gh addresses a repository by OWNER/REPO, HOST/OWNER/REPO or URL; a local-path repo has no pull requests."""
+    if repo.startswith(("/", ".", "~", "file:")) or os.path.isdir(repo):
+        raise ForgeError(f"repo {repo!r} is a local path: pull requests need a forge-hosted repository "
+                         "(local-path repos are not supported by gh)")
+    return repo
+
+
 class GhCliForge:
     def find_pr(self, repo: str, branch: str) -> dict | None:
+        repo = _gh_repo(repo)
         validate_branch(branch)
         out = _run(["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "open",
                     "--json", "url,state,isCrossRepository,headRepositoryOwner"])
@@ -122,6 +131,7 @@ class GhCliForge:
         return _git_push_branch(checkout, branch, message, paths, expected_remote_sha)
 
     def create_pr(self, repo: str, branch: str, base: str, title: str, body: str) -> str:
+        repo = _gh_repo(repo)
         validate_branch(branch)
         if not base or base.startswith("-"):
             raise ValueError("bad base branch")

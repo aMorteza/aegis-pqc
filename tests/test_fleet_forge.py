@@ -162,3 +162,12 @@ def test_prestaged_unrelated_file_not_committed(tmp_path, repo):
     assert "ok.txt" in files and "pre.txt" not in files
     FakeForge(str(tmp_path / "f2")).push_branch(str(co), "aegis/svc-b/pqc-staged", "m", [], None)
     assert "pre.txt" not in _git("ls-tree", "-r", "--name-only", "aegis/svc-b/pqc-staged", cwd=bare)
+
+
+@pytest.mark.parametrize("repo", ["/srv/git/r.git", "./r", "../r", "~/r", "file:///srv/r.git"])
+def test_gh_forge_refuses_local_path_repos(monkeypatch, repo):
+    monkeypatch.setattr(forge_mod, "_run", lambda argv: pytest.fail("gh must not be called"))
+    with pytest.raises(ForgeError, match="local path.*not supported by gh"):
+        GhCliForge().find_pr(repo, BR)
+    with pytest.raises(ForgeError, match="local path"):
+        GhCliForge().create_pr(repo, BR, "main", "t", "b")

@@ -205,8 +205,25 @@ def suggest(fleet, checkouts, state):
     return out
 
 
+EVIDENCE_MAX_ITEMS, EVIDENCE_MAX_CHARS = 20, 200
+
+
+def _capped_evidence(evidence):
+    """At most EVIDENCE_MAX_ITEMS items, each string field cut to EVIDENCE_MAX_CHARS (a file name can be long), so a
+    repository cannot bloat the signed ledger."""
+    out = []
+    for e in list(evidence)[:EVIDENCE_MAX_ITEMS]:
+        if isinstance(e, dict):
+            out.append({str(k)[:EVIDENCE_MAX_CHARS]: v[:EVIDENCE_MAX_CHARS] if isinstance(v, str) else v
+                        for k, v in e.items()})
+        else:
+            out.append(str(e)[:EVIDENCE_MAX_CHARS])
+    return out
+
+
 def record(ledger, suggestions, actor):
-    """Append an `edge_suggested` entry per suggestion not already open; return the entries written."""
+    """Append an `edge_suggested` entry per suggestion not already open; return the entries written. Evidence is
+    capped (_capped_evidence) before it is written."""
     from .state import state_from_ledger
     st = state_from_ledger(ledger.entries(), ledger.fleet)
     written = []
@@ -215,6 +232,6 @@ def record(ledger, suggestions, actor):
         if edge in st.suggested_open or edge in st.edges or edge in st.rejected:
             continue
         written.append(ledger.append("edge_suggested", {"verifier": edge[0], "signer": edge[1],
-                                                        "evidence": s["evidence"]}, actor))
+                                                        "evidence": _capped_evidence(s["evidence"])}, actor))
         st.suggested_open.add(edge)
     return written

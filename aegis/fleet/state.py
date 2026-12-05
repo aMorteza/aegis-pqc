@@ -1,7 +1,8 @@
 """Fleet state folded from ledger entries (fleet planner design, sections 3, 5, 6 and 7). Pure: no I/O, no clock.
 
 Entry `data` shapes. Every writer must use exactly these:
-  edge_suggested / edge_confirmed / edge_rejected  {"verifier": id, "signer": id}
+  edge_suggested / edge_confirmed / edge_rejected  {"verifier": id, "signer": id}; edge_suggested also has
+                  "evidence": [{"kind", "file", "line"}, ...] (at most 20 items, strings at most 200 characters)
   key_collected   {"signer": id, "ed25519": hex, "ml_dsa": hex}
   pr_opened       {"service": id, "kind": "code" | "mode" | "peer_keys", "url": str, "branch": str, "mode"?: MODE,
                    "head_sha"?: str}  (head_sha: the branch commit pushed or found; the lease for the next re-push)
