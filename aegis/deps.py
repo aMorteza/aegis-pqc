@@ -10,7 +10,12 @@ dependencies are resolved first, with network, into a content-addressed cache:
    build backend, no ``pip install .``. Anything that would need code execution
    or would let the repository pick where packages come from (``-e``, VCS/URL/path
    requirements, ``--index-url``/``--extra-index-url``/``--find-links``, dynamic
-   ``pyproject`` dependencies) is refused with a ``ManifestError``.
+   ``pyproject`` dependencies) is refused with a ``ManifestError``, with two exceptions that need no code
+   execution: a self-reference (``.``, ``.[extra]``, ``-e .``) expands to the project's static
+   ``[project].dependencies`` plus the named extras (refused when pyproject.toml is missing, has no [project] table, or those are dynamic; ``-e`` or a path to
+   anywhere else stays refused), and a bare section header such as ``[options]`` is skipped and recorded.
+   Only ``requirements.txt`` and test-type files (``test|tests|testing|dev|ci`` in the name) are read; other
+   ``requirements-*.txt`` are listed as ``skipped_sources``, and only test-type dependency groups are installed.
 2. ``resolve(plan, runner, ...)`` installs that file into a staging directory in a
    container *with* network, where only the generated file is mounted (never the
    repository tree), wheels only (``--only-binary=:all:``, so no sdist build code
@@ -52,8 +57,11 @@ PIP_FLAGS = ("--isolated", "--no-input", "--disable-pip-version-check", "--no-ca
              "--only-binary=:all:")
 HASHED_FLAGS = ("--require-hashes", "--no-deps")  # complete lock files only
 
-# requirements files considered at the repo root (and in requirements/); docs/lint/release extras are skipped
-_REQ_SKIP = re.compile(r"(?<![a-z0-9])(docs?|lint|typing|mypy|release|publish|bench)(?![a-z0-9])", re.I)
+# requirements files considered at the repo root (and in requirements/): requirements.txt, plus files whose name carries
+# a test-type token. Everything else (-integrations, -gpu, -docs, ...) is listed in DepPlan.skipped_sources.
+_REQ_TEST_TOKENS = frozenset(("test", "tests", "testing", "dev", "ci"))
+_SELF_REF = re.compile(r"^\.(?:/)?(?:\[([A-Za-z0-9._,\s-]*)\])?$")  # ., ./, .[a,b], ./[a]
+_SECTION_HEADER = re.compile(r"^\[[^\[\]]*\]$")                     # "[options]"-style line in a requirements file
 LOCKFILES = ("uv.lock", "poetry.lock")
 _TEST_EXTRAS = ("test", "tests", "testing", "dev", "develop")
 _NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
@@ -100,6 +108,8 @@ class DepPlan:
     requirements: str         # normalized requirements text handed to pip
     constraints: str          # normalized constraints text ("" if none)
     mode: str                 # locked-hashes | pinned | unpinned-resolved
+    skipped_sources: tuple[str, ...] = ()  # requirements files that exist but are not test-type (not read)
+    skipped_lines: tuple[str, ...] = ()    # "file:line: text" lines skipped (section headers)
 
 
 @dataclass
@@ -124,6 +134,7 @@ class ResolvedDeps:
 
     def record(self) -> dict:
         return {"status": "resolved", "cached": self.cached, "mode": self.plan.mode, "sources": list(self.plan.sources),
+                "skipped_sources": list(self.plan.skipped_sources), "skipped_lines": list(self.plan.skipped_lines),
                 "manifest_sha3": self.plan.manifest_sha3, "index_url": self.index_url, "image_id": self.image_id,
                 "cache_key": self.cache_key, "resolved_sha3": self.resolved_sha3,
                 "site_tree_sha3": self.site_tree_sha3, "packages": self.packages}
@@ -201,7 +212,8 @@ def _logical_lines(text: str):
         yield buf
 
 
-def _parse_req_file(root: str, rel: str, seen: set, reqs: list, cons: list, sources: list, constraint: bool = False):
+def _parse_req_file(root: str, rel: str, seen: set, reqs: list, cons: list, sources: list, ctx: "_Ctx",
+                    constraint: bool = False):
     if rel in seen:
         return
     seen.add(rel)
@@ -220,12 +232,21 @@ def _parse_req_file(root: str, rel: str, seen: set, reqs: list, cons: list, sour
             arg = (val if eq else arg).strip()
             if opt in ("-r", "--requirement", "-c", "--constraint"):
                 inc = os.path.normpath(os.path.join(os.path.dirname(rel), arg))
-                _parse_req_file(root, inc, seen, reqs, cons, sources, constraint or opt in ("-c", "--constraint"))
+                _parse_req_file(root, inc, seen, reqs, cons, sources, ctx, constraint or opt in ("-c", "--constraint"))
+                continue
+            if opt in ("-e", "--editable") and not constraint and _SELF_REF.match(arg):
+                ctx.expand_self(arg, where, reqs, sources)
                 continue
             if opt in _SAFE_OPTS and opt != "--hash":
                 continue
             raise ManifestError(f"{where}: option '{opt}' is not allowed in a resolved manifest "
                                 "(index, link, editable and build options are set by the operator, never by the repository)")
+        if _SECTION_HEADER.match(line):
+            ctx.skipped_lines.append(f"{where}: {line[:80]}")
+            continue
+        if not constraint and _SELF_REF.match(line):
+            ctx.expand_self(line, where, reqs, sources)
+            continue
         # split requirement from per-line options (--hash=...)
         parts = re.split(r"\s+(?=--)", line)
         req, opts = parts[0], parts[1:]
@@ -237,37 +258,85 @@ def _parse_req_file(root: str, rel: str, seen: set, reqs: list, cons: list, sour
         (cons if constraint else reqs).append((req, hashes))
 
 
-def _requirement_files(root: str) -> list[str]:
-    out = []
-    for f in sorted(os.listdir(root)):
-        if f.endswith(".txt") and "requirements" in f.lower() and not _REQ_SKIP.search(f):
-            out.append(f)
+def _has_test_token(name: str) -> bool:
+    stem = name[:-4] if name.endswith(".txt") else name
+    return bool(_REQ_TEST_TOKENS & set(re.split(r"[^a-z0-9]+", stem.lower())))
+
+
+def _requirement_files(root: str) -> tuple[list[str], list[str]]:
+    """(considered, skipped) requirements files at the root and in requirements/."""
+    cand = [f for f in sorted(os.listdir(root)) if f.endswith(".txt") and "requirements" in f.lower()]
     sub = os.path.join(root, "requirements")
     if os.path.isdir(sub) and _inside(root, sub):
-        out += [f"requirements/{f}" for f in sorted(os.listdir(sub)) if f.endswith(".txt") and not _REQ_SKIP.search(f)]
-    return [p for p in out if os.path.isfile(os.path.join(root, p))]
+        cand += [f"requirements/{f}" for f in sorted(os.listdir(sub)) if f.endswith(".txt")]
+    cand = [p for p in cand if os.path.isfile(os.path.join(root, p))]
+    keep = [p for p in cand if p == "requirements.txt" or _has_test_token(os.path.basename(p))]
+    return keep, [p for p in cand if p not in keep]
 
 
-def _pyproject_reqs(root: str) -> tuple[list[str], dict | None]:
-    path = os.path.join(root, "pyproject.toml")
-    if not os.path.isfile(path):
-        return [], None
+def _load_pyproject(root: str) -> dict | None:
+    if not os.path.isfile(os.path.join(root, "pyproject.toml")):
+        return None
     try:
-        data = tomllib.loads(_read(root, "pyproject.toml").decode())
+        return tomllib.loads(_read(root, "pyproject.toml").decode())
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise ManifestError(f"pyproject.toml: not valid TOML ({e})") from None
-    proj = data.get("project") or {}
-    dyn = set(proj.get("dynamic") or ())
-    if dyn & {"dependencies", "optional-dependencies"}:
+
+
+def _refuse_dynamic(proj: dict):
+    if set(proj.get("dynamic") or ()) & {"dependencies", "optional-dependencies"}:
         raise ManifestError("pyproject.toml: dependencies are dynamic; resolving them would execute the build backend "
                             "(commit a lock file or requirements file)")
+
+
+class _Ctx:
+    """Per-plan state for requirements-file parsing: skipped lines and the once-only self-reference expansion."""
+
+    def __init__(self, data: dict | None):
+        self.data = data
+        self.skipped_lines: list[str] = []
+        self._base_done = False
+        self._extras_done: set[str] = set()
+
+    def expand_self(self, target: str, where: str, reqs: list, sources: list):
+        """`.`/`-e .[extras]` -> the project's static dependencies plus the named extras' items (pip would build it)."""
+        m = _SELF_REF.match(target)
+        if self.data is None:
+            raise ManifestError(f"{where}: self-reference '{target}' but pyproject.toml is missing")
+        proj = self.data.get("project")
+        if not isinstance(proj, dict):
+            raise ManifestError(f"{where}: self-reference '{target}' but pyproject.toml has no [project] table")
+        _refuse_dynamic(proj)
+        optional = {normalize(k): v for k, v in (proj.get("optional-dependencies") or {}).items()}
+        for e in (x.strip() for x in (m.group(1) or "").split(",")):
+            if e and normalize(e) not in optional:  # pip only warns about an unknown extra
+                self.skipped_lines.append(f"{where}: unknown extra '{e}' in self-reference")
+        # a [project] table without `dependencies` (and not dynamic) means zero runtime dependencies
+        if "pyproject.toml" not in sources:
+            sources.append("pyproject.toml")
+        todo = [] if self._base_done else list(proj.get("dependencies") or ())
+        self._base_done = True  # the base dependencies are added once; extras are added once per name
+        for e in (x.strip() for x in (m.group(1) or "").split(",")):
+            if e and normalize(e) in optional and normalize(e) not in self._extras_done:
+                self._extras_done.add(normalize(e))
+                todo += optional[normalize(e)]
+        for r in todo:
+            reqs.append((_check_requirement(r, f"{where} (pyproject.toml)"), []))
+
+
+def _pyproject_reqs(data: dict | None) -> list[str]:
+    if data is None:
+        return []
+    proj = data.get("project") or {}
+    _refuse_dynamic(proj)
     reqs = list(proj.get("dependencies") or ())
     for extra, items in (proj.get("optional-dependencies") or {}).items():
         if normalize(extra) in _TEST_EXTRAS:
             reqs += list(items)
-    groups = data.get("dependency-groups") or {}
+    groups = {normalize(k): v for k, v in (data.get("dependency-groups") or {}).items()}
 
     def expand(name, stack=()):
+        name = normalize(name)
         if name in stack:
             raise ManifestError(f"pyproject.toml: dependency group cycle at '{name}'")
         out = []
@@ -278,13 +347,14 @@ def _pyproject_reqs(root: str) -> tuple[list[str], dict | None]:
                 out.append(item)
         return out
     for g in groups:
-        reqs += expand(g)
+        if g in _TEST_EXTRAS:  # other groups (windows, docs, ...) are not needed by the tests; test groups pull in their includes
+            reqs += expand(g)
     if not reqs and (data.get("tool") or {}).get("poetry", {}).get("dependencies"):
         poetry_deps = {k for k in data["tool"]["poetry"]["dependencies"] if k.lower() != "python"}
         if poetry_deps:
             raise ManifestError("pyproject.toml: Poetry dependencies without poetry.lock cannot be resolved "
                                 "without Poetry (commit poetry.lock)")
-    return reqs, data
+    return reqs
 
 
 def _edge_markers(edges: list[tuple[str, str | None]]) -> dict[str, str | None]:
@@ -377,6 +447,8 @@ def plan_dependencies(root: str) -> DepPlan | None:
     """Read the manifests at the repository root. None when the repository declares no dependencies."""
     sources: list[str] = []
     cons_lines: list[str] = []
+    skipped: list[str] = []
+    skipped_lines: list[str] = []
     if os.path.isfile(os.path.join(root, "uv.lock")):
         sources, lines, mode = ["uv.lock"], _from_uv_lock(root), "locked-hashes"
     elif os.path.isfile(os.path.join(root, "poetry.lock")):
@@ -385,12 +457,20 @@ def plan_dependencies(root: str) -> DepPlan | None:
         reqs: list = []
         cons: list = []
         seen: set = set()
-        for rel in _requirement_files(root):
-            _parse_req_file(root, rel, seen, reqs, cons, sources)
-        py, data = _pyproject_reqs(root)
+        data = _load_pyproject(root)
+        ctx = _Ctx(data)
+        keep, skip = _requirement_files(root)
+        for rel in keep:
+            _parse_req_file(root, rel, seen, reqs, cons, sources, ctx)
+        skipped = [p for p in skip if p not in sources]  # a skipped file pulled in with -r is read, so not skipped
+        skipped_lines = ctx.skipped_lines
+        py = _pyproject_reqs(data)
         if data is not None and py:
-            sources.append("pyproject.toml")
+            if "pyproject.toml" not in sources:
+                sources.append("pyproject.toml")
             reqs += [(_check_requirement(r, "pyproject.toml"), []) for r in py]
+        reqs = list(dict.fromkeys((r, tuple(h)) for r, h in reqs))  # each requirement once
+        reqs = [(r, list(h)) for r, h in reqs]
         if not reqs:
             return None
         hashed = [bool(h) for _, h in reqs]
@@ -409,7 +489,8 @@ def plan_dependencies(root: str) -> DepPlan | None:
     if not lines:
         return None
     digest = _sha3(canonical_json(sorted([s, _sha3(_read(root, s))] for s in sources)))
-    return DepPlan(tuple(sources), digest, "\n".join(lines) + "\n", "\n".join(cons_lines) + ("\n" if cons_lines else ""), mode)
+    return DepPlan(tuple(sources), digest, "\n".join(lines) + "\n", "\n".join(cons_lines) + ("\n" if cons_lines else ""), mode,
+                   tuple(skipped), tuple(skipped_lines))
 
 
 # --------------------------------------------------------------------------- phase (a)

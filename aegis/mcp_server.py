@@ -338,8 +338,10 @@ class AegisTools:
             res["detail"] = "the repository's existing tests fail (or none exist) before any change"
         return res
 
-    def verify(self, record: str, trusted: list) -> dict:
+    def verify(self, record: str, trusted: list, max_baseline_failures: int = 0) -> dict:
         from .signing import verify_bundle
+        if type(max_baseline_failures) is not int or max_baseline_failures < 0:
+            return {"ok": False, "detail": "max_baseline_failures must be a non-negative integer"}
         p = self.ws.resolve(record)
         if not trusted:
             return {"ok": False, "detail": "pin at least one signer fingerprint (trusted=[...]); embedded keys are "
@@ -351,7 +353,7 @@ class AegisTools:
             return {"ok": False, "detail": f"cannot read record: {type(e).__name__}"}
         b = data.get("bundle", data) if isinstance(data, dict) else {}
         b = b if isinstance(b, dict) else {}
-        ok, msg = verify_bundle(b, [str(t) for t in trusted])
+        ok, msg = verify_bundle(b, [str(t) for t in trusted], max_baseline_failures)
         checks = {"signature_and_pinned_signer": ok}
         if isinstance(data, dict) and isinstance(data.get("inventory"), dict) and isinstance(data.get("plan"), dict):
             # Recompute what the signature covers by hash from the evidence in the run record.
@@ -362,16 +364,17 @@ class AegisTools:
             try:
                 checks["inventory_hash_matches"] = hashlib.sha3_256(canonical_json(inv)).hexdigest() == b.get("inventory_hash")
                 checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
-                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2", "1.3") else ())
+                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2", "1.3", "1.4") else ())
                 checks["merkle_root_matches"] = merkle_root(leaves) == b.get("merkle_root")
             except (KeyError, TypeError, ValueError):
                 checks["record_well_formed"] = False
         ok = all(v is True for v in checks.values())
         return {"ok": ok, "checks": checks, "detail": msg, "verdict": b.get("verdict"),
                 "bundle_version": b.get("bundle_version"),
-                "note": "signature, pinned signer, and inventory/plan/Merkle hashes recomputed from the record. Eligibility and "
-                        "relying-party policy flags are checked by the standalone tools/aegis-verify.py (attached to "
-                        "each release)."}
+                "note": "signature, pinned signer, and inventory/plan/Merkle hashes recomputed from the record; a format "
+                        "1.4 bundle also needs max_baseline_failures >= its tolerated baseline failures. Eligibility and "
+                        "the other relying-party policy flags are checked by the standalone tools/aegis-verify.py "
+                        "(attached to each release)."}
 
     def explain_hold(self, verdict: str) -> dict:
         v = (verdict or "").lower()
@@ -619,11 +622,13 @@ def build_server(tools: AegisTools):
 
     @srv.tool()
     @guarded
-    def aegis_verify(record: str, trusted: list[str]) -> dict:
+    def aegis_verify(record: str, trusted: list[str], max_baseline_failures: int = 0) -> dict:
         """Verify a signed run record or bundle against pinned signer fingerprints (required): the ML-DSA-65
         signature, the pinned signer, and (for a run record) the inventory, plan and Merkle hashes recomputed from its
-        evidence. Eligibility and policy flags: use the standalone tools/aegis-verify.py."""
-        return tools.verify(record, trusted)
+        evidence. max_baseline_failures (default 0): a format 1.4 bundle, which signs tests that already failed
+        before the patch, verifies only when this is at least their count. Eligibility and other policy flags: use
+        the standalone tools/aegis-verify.py."""
+        return tools.verify(record, trusted, max_baseline_failures)
 
     @srv.tool()
     @guarded

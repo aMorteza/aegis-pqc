@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 
 from .. import attest
+from . import test_outcome
 from .. import deps as depres
 from .. import rollout_helper
 from .. import scope as scopes
@@ -78,6 +80,7 @@ class ItemRun:
     state: str = "PLANNED"
     attempts: int = 0
     verdict: str = ""
+    baseline_tolerated: int = 0  # known pre-existing test failures tolerated for this item (bundle 1.4)
     transitions: list = field(default_factory=list)
     inference: list = field(default_factory=list)
     applied_diff: str = ""
@@ -114,7 +117,7 @@ def test_command(tree: str, backend: str) -> list[str] | None:
     for dirpath, dirnames, files in os.walk(tree):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "target", "venv")]
         if any(f.startswith("test_") and f.endswith(".py") or f.endswith("_test.py") for f in files):
-            return [py, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+            return [py, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE", "--continue-on-collection-errors"]
     return None
 
 
@@ -155,7 +158,7 @@ class Orchestrator:
                  scope: scopes.Scope | None = None, scope_override: str | None = None,
                  deps_max_resolve_bytes: int = depres.DEFAULT_RESOLVE_MAX_BYTES,
                  deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=(),
-                 rule_first: bool = False, rollout: str | None = None):
+                 rule_first: bool = False, rollout: str | None = None, max_baseline_failures: int = 0):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
         scope: pilot allow-list (default: aegis/scope/pilot-v3.json). rollout: "staged" or "cutover" for Python Ed25519
@@ -163,7 +166,14 @@ class Orchestrator:
         out-of-scope items proceed (never failed policy preconditions); it is logged and signed.
         rule_first: try the matching deterministic template patch before the model (aegis/remediate/rule_first.py).
         Off by default here so qualification and recorded answer books keep their call order; `aegis remediate`
-        turns it on unless --no-rule-first."""
+        turns it on unless --no-rule-first.
+        max_baseline_failures: tolerate up to this many tests that already fail before any change (pytest only, at
+        least one test passing). They are then ignored by every later judgment and signed into each bundle (format
+        1.4); 0 (default) holds on any baseline failure."""
+        if type(max_baseline_failures) is not int or max_baseline_failures < 0:
+            raise ValueError("max_baseline_failures must be a non-negative integer")
+        self.max_baseline_failures = max_baseline_failures
+        self.known: frozenset[str] = frozenset()
         if scope_override is not None and not scope_override.strip():
             raise ValueError("a scope override needs a non-empty reason")
         self.scope = scope or scopes.load()
@@ -186,12 +196,62 @@ class Orchestrator:
         """"staged" or "cutover" for one work item: only Python Ed25519 signature items can be staged."""
         return self.scope.strategy(w.policy.id, w.language, self.rollout)
 
+    @staticmethod
+    def _judge(result: SandboxResult, known: frozenset[str], unparsable: bool = False) -> bool:
+        """The one pass/fail decision for a test run. Without known failures it is exactly `result.passed`. With
+        them, a pytest run that exits 1 also passes when its JUnit report (test_outcome.structured) lists failures,
+        all of them known. When that report cannot be trusted the answer is `unparsable`: False (not acceptable) for
+        the patched tree and the new tests; True (the suite "passed", so the mutant survived) for mutants."""
+        if result.passed or not known or result.timed_out or result.returncode != 1:
+            return result.passed
+        s = test_outcome.structured(result)
+        if s is None or not s.failing:
+            return unparsable
+        return s.failing <= known
+
+    def _detects(self, result: SandboxResult, known: frozenset[str], new_paths) -> bool:
+        """Whether the new tests detect the missing migration on the unpatched tree. Without known failures, any
+        failing run detects (as before). With them, the JUnit report must show a failure outside the known set from
+        a new test file; an unparsable report detects nothing."""
+        if not known:
+            return not self._judge(result, known)
+        s = test_outcome.structured(result) if result.returncode == 1 and not result.timed_out else None
+        if s is None:
+            return False
+        paths = [os.path.normpath(p).replace(os.sep, "/") for p in new_paths]
+        return any(i == p or i.startswith(p + "::") for i in s.failing - known for p in paths)
+
+    def _accept_baseline(self, baseline: SandboxResult, outcome: test_outcome.TestOutcome,
+                         is_pytest: bool) -> tuple[frozenset[str], str]:
+        """(known failures to tolerate, HOLD reason when none can be). Called only for a failing baseline. The
+        decision reads the JUnit report; stdout (`outcome`) only words the default reason."""
+        reason = f"existing tests fail before any change ({outcome.summary()})"
+        cap = self.max_baseline_failures
+        if cap == 0 or not is_pytest or baseline.timed_out or baseline.returncode not in (0, 1):
+            return frozenset(), reason
+        s = test_outcome.structured(baseline)
+        if s is None or not s.failing:
+            return frozenset(), reason
+        if s.passed < 1:
+            return frozenset(), "existing tests fail before any change (no test passed)"
+        if len(s.failing) > cap:
+            return frozenset(), (f"existing tests fail before any change ({len(s.failing)} failing, more than "
+                                 f"--max-baseline-failures {cap})")
+        return s.failing, ""
+
     # -- sandbox wrapper: refuse unisolated results unless the operator opted in
     def _run_tests(self, tree: str, cmd: list[str]) -> SandboxResult:
-        r = self.sandbox.run(tree, cmd, deps=self.deps)
+        """pytest runs also write a JUnit XML report to a per-run random file at the tree root, read and removed
+        right after the run (test_outcome.PytestRun.junit)."""
+        junit = (f"{test_outcome.JUNIT_PREFIX}{secrets.token_hex(8)}.xml"
+                 if "pytest" in cmd and self.max_baseline_failures > 0 else None)  # cap 0: nothing reads it
+        try:
+            r = self.sandbox.run(tree, cmd + test_outcome.junit_args(junit) if junit else cmd, deps=self.deps)
+        finally:
+            xml = test_outcome.take_junit(tree, junit) if junit else None
         if not r.isolated and not self.allow_unsandboxed:
             raise PermissionError("test run was not isolated; pass allow_unsandboxed=True to accept")
-        return r
+        return test_outcome.with_junit(r, xml) if junit else r
 
     def _resolve_deps(self, repo: str) -> tuple[dict, str | None]:
         """Phase (a). Reads manifests from the ORIGINAL repository (never a patched tree, and before the copy
@@ -262,13 +322,20 @@ class Orchestrator:
         baseline = None if cmd is None or dep_hold else self._run_tests(tree, cmd)
         record["test_command"] = cmd
         record["baseline_tests_pass"] = bool(baseline and baseline.passed)
-        if cmd is None or dep_hold or not baseline.passed:
-            reason = ("no existing tests found" if cmd is None else dep_hold if dep_hold
-                      else "existing tests fail before any change")
+        self.known = frozenset()
+        reason = "no existing tests found" if cmd is None else dep_hold
+        if baseline is not None:
+            outcome = test_outcome.parse(baseline, "pytest" in cmd)
+            record["baseline"] = test_outcome.baseline_record(outcome, baseline)
+            if not baseline.passed:
+                self.known, reason = self._accept_baseline(baseline, outcome, "pytest" in cmd)
+            record["baseline"]["known_failures_tolerated"] = bool(self.known)
+        if reason:
             for it in live:
                 it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
         else:
             for it in live:
+                it.baseline_tolerated = len(self.known)
                 self._run_item(tree, works[it.id], it, cmd, inv)
 
         if self.deps is not None:
@@ -338,7 +405,7 @@ class Orchestrator:
         if self.deps is not None:
             subject["dependencies"] = self.deps.subject()
         b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject, eligibility=eligibility,
-                          rollout=it.rollout)
+                          rollout=it.rollout, baseline_failures=attest.baseline_failures(self.known))
         it.bundle = b
         it.verdict = b["verdict"]
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
@@ -406,6 +473,8 @@ class Orchestrator:
                    f"{len(gate['equivalent_mutants'])} marked equivalent. New tests: {', '.join(gate['new_tests'])}.")
         inferred, hold = call_or_hold(self.port.describe_change, PRRequest(w.id, diff + tests_diff, summary))
         section = rollout_record.pr_section(it.rollout)  # generated by Aegis, appended after the model's text
+        if self.known:
+            section += "\n" + tolerated_note(len(self.known)) + "\n"
         if hold:
             it.pr = {"error": hold, "summary": section, "rollout_section": section}
             return
@@ -493,7 +562,7 @@ class Orchestrator:
             if hold:
                 return None, None, hold
             r = self._run_tests(scratch, cmd)
-            if not r.passed:
+            if not self._judge(r, self.known):
                 feedback = "Existing tests failed after applying your patch:\n" + _tail(r)
                 it.to("RETRY", "tests failed"); return None, feedback, None
             it.to("TESTS_PASS")
@@ -599,12 +668,13 @@ class Orchestrator:
                 for root in (scratch, unpatched):
                     _write_files(root, tp["files"])
                 r = self._run_tests(scratch, cmd)
-                if not r.passed:
+                if not self._judge(r, self.known):
                     feedback = "Your new tests fail on the migrated code:\n" + _tail(r)
                     it.to("RETRY", "new tests fail on migrated code"); continue
-                if self._run_tests(unpatched, cmd).passed:
+                if not self._detects(self._run_tests(unpatched, cmd), self.known, [f["path"] for f in tp["files"]]):
                     feedback = ("Your new tests also pass on the original classical code, so they do not detect "
-                                "the migration. They must fail when the PQC component is absent.")
+                                "the migration. They must fail when the PQC component is absent."
+                                + (" (Tests that already failed before any change are ignored.)" if self.known else ""))
                     it.to("RETRY", "new tests pass on unpatched code"); continue
                 it.to("DIFF_TESTS_PASS")
                 survivors, equivalent, stillborn = [], [], []
@@ -614,7 +684,7 @@ class Orchestrator:
                     with open(os.path.join(mt, m.path), "w", encoding="utf-8") as fh:
                         fh.write(m.source)
                     mr = self._run_tests(mt, cmd)
-                    if mr.passed:
+                    if self._judge(mr, self.known, unparsable=True):
                         (equivalent if m.fingerprint in self.equivalent else survivors).append(m)
                     elif _build_failed(mr, cmd):
                         stillborn.append(m)
@@ -700,6 +770,11 @@ def _import_line(tree: str, helper_rel: str) -> str:
     if os.path.isfile(os.path.join(tree, os.path.dirname(helper_rel), "__init__.py")):
         return f"from . import {name} as rollout"
     return f"import {name} as rollout"
+
+
+def tolerated_note(k: int) -> str:
+    return (f"tolerated {k} test(s) already failing before the patch (bundle format 1.4; "
+            f"verifiers need --max-baseline-failures {k})")
 
 
 def tree_sha3(root: str) -> str:

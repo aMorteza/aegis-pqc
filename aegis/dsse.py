@@ -65,12 +65,15 @@ def envelope(run: dict) -> dict:
             "signatures": [{"keyid": fingerprint(pk), "sig": base64.b64encode(sig).decode()}]}
 
 
-def verify(env: dict, trusted) -> tuple[bool, dict]:
-    """Envelope signature (pinned), statement shape, and the inner Aegis bundle signature."""
+def verify(env: dict, trusted, max_baseline_failures: int = 0) -> tuple[bool, dict]:
+    """Envelope signature (pinned), statement shape, and the inner Aegis bundle signature. The inner bundle is
+    judged by signing.verify_bundle, so a format 1.4 bundle needs max_baseline_failures >= its tolerated count."""
     from pqcrypto.sign import ml_dsa_65
 
     from .signing import verify_bundle
     trusted = {t.lower() for t in trusted}
+    from .attest import baseline_failures_rejection
+    baseline_failures_rejection(None, max_baseline_failures)  # a bad allowance is a usage error, not a failed check
     checks = {"payload_type": env.get("payloadType") == PAYLOAD_TYPE}
     try:
         payload = base64.b64decode(env["payload"], validate=True)
@@ -89,7 +92,9 @@ def verify(env: dict, trusted) -> tuple[bool, dict]:
             except Exception:
                 continue
         checks["envelope_signature"] = ok_sig
-        checks["inner_bundle"] = verify_bundle(b, list(trusted))[0]
+        checks["inner_bundle"], why = verify_bundle(b, list(trusted), max_baseline_failures)
+        if not checks["inner_bundle"]:
+            checks["inner_bundle_reason"] = why
         checks["subject_matches_bundle"] = st["subject"] == statement(b)["subject"]
     except Exception as e:
         checks["decode"] = f"failed: {type(e).__name__}"

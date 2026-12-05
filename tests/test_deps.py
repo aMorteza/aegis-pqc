@@ -148,7 +148,8 @@ def test_requirements_modes_includes_and_skips(tmp_path):
     write(tmp_path, "requirements-dev.txt", "pytest>=8\n-c constraints.txt\n")
     write(tmp_path, "constraints.txt", "pluggy<2\n")
     plan = D.plan_dependencies(str(tmp_path))
-    assert plan.mode == "unpinned-resolved" and "sphinx" not in plan.requirements and "gunicorn" in plan.requirements
+    assert plan.mode == "unpinned-resolved" and "sphinx" not in plan.requirements and "gunicorn" not in plan.requirements
+    assert plan.skipped_sources == ("requirements-docker.txt", "requirements-docs.txt")
     assert "idna==3.10 ; python_version >= '3.8'" in plan.requirements and "pytest>=8" in plan.requirements
     assert plan.constraints == "pluggy<2\n" and "-c" in D.pip_argv(plan, D.DEFAULT_INDEX)
     assert set(plan.sources) >= {"requirements.txt", "requirements/base.txt", "requirements-dev.txt", "constraints.txt"}
@@ -157,7 +158,8 @@ def test_requirements_modes_includes_and_skips(tmp_path):
 
 
 @pytest.mark.parametrize("line,expect", [
-    ("-e .", "not allowed"),
+    ("-e ../lib", "not allowed"),
+    ("-e git+https://github.com/x/y.git#egg=y", "not allowed"),
     ("--extra-index-url https://evil.example/simple", "not allowed"),
     ("--index-url=https://evil.example/simple", "not allowed"),
     ("-i https://evil.example/simple", "not allowed"),
@@ -204,6 +206,156 @@ def test_dynamic_pyproject_deps_refused(tmp_path):
     write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndynamic = ["dependencies"]\n')
     with pytest.raises(D.ManifestError, match="dynamic"):
         D.plan_dependencies(str(tmp_path))
+
+
+def test_integrations_requirements_file_skipped(tmp_path):
+    write(tmp_path, "requirements.txt", "requests>=2\n")
+    write(tmp_path, "requirements-integrations.txt", ".[ai]\npywin32\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert plan.sources == ("requirements.txt",) and "pywin32" not in plan.requirements
+    assert plan.skipped_sources == ("requirements-integrations.txt",)
+
+
+def test_editable_self_reference_expands(tmp_path):
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndependencies = ["cryptography>=40"]\n')
+    write(tmp_path, "requirements-dev.txt", "-e .\npytest\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert {"cryptography>=40", "pytest"} <= set(plan.requirements.splitlines())
+    assert set(plan.sources) == {"requirements-dev.txt", "pyproject.toml"}
+
+
+@pytest.mark.parametrize("ref", [".", "./", "-e ./", "--editable ."])
+def test_self_reference_forms_and_once_only(tmp_path, ref):
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndependencies = ["attrs>=23"]\n')
+    write(tmp_path, "requirements.txt", f"{ref}\n-r requirements-test.txt\n")
+    write(tmp_path, "requirements-test.txt", ".\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert plan.requirements.splitlines().count("attrs>=23") == 1
+
+
+def test_self_reference_with_extras_expands(tmp_path):
+    write(tmp_path, "pyproject.toml", """
+[project]
+name = "x"
+dependencies = ["attrs>=23"]
+[project.optional-dependencies]
+ai = ["openai>=1"]
+gpu = ["torch"]
+""")
+    write(tmp_path, "requirements.txt", ".[ai]\n")
+    reqs = D.plan_dependencies(str(tmp_path)).requirements.splitlines()
+    assert "attrs>=23" in reqs and "openai>=1" in reqs and "torch" not in reqs
+    write(tmp_path, "requirements.txt", "-e .[ai]\n")
+    assert "openai>=1" in D.plan_dependencies(str(tmp_path)).requirements.splitlines()
+
+
+def test_self_references_in_different_files_keep_every_extra(tmp_path):
+    write(tmp_path, "pyproject.toml", """
+[project]
+name = "x"
+dependencies = ["attrs>=23"]
+[project.optional-dependencies]
+a = ["aa"]
+b = ["bb"]
+""")
+    write(tmp_path, "requirements.txt", "-e .[a]\n")
+    write(tmp_path, "requirements-dev.txt", "-e .[b]\n")
+    reqs = D.plan_dependencies(str(tmp_path)).requirements.splitlines()
+    assert sorted(reqs) == ["aa", "attrs>=23", "bb"]
+    write(tmp_path, "requirements.txt", ".[a]\n.\n.[a,b]\n")  # plain `.` after extras, repeated extras
+    assert sorted(D.plan_dependencies(str(tmp_path)).requirements.splitlines()) == ["aa", "attrs>=23", "bb"]
+
+
+def test_self_reference_dynamic_deps_refused(tmp_path):
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndynamic = ["dependencies"]\n')
+    write(tmp_path, "requirements.txt", "-e .\n")
+    with pytest.raises(D.ManifestError, match="dynamic"):
+        D.plan_dependencies(str(tmp_path))
+
+
+def test_self_reference_without_pyproject_or_project_table_refused(tmp_path):
+    write(tmp_path, "requirements.txt", ".[ai]\n")
+    with pytest.raises(D.ManifestError, match=r"requirements.txt:1: self-reference '\.\[ai\]' but pyproject.toml is missing"):
+        D.plan_dependencies(str(tmp_path))
+    write(tmp_path, "pyproject.toml", '[tool.x]\na = 1\n')
+    with pytest.raises(D.ManifestError, match=r"but pyproject.toml has no \[project\] table"):
+        D.plan_dependencies(str(tmp_path))
+
+
+def test_self_reference_project_without_dependencies_key(tmp_path):
+    # securesystemslib shape: only optional-dependencies, dynamic version -> zero runtime dependencies
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndynamic = ["version"]\n'
+          '[project.optional-dependencies]\ncrypto = ["cryptography>=48"]\n')
+    write(tmp_path, "requirements-dev.txt", "pytest\n.\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert plan.requirements.splitlines() == ["pytest"]
+    write(tmp_path, "requirements-dev.txt", "-e .[crypto]\n")
+    assert D.plan_dependencies(str(tmp_path)).requirements.splitlines() == ["cryptography>=48"]
+
+
+def test_self_reference_unknown_extra_ignored_and_recorded(tmp_path):
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndependencies = ["attrs"]\n')
+    write(tmp_path, "requirements.txt", ".[nope]\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert "attrs" in plan.requirements
+    assert plan.skipped_lines == ("requirements.txt:1: unknown extra 'nope' in self-reference",)
+
+
+def test_editable_other_path_still_refused(tmp_path):
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndependencies = ["attrs"]\n')
+    write(tmp_path, "requirements.txt", "-e ../lib\n")
+    with pytest.raises(D.ManifestError, match="option '-e' is not allowed"):
+        D.plan_dependencies(str(tmp_path))
+    write(tmp_path, "requirements.txt", "./lib\n")
+    with pytest.raises(D.ManifestError, match="local path"):
+        D.plan_dependencies(str(tmp_path))
+
+
+def test_only_test_dependency_groups_included(tmp_path):
+    write(tmp_path, "pyproject.toml", """
+[project]
+name = "x"
+dependencies = ["attrs"]
+[dependency-groups]
+dev = ["pytest", {include-group = "lint"}]
+lint = ["ruff"]
+windows = ["pywin32"]
+docs = ["sphinx"]
+""")
+    reqs = D.plan_dependencies(str(tmp_path)).requirements.splitlines()
+    assert {"attrs", "pytest", "ruff"} <= set(reqs) and "pywin32" not in reqs and "sphinx" not in reqs
+
+
+def test_section_header_line_skipped(tmp_path):
+    write(tmp_path, "requirements.txt", "attrs>=23\n[options.extras_require]\n[options]\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert plan.requirements == "attrs>=23\n"
+    assert plan.skipped_lines == ("requirements.txt:2: [options.extras_require]", "requirements.txt:3: [options]")
+    write(tmp_path, "requirements.txt", "[options]\n--index-url https://evil.example/simple\n")
+    with pytest.raises(D.ManifestError, match="not allowed"):
+        D.plan_dependencies(str(tmp_path))
+
+
+def test_requirements_dir_files_filtered(tmp_path):
+    write(tmp_path, "requirements/test.txt", "pytest\n")
+    write(tmp_path, "requirements/dev.txt", "black\n")
+    write(tmp_path, "requirements/base.txt", "idna\n")
+    write(tmp_path, "requirements/docs.txt", "sphinx\n")
+    write(tmp_path, "requirements-gpu.txt", "torch\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert set(plan.sources) == {"requirements/test.txt", "requirements/dev.txt"}
+    assert set(plan.skipped_sources) == {"requirements/base.txt", "requirements/docs.txt", "requirements-gpu.txt"}
+    write(tmp_path, "requirements/test.txt", "-r base.txt\n")  # an included file is read, hence not skipped
+    plan = D.plan_dependencies(str(tmp_path))
+    assert "idna" in plan.requirements and "requirements/base.txt" not in plan.skipped_sources
+
+
+def test_record_carries_skipped_sources_and_lines(tmp_path):
+    write(tmp_path, "requirements.txt", "attrs\n[options]\n")
+    write(tmp_path, "requirements-gpu.txt", "torch\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    rec = D.ResolvedDeps(plan, "", [], "", "", "k", "i", "img").record()
+    assert rec["skipped_sources"] == ["requirements-gpu.txt"] and rec["skipped_lines"] == ["requirements.txt:2: [options]"]
 
 
 UV_LOCK = """

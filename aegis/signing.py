@@ -4,7 +4,7 @@ Verification always requires a pinned signer fingerprint: the public key
 embedded in a bundle is used only after its fingerprint matches a trusted one."""
 import os
 from . import keystore
-from .attest import fingerprint, signing_message
+from .attest import baseline_failures_rejection, fingerprint, signing_message
 
 KEY_FILE = "aegis.key.json"
 
@@ -43,8 +43,10 @@ def trusted_from_env():
     return [t.strip().lower() for t in os.environ.get("AEGIS_TRUSTED_KEYS", "").split(",") if t.strip()]
 
 
-def verify_bundle(bundle, trusted=None):
-    """Return (ok, message). trusted: list of signer fingerprints (hex)."""
+def verify_bundle(bundle, trusted=None, max_baseline_failures: int = 0):
+    """Return (ok, message). trusted: list of signer fingerprints (hex). max_baseline_failures: the relying party's
+    allowance for a format 1.4 bundle's tolerated baseline failures (see attest.baseline_failures_rejection)."""
+    baseline_failures_rejection(None, max_baseline_failures)  # validates the allowance before anything is read
     trusted = [t.lower() for t in (trusted if trusted is not None else trusted_from_env())]
     s = bundle.get("signature") or {}
     if s.get("status") != "SIGNED":
@@ -58,6 +60,9 @@ def verify_bundle(bundle, trusted=None):
             return False, f"signer {fp[:16]}... is not a trusted key"
         body = {k: v for k, v in bundle.items() if k != "signature"}
         _ml().verify(pk, signing_message(body), keystore.unb64(s["signature_b64"]))
-        return True, f"ML-DSA-65 signature valid over full bundle; signer {fp[:16]}... (pinned)"
     except Exception as e:
         return False, f"verification failed: {type(e).__name__}"
+    why = baseline_failures_rejection(bundle, max_baseline_failures)
+    if why:
+        return False, why
+    return True, f"ML-DSA-65 signature valid over full bundle; signer {fp[:16]}... (pinned)"

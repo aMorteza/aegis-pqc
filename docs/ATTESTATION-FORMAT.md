@@ -8,7 +8,7 @@ anyone can write an independent verifier. The reference verifier is
 [`tools/aegis-verify.py`](../tools/aegis-verify.py): a single file that needs only `pqcrypto`. The exact command, the
 pinned-key flow and known-good / known-bad bundles are in [`examples/verify/`](../examples/verify/README.md).
 
-Status: **bundle formats 1.0, 1.1, 1.2 and 1.3 (proposed)**, **anchor format 2**. Pre-1.0: the format may change between minor releases.
+Status: **bundle formats 1.0, 1.1, 1.2, 1.3 and 1.4 (proposed)**, **anchor format 2**. Pre-1.0: the format may change between minor releases.
 
 ## Bundle (format 1.0)
 
@@ -178,6 +178,43 @@ rollout = {strategy: "staged", setting: "AEGIS_PQC_SIGNATURE_MODE",
   (`protection_at_default: "none"`).
 - The verifier treats 1.3 like 1.2 (inference, eligibility and scope checks) and additionally signs over `rollout`.
 - The Rust verifier (aegis-attest) rejects 1.3 until a follow-up adds it.
+
+## Bundle format 1.4 (tolerated baseline failures; proposed)
+
+Format 1.4 is format 1.3 plus one signed body field, `baseline_failures`. It is emitted only when the operator ran
+`aegis remediate` (or `qualify`) with `--max-baseline-failures N` (N > 0) and the repository's tests already failed
+before any change. Every other bundle keeps its version; with the default N = 0 a failing baseline HOLDs as before.
+
+```
+baseline_failures = {"count": k,                     # 0 < k <= N
+                     "tests": [sorted pytest node ids],
+                     "sha3": SHA3-256(canonical_json(tests))}
+```
+
+- Every tolerance decision reads pytest's own JUnit XML report (`--junitxml` to a per-run random file at the tree
+  root, `junit_family=xunit1` so each test case carries its file and maps back to the exact node id, spaces
+  included), never the console output a test can print into. The file is read and removed right after the run and is
+  never part of a patch or a tree hash. The report is unparsable, and nothing is tolerated, when it is missing,
+  invalid, has a DOCTYPE, has a test case whose id cannot be mapped, has a duplicate test case (pytest writes one
+  when a test also errors in teardown), or when its failure, error and pass counts disagree with its own totals or
+  with pytest's summary line.
+- Tolerated only for pytest, only when the baseline exits 1 without timing out, at least one test passed and the
+  report is parsable; the console output only words the HOLD reason.
+- The listed tests are then ignored by every judgment in the run: the patched tree and the new tests may fail
+  exactly those tests and no others (an unparsable run is not acceptable); the new tests must fail on the unpatched
+  tree with at least one reported failure from the new test files themselves; a mutant is killed only when the
+  report shows a failure outside the list (a mutant run exiting 1 with an unparsable report counts as surviving).
+  Timeouts and other exit codes are judged as without tolerance.
+- Only the ids are signed. Test output, and the run record's `baseline` entry, are never part of the bundle.
+- The verifier treats 1.4 like 1.3, checks the field is well formed (`baseline_failures_well_formed`: version 1.4,
+  sorted unique strings, `count == len(tests) > 0`, hash matches), and fails `policy_baseline_failures` when `count`
+  exceeds `--max-baseline-failures` (default 0). A 1.4 bundle therefore verifies only when the relying party opts
+  in. A `baseline_failures` field is judged whatever the version string says, and is malformed under any version
+  other than 1.4; a bundle without one counts as 0.
+- Every Aegis verifier path applies the same rule through one function (`aegis.attest.baseline_failures_rejection`):
+  `aegis verify-bundle` and `aegis verify-dsse` take `--max-baseline-failures N`, the MCP `aegis_verify` tool takes
+  `max_baseline_failures`, all defaulting to 0.
+- The Rust verifier (aegis-attest) rejects 1.4 as an unknown version until a follow-up adds it.
 
 ## Re-anchor record (format 2)
 
@@ -444,9 +481,10 @@ verifier evaluates these over **signed** fields only, after the signature and pi
 | `--min-mutants N` | judged mutants (`total_mutants - len(equivalent_mutants)`) `>= N` | `mutation_gate` |
 | `--max-equivalent N` | human-marked equivalent mutants `<= N` | `mutation_gate.equivalent_mutants` |
 | `--base-commit SHA` | `subject.base.git_commit` starts with SHA (at least 7 hex characters) | `subject` (1.1+) |
+| `--max-baseline-failures N` | `baseline_failures.count <= N`; default 0, always checked on 1.4; older bundles count as 0 | `baseline_failures` (1.4) |
 
 Flag values are validated before any record is read; a malformed value is a usage error (exit 2):
-`--min-mutation-score` outside 0..1, a negative `--min-mutants` or `--max-equivalent`, a `--base-commit` that is not
+`--min-mutation-score` outside 0..1, a negative `--min-mutants`, `--max-equivalent` or `--max-baseline-failures`, a `--base-commit` that is not
 7-64 hex characters, a `--require-scope` that is not 64 hex characters, or an `--anchored-not-after` without a
 timezone. A malformed record (not JSON, or a field of the wrong type, such as a non-object `eligibility` or
 `subject`) fails verification (exit 1) and never raises.

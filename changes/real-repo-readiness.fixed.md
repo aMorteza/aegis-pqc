@@ -1,0 +1,4 @@
+- The dependency planner resolves common real-world manifests:
+  - it expands the project's own self-reference (`.`, `.[extras]`, `-e .`) into its static dependencies;
+  - it reads only `requirements.txt` and test, dev or ci requirement files and dependency groups (others are recorded as skipped), so it no longer pulls in Windows-only or integration extras;
+  - it skips section-header lines instead of refusing the manifest.

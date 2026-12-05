@@ -1,0 +1,3 @@
+- `aegis remediate --max-baseline-failures N` (default 0): opt-in tolerance of pytest tests that already fail before the patch, judged from pytest's JUnit XML. The failing test IDs are signed into the bundle as format 1.4, and every verifier (`tools/aegis-verify.py`, `aegis verify-bundle`, `aegis verify-dsse`, MCP `aegis_verify`) rejects such a bundle unless the relying party passes `--max-baseline-failures` with at least that count.
+- The run record explains a failing baseline: failing test IDs, collection errors, pass count and a scrubbed output tail, and the HOLD reason names up to three failing tests.
+- `git` in the Python sandbox image.
