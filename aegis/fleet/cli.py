@@ -3,10 +3,11 @@
 Exit codes: 0 ok, 1 other error, 2 usage or manifest error, 3 ledger verification failure, 4 operator or writer key
 error (no TTY, wrong passphrase, key missing), 5 forge conflict or error in `next` (partial results are printed).
 
-Every command except `init`, `verify` and `trust update` loads the manifest and verifies the ledger first. `trust update`
-cannot: the edited manifest no longer matches the ledger by design, so it checks the chain only (ledger.trust_update).
-Operator-only commands (`init`, `edge`, `key add`, `confirm`, `override`, `trust update`) end in operator_key.sign,
-which needs an interactive prompt.
+Every command except `init`, `verify`, `trust update` and `repin` loads the manifest and verifies the ledger first.
+`trust update` cannot: the edited manifest no longer matches the ledger by design, so it checks the chain only
+(ledger.trust_update); `repin` checks chain and manifest but not the genesis pin it replaces (ledger.repin).
+Operator-only commands (`init`, `edge`, `key add`, `confirm`, `override`, `trust update`, `repin`) end in
+operator_key.sign, which needs an interactive prompt.
 """
 import argparse
 import json
@@ -56,6 +57,7 @@ def _parser():
     p = add(sub, "trust")
     ts = p.add_subparsers(dest="sub", required=True)
     add(ts, "update")
+    add(sub, "repin", help="pin this machine to a rebuilt ledger (signed by an operator already pinned here)")
     add(sub, "discover")
     p = add(sub, "edge")
     es = p.add_subparsers(dest="sub", required=True)
@@ -143,6 +145,16 @@ def _init(a):
     fleet = manifest.load(a.manifest)
     e = L.init_genesis(a.fleet_dir, fleet, L.actor("cli"))
     _out(f"genesis written (seq {e['seq']}, signer {e['signer_fp']})")
+    if not L.pin_matches(a.fleet_dir, [e]):
+        _out("this fleet directory is pinned to a different genesis on this machine: every command refuses this "
+             "ledger until an operator pinned here runs `aegis fleet repin`")
+    return 0
+
+
+def _repin(a):
+    r = L.repin(a.fleet_dir, manifest.load(a.manifest))
+    _out(f"genesis {r['genesis_sha3']} pinned" + (f" (repinned, signed by {r['signer_fp']})" if r["repinned"]
+                                                  else " (already pinned or first sight; no signature needed)"))
     return 0
 
 
@@ -327,18 +339,19 @@ def _status(a):
 
 
 def _verify(a):
-    entries = L.Ledger(a.fleet_dir, None).entries()
-    state = L.verify_chain(entries)
-    if a.trust and a.trust not in state["operators"]:
-        raise L.LedgerError(f"{a.trust} is not among the ledger's operators")
     try:
         fleet = manifest.load(a.manifest)
     except (manifest.ManifestError, OSError):
         fleet = None
-    if fleet is not None:
-        L.check_manifest(fleet, state)
-    _out(f"ledger ok: {len(entries)} entries, operators {', '.join(state['operators'])}"
-         + ("" if fleet is not None else " (manifest not checked)"))
+    entries, state = L.Ledger(a.fleet_dir, fleet).verify()
+    trust = a.trust.strip().lower() if a.trust else None
+    # the root of trust is the genesis entry's operators: a later-added operator is not proof of origin
+    if trust is not None and trust not in entries[0]["data"]["operators"]:
+        raise L.LedgerError(f"{trust} is not an operator of this ledger's genesis entry (the root of trust)")
+    _out(f"ledger ok: {len(entries)} entries, genesis {entries[0]['entry_sha3']} signed by {entries[0]['signer_fp']},"
+         f" operators {', '.join(state['operators'])}"
+         + ("" if fleet is not None else " (manifest not checked)")
+         + (f"; operator {trust} pinned" if trust else "; self-consistent only (no --trust)"))
     return 0
 
 
@@ -352,7 +365,7 @@ def main(argv=None):
     try:
         if a.cmd == "next":
             return _next(a, argv)
-        fn = {("init", None): _init, ("trust", "update"): _trust_update, ("discover", None): _discover,
+        fn = {("init", None): _init, ("trust", "update"): _trust_update, ("repin", None): _repin, ("discover", None): _discover,
               ("edge", "accept"): _edge, ("edge", "reject"): _edge, ("key", "add"): _key_add,
               ("peer-keys", None): _peer_keys, ("plan", None): _plan, ("confirm", None): _confirm,
               ("override", None): _override, ("status", None): _status, ("verify", None): _verify}[key]

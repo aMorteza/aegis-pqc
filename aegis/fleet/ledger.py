@@ -19,9 +19,24 @@ Head anchor: a valid prefix of a valid chain is itself valid, so tail truncation
 back a trust_update that revoked a key) would otherwise verify. After every successful verify(), append() and
 init_genesis(), the head `{"seq", "entry_sha3"}` is written to `AEGIS_HOME/fleet-anchors/<genesis entry_sha3>.json`
 (0600, atomic, only ever moved forward), and verify_chain() refuses a ledger that is shorter than the anchor or that
-differs at the anchored seq. A missing anchor is first sight and is accepted. Limits: the anchor is per machine and
-per AEGIS_HOME, so someone who can rewrite both the fleet dir and that anchor file can still roll back; a ledger
-with a different genesis is a different ledger (its own anchor), which still needs an operator key in its manifest.
+differs at the anchored seq. A missing anchor is first sight for that genesis and is accepted.
+
+Genesis pin: the anchor is keyed on the genesis, so a whole replacement ledger (a raw ML-DSA key added to [ledger]
+next to the real operator, fleet-state.json deleted, a new genesis signed by the raw key) would be first sight.
+The first time a ledger is verified or created on this machine, `AEGIS_HOME/fleet-pins/<sha3(fleet name, NUL,
+realpath(fleet dir))>.json` records `{"fleet", "fleet_dir", "genesis_sha3", "operators", "operator_keys"}` (the
+genesis operators, and the public key of each one that signed a verified entry), 0600 and atomic. Pins are looked
+up by `fleet_dir`, not by file name, so renaming the fleet does not dodge them. Every verify and every append
+refuses a ledger whose genesis differs from the pin, and a missing or empty ledger for a pinned fleet directory.
+`init_genesis()` may rebuild a deleted ledger but never moves a pin: only `repin()` does, after an operator key
+listed in the PINNED operators signs `AEGIS-FLEET-REPIN-v1 || genesis_sha3`, verified with that operator's public
+key (a fingerprint is the SHA3-256 of the key, so a local operator public key whose fingerprint is pinned is the
+pinned key).
+
+Limits: the anchor and the pin are per machine and per AEGIS_HOME, so someone who can rewrite the fleet dir AND both
+AEGIS_HOME files can still roll back or replace the ledger, and a machine (or AEGIS_HOME) that has never seen the
+ledger trusts it on first sight. Moving the fleet directory is first sight for the new path. verify() takes the
+fleet lock too, so a reader waits while an operator append sits at its passphrase prompt.
 """
 import binascii, fcntl, getpass, hashlib, json, math, os, tempfile
 from contextlib import contextmanager
@@ -39,6 +54,11 @@ LOCK_FILE = "fleet-state.lock"
 GENESIS_PREV = "0" * 64
 CHANNELS = ("cli", "mcp")
 ANCHOR_DIR = "fleet-anchors"
+PIN_DIR = "fleet-pins"
+REPIN_DOMAIN = b"AEGIS-FLEET-REPIN-v1"
+_PIN_KEYS = frozenset({"fleet", "fleet_dir", "genesis_sha3", "operators", "operator_keys"})
+_REPLACED = ("ledger genesis differs from the one pinned on this machine — possible replacement; "
+             "see `aegis fleet repin`")
 
 _TRUST_KINDS = frozenset({"genesis", "trust_update"})
 _STR_FIELDS = ("at_utc", "actor", "kind", "prev_sha3", "signer_fp", "public_key_b64", "entry_sha3", "signature_b64")
@@ -178,27 +198,132 @@ def _check_anchor(entries: list) -> None:
         raise LedgerError(f"ledger is behind its last-seen head (seq {a['seq']}) — possible truncation or rollback")
 
 
+def _atomic_write(path: str, data: bytes, prefix: str) -> None:
+    """Write `data` to `path` atomically, mode 0600 (mkstemp creates 0600)."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=prefix, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def _advance_anchor(entries: list) -> None:
     """Record the verified head. Only moves forward; a concurrent writer that got further wins."""
     path = _anchor_path(entries)
-    d = os.path.dirname(path)
-    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with _locked(path[:-len(".json")] + ".lock"):
         a = _load_anchor(path)
         if a is not None and a["seq"] >= len(entries) - 1:
             return
-        rec = {"seq": len(entries) - 1, "entry_sha3": entries[-1]["entry_sha3"]}
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".anchor.", suffix=".tmp")  # mkstemp creates 0600
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(canonical_json(rec))
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        except BaseException:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-            raise
+        _atomic_write(path, canonical_json({"seq": len(entries) - 1, "entry_sha3": entries[-1]["entry_sha3"]}),
+                      ".anchor.")
+
+
+# ---------------------------------------------------------------- genesis pin
+
+def _pin_dir() -> str:
+    return os.path.join(keystore.home(), PIN_DIR)
+
+
+def _pin_path(fleet_name: str, real_dir: str) -> str:
+    return os.path.join(_pin_dir(), _sha3(fleet_name.encode() + b"\0" + real_dir.encode()) + ".json")
+
+
+def _load_pin(path: str):
+    try:
+        with open(path, "rb") as f:
+            p = json.loads(f.read())
+    except FileNotFoundError:
+        return None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        p = None
+    good = (isinstance(p, dict) and set(p) == _PIN_KEYS
+            and all(isinstance(p[k], str) for k in ("fleet", "fleet_dir", "genesis_sha3"))
+            and isinstance(p["operators"], list) and all(isinstance(x, str) for x in p["operators"])
+            and isinstance(p["operator_keys"], dict) and all(isinstance(v, str) for v in p["operator_keys"].values()))
+    if not good:
+        raise LedgerError(f"fleet genesis pin is malformed: {path}")
+    return p
+
+
+def _pins_for(fleet_dir: str) -> list:
+    """[(path, pin)] of every pin recorded for this fleet directory, whatever fleet name it carries."""
+    real = os.path.realpath(fleet_dir)
+    try:
+        names = sorted(os.listdir(_pin_dir()))
+    except FileNotFoundError:
+        return []
+    out = []
+    for n in names:
+        if n.endswith(".json") and not n.startswith("."):
+            path = os.path.join(_pin_dir(), n)
+            p = _load_pin(path)
+            if p is not None and p["fleet_dir"] == real:
+                out.append((path, p))
+    return out
+
+
+def _check_pin(fleet_dir: str, entries: list) -> None:
+    pins = _pins_for(fleet_dir)
+    if not pins:
+        return
+    if not entries:
+        raise LedgerError("ledger is missing or empty but this fleet directory has a pinned genesis on this machine"
+                          " — possible replacement or deletion; restore it, or re-create it with `aegis fleet init`"
+                          " and run `aegis fleet repin`")
+    if not any(p["genesis_sha3"] == entries[0]["entry_sha3"] for _, p in pins):
+        raise LedgerError(_REPLACED)
+
+
+def pin_matches(fleet_dir: str, entries: list) -> bool:
+    """True when this fleet directory is unpinned on this machine, or pinned to entries' genesis."""
+    try:
+        _check_pin(fleet_dir, entries)
+    except LedgerError:
+        return False
+    return True
+
+
+def _verify_pinned(fleet_dir: str, entries: list) -> dict:
+    """verify_chain() plus the genesis pin. A broken chain reports its own error first."""
+    if not entries:
+        _check_pin(fleet_dir, entries)
+    state = verify_chain(entries)
+    _check_pin(fleet_dir, entries)
+    return state
+
+
+def _pin_record(fleet_dir: str, entries: list) -> dict:
+    g = entries[0]
+    ops = list(g["data"]["operators"])
+    keys = {e["signer_fp"]: e["public_key_b64"] for e in entries if e["signer_fp"] in ops}
+    return {"fleet": g["data"]["fleet"], "fleet_dir": os.path.realpath(fleet_dir), "genesis_sha3": g["entry_sha3"],
+            "operators": ops, "operator_keys": dict(sorted(keys.items()))}
+
+
+def _write_pin(fleet_dir: str, entries: list, replace: bool = False) -> None:
+    """Pin entries' verified genesis for this fleet directory: on first sight only, or (replace: repin) in place of
+    every pin recorded for it."""
+    if not replace and _pins_for(fleet_dir):
+        return
+    rec = _pin_record(fleet_dir, entries)
+    os.makedirs(_pin_dir(), mode=0o700, exist_ok=True)
+    with _locked(os.path.join(_pin_dir(), ".pins.lock")):
+        pins = _pins_for(fleet_dir)
+        if pins and not replace:
+            _check_pin(fleet_dir, entries)  # another process pinned meanwhile: it must be this genesis
+            return
+        path = _pin_path(rec["fleet"], rec["fleet_dir"])
+        _atomic_write(path, canonical_json(rec), ".pin.")
+        for old, _ in pins:
+            if old != path:
+                os.unlink(old)
 
 
 def check_manifest(fleet, state: dict) -> None:
@@ -333,10 +458,16 @@ class Ledger:
     def entries(self) -> list:
         return _read(self.path)
 
-    def verify(self) -> None:
+    def verify(self) -> tuple[list, dict]:
+        """Chain, signatures, head anchor, genesis pin, and (unless `fleet` is None) the manifest match. On success
+        pins the genesis on first sight and advances the anchor. Returns (entries, final trust state)."""
         entries = self.entries()
-        check_manifest(self.fleet, verify_chain(entries))
+        state = _verify_pinned(self.fleet_dir, entries)
+        if self.fleet is not None:
+            check_manifest(self.fleet, state)
+        _write_pin(self.fleet_dir, entries)
         _advance_anchor(entries)
+        return entries, state
 
     def append(self, kind: str, data: dict, actor: str, skip_if=None) -> dict | None:
         """Verify, sign with the operator key (operator kinds; one prompt) or the writer key, write atomically.
@@ -356,7 +487,7 @@ class Ledger:
         """manifest_first=False (trust_update only) skips the pre-append manifest match, never the chain check."""
         with _locked(self.lock_path):
             entries = _read(self.path)
-            state = verify_chain(entries)
+            state = _verify_pinned(self.fleet_dir, entries)
             if manifest_first:
                 check_manifest(self.fleet, state)
             if skip_if is not None and skip_if(entries):
@@ -365,12 +496,14 @@ class Ledger:
             candidate = entries + [entry]
             check_manifest(self.fleet, verify_chain(candidate))
             _write(self.path, candidate)
+            _write_pin(self.fleet_dir, candidate)
             _advance_anchor(candidate)
         return entry
 
 
 def init_genesis(fleet_dir: str, fleet, actor: str) -> dict:
-    """Write the genesis entry (operator-signed, one prompt). Refuses if the ledger file exists."""
+    """Write the genesis entry (operator-signed, one prompt). Refuses if the ledger file exists. Pins it on first
+    sight; an existing pin for this fleet directory is left alone (a rebuilt ledger is refused until `repin()`)."""
     led = Ledger(fleet_dir, fleet)
     data = {"fleet": fleet.name, **_trust_data(fleet)}
     with _locked(led.lock_path):
@@ -382,8 +515,53 @@ def init_genesis(fleet_dir: str, fleet, actor: str) -> dict:
         entry = _sign_entry([], "genesis", data, actor, data)
         check_manifest(fleet, verify_chain([entry]))
         _write(led.path, [entry])
+        _write_pin(fleet_dir, [entry])
         _advance_anchor([entry])
     return entry
+
+
+def repin(fleet_dir: str, fleet) -> dict:
+    """Pin this machine to the fleet directory's current ledger (after a legitimate rebuild).
+
+    Under the ledger lock: the chain and the manifest must verify (not the pin). If the directory is unpinned or
+    already pinned to this genesis, the pin is (re)written without a prompt. Otherwise the local operator key must be
+    one of the PINNED operators (refused before prompting); it signs `REPIN_DOMAIN + genesis_sha3` (one prompt) and
+    the signature must verify with the pinned operator's public key. Nothing is written to the ledger.
+    Returns {"genesis_sha3", "repinned": bool, "signer_fp": fp | None}."""
+    led = Ledger(fleet_dir, fleet)
+    with _locked(led.lock_path):
+        entries = _read(led.path)
+        check_manifest(fleet, verify_chain(entries))
+        g = entries[0]["entry_sha3"]
+        pins = _pins_for(fleet_dir)
+        if not pins or any(p["genesis_sha3"] == g for _, p in pins):
+            _write_pin(fleet_dir, entries)
+            _advance_anchor(entries)
+            return {"genesis_sha3": g, "repinned": False, "signer_fp": None}
+        pinned_ops = {fp for _, p in pins for fp in p["operators"]}
+        keyring = {fp: k for _, p in pins for fp, k in p["operator_keys"].items()}
+        local = operator_key.public_key()
+        signer = keystore.fp(local)
+        if signer not in pinned_ops:
+            raise LedgerError(f"operator key {signer} is not among the operators pinned for this fleet directory on "
+                              f"this machine; repin refused")
+        try:
+            pinned_pk = keystore.unb64(keyring[signer]) if signer in keyring else local
+        except (binascii.Error, ValueError):
+            raise LedgerError("fleet genesis pin has a malformed operator key") from None
+        if keystore.fp(pinned_pk) != signer:
+            raise LedgerError("fleet genesis pin has an operator key that does not match its fingerprint")
+        msg = REPIN_DOMAIN + g.encode()
+        got_fp, sig_b64 = operator_key.sign(msg)
+        if got_fp != signer:
+            raise LedgerError("operator key changed while signing")
+        try:
+            _ml().verify(pinned_pk, msg, keystore.unb64(sig_b64))
+        except Exception:
+            raise LedgerError("repin signature does not verify with the pinned operator key") from None
+        _write_pin(fleet_dir, entries, replace=True)
+        _advance_anchor(entries)
+    return {"genesis_sha3": g, "repinned": True, "signer_fp": signer}
 
 
 def trust_update(fleet_dir: str, new_fleet, actor: str) -> dict:

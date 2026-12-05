@@ -1,4 +1,4 @@
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, shutil, subprocess, sys
 import pytest
 from pqcrypto.sign import ml_dsa_65
 from aegis import keystore, signing
@@ -396,3 +396,84 @@ def test_trust_data_empty_operators_rejected(env):
     with pytest.raises(L.LedgerError, match="seq 1: trust_update operators must not be empty"):
         L.trust_update(env["dir"], _fleet([env["writer"]], []), ACTOR)
     assert env["path"].read_bytes() == before
+
+
+# ---------------------------------------------------------------- genesis pin (final review, Critical 1)
+
+def _replace_ledger(env, name="f"):
+    """The attack: a raw ML-DSA key joins [ledger] next to the real operator, the ledger is deleted and a new
+    genesis is signed by the raw key. Returns the attacker's manifest."""
+    pk2, sk2 = ml_dsa_65.keygen()
+    evil = _fleet([env["writer"]], [env["op"], keystore.fp(pk2)], name=name)
+    env["path"].unlink()
+    _put(env, [_forge([], "genesis", {"fleet": name, **L._trust_data(evil)}, pk2, sk2)])
+    return evil
+
+
+def _pin_files(env):
+    d = env["home"] / L.PIN_DIR
+    return sorted(p.name for p in d.iterdir() if p.suffix == ".json") if d.exists() else []
+
+
+@pytest.mark.parametrize("name", ["f", "renamed"])
+def test_replacement_ledger_refused_on_a_pinned_machine(env, name):
+    led = _genesis(env)
+    led.append("hold", {"i": 0}, ACTOR)
+    (pin,) = _pin_files(env)
+    rec = json.loads((env["home"] / L.PIN_DIR / pin).read_text())
+    assert rec["genesis_sha3"] == led.entries()[0]["entry_sha3"] and rec["operators"] == [env["op"]]
+    assert rec["fleet_dir"] == os.path.realpath(env["dir"]) and env["op"] in rec["operator_keys"]
+    assert (env["home"] / L.PIN_DIR / pin).stat().st_mode & 0o777 == 0o600
+    evil = _replace_ledger(env, name)
+    L.verify_chain(_raw(env))  # self-consistent: the chain alone cannot tell
+    with pytest.raises(L.LedgerError, match="genesis differs from the one pinned"):
+        L.Ledger(env["dir"], evil).verify()
+    before = env["path"].read_bytes()
+    with pytest.raises(L.LedgerError, match="genesis differs from the one pinned"):
+        L.Ledger(env["dir"], evil).append("hold", {"i": 1}, ACTOR)
+    assert env["path"].read_bytes() == before and len(_pin_files(env)) == 1
+    env["path"].unlink()
+    with pytest.raises(L.LedgerError, match="missing or empty .* pinned genesis"):
+        L.Ledger(env["dir"], evil).verify()
+    env["path"].write_text("")
+    with pytest.raises(L.LedgerError, match="missing or empty .* pinned genesis"):
+        L.Ledger(env["dir"], evil).verify()
+
+
+def test_rebuilt_ledger_needs_repin_by_a_pinned_operator(env):
+    _genesis(env)
+    env["path"].unlink()
+    L.init_genesis(env["dir"], env["fleet"], ACTOR)  # a legitimate rebuild by the same operator
+    led = L.Ledger(env["dir"], env["fleet"])
+    assert not L.pin_matches(env["dir"], led.entries())
+    with pytest.raises(L.LedgerError, match="genesis differs from the one pinned"):
+        led.verify()
+    env["prompts"].clear()
+    r = L.repin(env["dir"], env["fleet"])
+    assert r["repinned"] and r["signer_fp"] == env["op"] and env["prompts"] == ["Operator passphrase: "]
+    led.verify()
+    (pin,) = _pin_files(env)
+    assert json.loads((env["home"] / L.PIN_DIR / pin).read_text())["genesis_sha3"] == led.entries()[0]["entry_sha3"]
+    env["prompts"].clear()
+    assert L.repin(env["dir"], env["fleet"])["repinned"] is False and env["prompts"] == []  # already pinned
+
+
+def test_repin_by_a_key_not_in_the_pinned_operators_refused(env, tmp_path, monkeypatch):
+    _genesis(env)
+    pins_before = {p: (env["home"] / L.PIN_DIR / p).read_bytes() for p in _pin_files(env)}
+    # the attacker's own sealed operator key, listed in the replacement genesis, with this machine's pins
+    home2 = tmp_path / "home2"
+    shutil.copytree(env["home"] / L.PIN_DIR, home2 / L.PIN_DIR)
+    monkeypatch.setenv("AEGIS_HOME", str(home2))
+    signing.keygen()
+    op2 = ok.keygen()
+    evil = _fleet([env["writer"]], [env["op"], op2])
+    env["path"].unlink()
+    L.init_genesis(env["dir"], evil, ACTOR)
+    env["prompts"].clear()
+    with pytest.raises(L.LedgerError, match=f"operator key {op2} is not among the operators pinned"):
+        L.repin(env["dir"], evil)
+    assert env["prompts"] == []
+    assert {p: (home2 / L.PIN_DIR / p).read_bytes() for p in _pin_files({"home": home2})} == pins_before
+    with pytest.raises(L.LedgerError, match="genesis differs from the one pinned"):
+        L.Ledger(env["dir"], evil).verify()

@@ -161,3 +161,33 @@ def test_dashboard_fleet_section_renders(env, capsys):
     page = build_dashboard(inv, plan(inv)["steps"], build_cbom(inv, "d"), sample, "D", fleet_status=fs)
     assert "Fleet rollout - f" in page and "VIOLATION" in page and "sign-hybrid" in page
     assert "Fleet rollout" not in build_dashboard(inv, plan(inv)["steps"], build_cbom(inv, "d"), sample, "D")
+
+
+def test_verify_trust_needs_a_genesis_operator(env, capsys):
+    capsys.readouterr()
+    assert env.run("verify") == 0
+    assert "self-consistent only (no --trust)" in capsys.readouterr().out
+    assert env.run("verify", "--trust", f"  {env.operator.upper()} ") == 0
+    assert f"operator {env.operator} pinned" in capsys.readouterr().out
+    later = "ab" * 32  # an operator added by a later trust update is not the root of trust
+    _manifest(env.man, env.writer, env.operator)
+    env.man.write_text(env.man.read_text().replace(f'operators = ["{env.operator}"]',
+                                                   f'operators = ["{env.operator}", "{later}"]'))
+    assert env.run("trust", "update") == 0
+    assert env.run("verify") == 0
+    capsys.readouterr()
+    assert env.run("verify", "--trust", later) == 3
+    assert "not an operator of this ledger's genesis entry" in capsys.readouterr().err
+    assert env.run("verify", "--trust", env.operator) == 0
+
+
+def test_repin_command_after_rebuild(env, capsys):
+    (env.fdir / "fleet-state.json").unlink()
+    assert env.run("plan") == 3
+    assert "pinned genesis" in capsys.readouterr().err
+    assert env.run("init") == 0
+    assert "fleet repin" in capsys.readouterr().out
+    assert env.run("plan") == 3
+    assert env.run("repin") == 0
+    assert "repinned" in capsys.readouterr().out
+    assert env.run("plan") == 0

@@ -70,14 +70,17 @@ are signed by a **writer key**, the normal bundle key, which cannot sign operato
 
 The passphrase is read only from an interactive prompt: no flag, environment variable or file, and a TTY is
 required. It is asked once per operator command; nothing is cached. The real protection is that only a person
-knows the passphrase. A pty wrapper can satisfy the TTY check, so the TTY test is not the guarantee: an agent
-cannot fake deployment state without the passphrase. Python cannot zeroise memory, so the unsealed secret is kept in
-local scope only and dropped right after signing.
+knows the passphrase. A pty wrapper can satisfy the TTY check, so the TTY test is not the guarantee: without the
+passphrase an agent cannot add an operator entry to an existing ledger, and replacing the whole ledger is refused on
+every machine that has pinned its genesis (see [Ledger and verification](#ledger-and-verification)). Python cannot
+zeroise memory, so the unsealed secret is kept in local scope only and dropped right after signing.
 
 The writer and operator sets are recorded in the ledger itself, and the `[ledger]` table's hash is bound by
-`genesis` and `trust_update`. Hand-editing `[ledger]` to add yourself as an operator is refused. After a legitimate
-edit, run `aegis fleet trust update` (signed by a currently recorded operator); it checks the chain only, since the
-edited manifest no longer matches the ledger by design.
+`genesis` and `trust_update`. Hand-editing `[ledger]` to add yourself as an operator is refused for the existing
+ledger. Deleting the ledger and writing a new genesis signed by your own key is refused by the genesis pin on every
+machine (and `AEGIS_HOME`) that has already seen the original; a machine that has never seen it trusts it on first
+sight. After a legitimate edit, run `aegis fleet trust update` (signed by a currently recorded operator); it checks
+the chain only, since the edited manifest no longer matches the ledger by design.
 
 ## Unlock rules
 
@@ -117,14 +120,36 @@ reason blocks dependants until you fix it (downgrade the service or confirm the 
 (OS user plus `cli` or `mcp`), `kind`, `data`, `prev_sha3`, `entry_sha3`, and is **signed** (ML-DSA-65) by a key in
 the trusted set for its kind. Writes take an exclusive file lock.
 
-Every command except `init`, `verify` and `trust update` verifies the whole ledger first and refuses on failure:
-the chain, each signature against the right set, and the manifest's `[ledger]` table against the latest `genesis`
-or `trust_update`. `aegis fleet verify --trust <operator fingerprint>` runs the check alone (exit 3 on failure).
+Every command except `init`, `verify`, `trust update` and `repin` verifies the whole ledger first and refuses on
+failure: the chain, each signature against the right set, the head anchor and genesis pin below, and the manifest's
+`[ledger]` table against the latest `genesis` or `trust_update`. `aegis fleet verify` runs the check alone (exit 3 on
+failure) and prints the genesis hash and signer. Without `--trust` the result is **self-consistent only**. With
+`--trust <operator fingerprint>` it also requires that fingerprint (case and spaces ignored) to be one of the
+**genesis** entry's operators, the root of trust; an operator added later by a `trust update` does not pass. A
+forged genesis can still list the real operator next to the forger's key, so on a machine that has never seen the
+ledger also compare the printed genesis hash with one you know.
 
 A valid prefix of a valid chain is valid, so truncation is caught by a **head anchor**: after each successful
 verify or append the head is written to `AEGIS_HOME/fleet-anchors/` (0600) and a shorter or diverging ledger is
-refused. Limits: the anchor is per machine, so someone who can rewrite both the fleet directory and that anchor can
-roll the ledger back; a machine that has never seen the ledger trusts it on first sight.
+refused.
+
+A whole replacement ledger (new genesis) has no anchor of its own, so the first verify or `init` on a machine also
+writes a **genesis pin**, `AEGIS_HOME/fleet-pins/<hash>.json` (0600): the fleet name, the fleet directory's real
+path, the genesis hash, the genesis operators and their public keys where known. Pins are matched by fleet
+directory, so renaming the fleet does not avoid them. Every command then refuses a ledger with another genesis
+(`ledger genesis differs from the one pinned on this machine — possible replacement`), and a missing or empty ledger
+for a pinned directory.
+
+After a legitimate rebuild (the ledger was lost and `aegis fleet init` wrote a new genesis, which leaves the old pin
+in place), run `aegis fleet repin`: it verifies the new ledger and the manifest, then asks for the passphrase of an
+operator key listed in the **pinned** operators (any other key is refused before the prompt), signs
+`AEGIS-FLEET-REPIN-v1 || genesis hash`, checks that signature against the pinned key and moves the pin. Nothing is
+written to the ledger.
+
+Limits: the anchor and the pin are per machine and per `AEGIS_HOME`. Someone who can rewrite the fleet directory
+**and** both `AEGIS_HOME` files can still roll back or replace the ledger; a machine that has never seen the ledger
+trusts it on first sight; moving the fleet directory is first sight for the new path. Reads take the ledger lock
+too, so a command waits while an operator command sits at its passphrase prompt.
 
 | Entry kind | Written by | Class |
 |---|---|---|
@@ -194,7 +219,7 @@ manual). This is `tests/test_fleet_e2e.py`.
 6. Each verifier's `hybrid-only` reads `signature lifetime of token-issuer not elapsed` until one hour after that
    confirmation. At exactly one hour it is allowed; `confirm orders-api hybrid-only`. The signer's own
    `hybrid-only` is open right away because it verifies nothing.
-7. `aegis fleet verify --trust <operator fp>` passes; changing any ledger byte makes it fail.
+7. `aegis fleet verify --trust <genesis operator fp>` passes; changing any ledger byte makes it fail.
 
 If instead you confirm `token-issuer sign-hybrid` early, it is recorded with `OUT OF ORDER`, `status` lists the
 violations first, and every dependant `hybrid-only` is blocked with `violation at token-issuer` even after the
@@ -206,8 +231,9 @@ lifetime. Downgrade with `confirm token-issuer accept-both` and the violations c
   scope. Aegis never asks a service what mode it runs.
 - Python only for code pull requests; other languages are manual nodes you confirm yourself.
 - One fleet directory at a time; no concurrent writes across machines.
-- Ledger rollback is detected per machine only (see above). The operator passphrase must stay with a person.
-- Fleet commands that are operator-only (`init`, `trust update`, `edge`, `key add`, `confirm`, `override`) need an
+- Ledger rollback and replacement are detected per machine only (see above). The operator passphrase must stay with
+  a person.
+- Fleet commands that are operator-only (`init`, `trust update`, `repin`, `edge`, `key add`, `confirm`, `override`) need an
   interactive terminal and are deliberately absent from MCP.
 
 ## MCP
