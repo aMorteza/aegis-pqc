@@ -257,10 +257,32 @@ def test_self_reference_dynamic_deps_refused(tmp_path):
         D.plan_dependencies(str(tmp_path))
 
 
-def test_self_reference_without_static_deps_refused(tmp_path):
+def test_self_reference_without_pyproject_or_project_table_refused(tmp_path):
     write(tmp_path, "requirements.txt", ".[ai]\n")
-    with pytest.raises(D.ManifestError, match=r"requirements.txt:1: self-reference '\.\[ai\]' but pyproject.toml declares no static dependencies"):
+    with pytest.raises(D.ManifestError, match=r"requirements.txt:1: self-reference '\.\[ai\]' but pyproject.toml is missing"):
         D.plan_dependencies(str(tmp_path))
+    write(tmp_path, "pyproject.toml", '[tool.x]\na = 1\n')
+    with pytest.raises(D.ManifestError, match=r"but pyproject.toml has no \[project\] table"):
+        D.plan_dependencies(str(tmp_path))
+
+
+def test_self_reference_project_without_dependencies_key(tmp_path):
+    # securesystemslib shape: only optional-dependencies, dynamic version -> zero runtime dependencies
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndynamic = ["version"]\n'
+          '[project.optional-dependencies]\ncrypto = ["cryptography>=48"]\n')
+    write(tmp_path, "requirements-dev.txt", "pytest\n.\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert plan.requirements.splitlines() == ["pytest"]
+    write(tmp_path, "requirements-dev.txt", "-e .[crypto]\n")
+    assert D.plan_dependencies(str(tmp_path)).requirements.splitlines() == ["cryptography>=48"]
+
+
+def test_self_reference_unknown_extra_ignored_and_recorded(tmp_path):
+    write(tmp_path, "pyproject.toml", '[project]\nname = "x"\ndependencies = ["attrs"]\n')
+    write(tmp_path, "requirements.txt", ".[nope]\n")
+    plan = D.plan_dependencies(str(tmp_path))
+    assert "attrs" in plan.requirements
+    assert plan.skipped_lines == ("requirements.txt:1: unknown extra 'nope' in self-reference",)
 
 
 def test_editable_other_path_still_refused(tmp_path):

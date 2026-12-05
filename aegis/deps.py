@@ -12,7 +12,7 @@ dependencies are resolved first, with network, into a content-addressed cache:
    requirements, ``--index-url``/``--extra-index-url``/``--find-links``, dynamic
    ``pyproject`` dependencies) is refused with a ``ManifestError``, with two exceptions that need no code
    execution: a self-reference (``.``, ``.[extra]``, ``-e .``) expands to the project's static
-   ``[project].dependencies`` plus the named extras (refused when those are dynamic or absent; ``-e`` or a path to
+   ``[project].dependencies`` plus the named extras (refused when pyproject.toml is missing, has no [project] table, or those are dynamic; ``-e`` or a path to
    anywhere else stays refused), and a bare section header such as ``[options]`` is skipped and recorded.
    Only ``requirements.txt`` and test-type files (``test|tests|testing|dev|ci`` in the name) are read; other
    ``requirements-*.txt`` are listed as ``skipped_sources``, and only test-type dependency groups are installed.
@@ -300,13 +300,22 @@ class _Ctx:
     def expand_self(self, target: str, where: str, reqs: list, sources: list):
         """`.`/`-e .[extras]` -> the project's static dependencies plus the named extras' items (pip would build it)."""
         m = _SELF_REF.match(target)
-        proj = (self.data or {}).get("project") or {}
+        if self.data is None:
+            raise ManifestError(f"{where}: self-reference '{target}' but pyproject.toml is missing")
+        proj = self.data.get("project")
+        if not isinstance(proj, dict):
+            raise ManifestError(f"{where}: self-reference '{target}' but pyproject.toml has no [project] table")
         _refuse_dynamic(proj)
-        extras = [normalize(e) for e in (m.group(1) or "").split(",") if e.strip()]
         optional = {normalize(k): v for k, v in (proj.get("optional-dependencies") or {}).items()}
-        items = [i for e in extras for i in (optional.get(e) or ())]
-        if self.data is None or (not proj.get("dependencies") and not items):
-            raise ManifestError(f"{where}: self-reference '{target}' but pyproject.toml declares no static dependencies")
+        items = []
+        for e in (x.strip() for x in (m.group(1) or "").split(",")):
+            if not e:
+                continue
+            if normalize(e) in optional:
+                items += optional[normalize(e)]
+            else:  # pip only warns about an unknown extra
+                self.skipped_lines.append(f"{where}: unknown extra '{e}' in self-reference")
+        # a [project] table without `dependencies` (and not dynamic) means zero runtime dependencies
         if self._expanded:
             return
         self._expanded = True
