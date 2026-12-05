@@ -3,7 +3,8 @@
 Entry `data` shapes. Every writer must use exactly these:
   edge_suggested / edge_confirmed / edge_rejected  {"verifier": id, "signer": id}
   key_collected   {"signer": id, "ed25519": hex, "ml_dsa": hex}
-  pr_opened       {"service": id, "kind": "code" | "mode" | "peer_keys", "url": str, "branch": str, "mode"?: MODE}
+  pr_opened       {"service": id, "kind": "code" | "mode" | "peer_keys", "url": str, "branch": str, "mode"?: MODE,
+                   "head_sha"?: str}  (head_sha: the branch commit pushed or found; the lease for the next re-push)
   pr_merged / pr_closed  {"url": str}
   hold            {"service": id, "reasons": [str, ...], "head": str}  (head: the repo commit the attempt ran on)
   mode_confirmed  {"service": id, "mode": MODE, "manual": bool, "peer_keys_sha3": hex | None, "out_of_order": bool}
