@@ -9,10 +9,11 @@ blocked, for every step a service has not reached yet, so status can show what b
   violation    one per breached current-state invariant, recomputed on every call (the ledger's out_of_order flag
                is recorded information only), so it clears by itself once the invariant holds again:
     I1  a signer S at sign-hybrid or above: its key is collected, and every verifier V of S (self edge included)
-        is at accept-both or above, not held, with peer keys confirmed and current; no open suggested edge
-        naming S has a manifest verifier;
+        is at accept-both or above, not held, with peer keys confirmed and current; no open suggested edge names
+        S (a verifier outside the manifest included);
     I2  a verifier V at hybrid-only: every signer S it trusts is at sign-hybrid or above, and V's hybrid-only
-        confirmation came at least S's max_signature_lifetime after S's sign-hybrid confirmation.
+        confirmation came at least S's max_signature_lifetime after S's sign-hybrid confirmation; this timing
+        breach clears once `now` reaches S's sign-hybrid time plus that lifetime (the risk window has passed).
 Order: violations (by service, then rule order), then stage (code, accept-both, peer_keys, sign-hybrid,
 hybrid-only), then services with the verifier role before the others, then service id. `blocked_by` reasons come
 in a fixed rule order, per-peer reasons sorted by peer id.
@@ -95,7 +96,7 @@ def _peer_keys_problem(fleet, state, verifier):
     return None
 
 
-def _violations(fleet, state):
+def _violations(fleet, state, now):
     """[(service, reason, fixing action or None)] for every breached invariant (I1, I2)."""
     out = []
     for s in sorted(fleet.services):
@@ -112,14 +113,14 @@ def _violations(fleet, state):
             if problem:
                 out.append((s, f"verifier {v} peer keys {problem} while {s} signs hybrid", None))
         out += [(s, f"open suggested edge {v} while {s} signs hybrid", None)
-                for v, ss in sorted(state.suggested_open) if ss == s and v in fleet.services]
+                for v, ss in sorted(state.suggested_open) if ss == s]
     for v in sorted(fleet.services):
         if _r(state, v) < HO:
             continue
         for s in _trusted(state, v):
             if _r(state, s) < SH:
                 out.append((v, f"signer {s} not at sign-hybrid while {v} rejects classical", (s, "sign-hybrid")))
-            elif state.modes[v][1] < state.signed_hybrid_at[s] + fleet.services[s].max_signature_lifetime_s:
+            elif state.modes[v][1] < now < state.signed_hybrid_at[s] + fleet.services[s].max_signature_lifetime_s:
                 out.append((v, f"{v} rejected classical before {s}'s signature lifetime elapsed", None))
     return out
 
@@ -190,7 +191,7 @@ def _sequence(fleet, sid):
 
 
 def plan(fleet, state, now):
-    found = _violations(fleet, state)
+    found = _violations(fleet, state, now)
     viol = {}
     for sid, _, fix in found:
         viol.setdefault(sid, []).append(fix)

@@ -26,7 +26,7 @@ Folding rules (entries are applied in `seq` order, so the input order does not m
   manifest signer is ignored.
 - suggested_open: suggested edges that are not confirmed, rejected, or already an edge. An edge whose verifier is
   NOT a manifest service (suggested or confirmed) stays open until rejected: an unknown verifier never counts as
-  safe, so it keeps blocking the named signer's sign-hybrid.
+  safe: it keeps blocking the named signer's sign-hybrid, and is a violation once that signer signs hybrid.
 - signed_hybrid_at: service -> epoch of its latest move from below sign-hybrid to sign-hybrid or above (the
   signature-lifetime anchor); dropped when it goes back below sign-hybrid.
 - overrides: signer -> reason, for `what == "external-verifiers"`.

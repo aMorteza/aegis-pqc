@@ -418,13 +418,15 @@ def test_key_rotation_after_sign_hybrid_is_violation_until_reconfirmed():
 
 def test_hybrid_only_confirmed_before_lifetime_is_violation():
     led = ready().confirm("tok", "sign-hybrid", at=T0 + 100).confirm("api", "hybrid-only", at=T0 + 200, ooo=True)
-    assert run(A, led, T0 + 99999) == [
+    assert run(A, led, T0 + 3699) == [
         ("api", "violation", "hybrid-only", ("api rejected classical before tok's signature lifetime elapsed",)),
         ("tok", "mode", "hybrid-only", ()),
     ]
-    # Re-entering hybrid-only after the lifetime clears it.
+    # Once tok's lifetime has passed since its sign-hybrid, the risk window is over and the violation clears.
+    assert run(A, led, T0 + 3700) == [("tok", "mode", "hybrid-only", ())]
+    # Re-entering hybrid-only after the lifetime also leaves nothing broken.
     led.confirm("api", "accept-both", at=T0 + 300).confirm("api", "hybrid-only", at=T0 + 3700)
-    assert run(A, led, T0 + 99999) == [("tok", "mode", "hybrid-only", ())]
+    assert run(A, led, T0 + 3700) == [("tok", "mode", "hybrid-only", ())]
 
 
 def test_self_verifying_signer_jumping_to_hybrid_only_is_violation():
@@ -432,8 +434,20 @@ def test_self_verifying_signer_jumping_to_hybrid_only_is_violation():
     led = L().merged("tok").key("tok").confirm("tok", "hybrid-only", sha3=h({K1: M1}), ooo=True)
     st = state_from_ledger(led.entries, f)
     assert st.signed_hybrid_at == {"tok": T0}
-    assert run(f, led, T0 + 99999) == [
+    assert run(f, led, T0 + 3599) == [
         ("tok", "violation", "hybrid-only", ("tok rejected classical before tok's signature lifetime elapsed",))]
+    assert run(f, led, T0 + 3600) == []
+
+
+def test_unknown_verifier_suggestion_while_signing_hybrid_is_violation():
+    led = ready().confirm("tok", "sign-hybrid").add("edge_suggested", verifier="ghost", signer="tok")
+    assert run(A, led, T0 + 4000) == [
+        ("tok", "violation", "sign-hybrid", ("open suggested edge ghost while tok signs hybrid",)),
+        ("api", "mode", "hybrid-only", ("violation at tok",)),
+        ("tok", "mode", "hybrid-only", ("violation at tok",)),
+    ]
+    led.add("edge_rejected", verifier="ghost", signer="tok")
+    assert run(A, led, T0 + 4000) == [("api", "mode", "hybrid-only", ()), ("tok", "mode", "hybrid-only", ())]
 
 
 def test_order_deterministic():
