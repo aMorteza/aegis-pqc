@@ -9,7 +9,7 @@ from aegis import rollout_helper
 from aegis import scope as scopes
 from aegis.inference.port import SYSTEM_PROMPTS, SYSTEM_PROMPTS_STAGED, ModelDescriptor, PortError, render_user, system_prompt
 from aegis.remediate import patch as patcher
-from aegis.remediate.orchestrator import Budgets, ItemRun, Orchestrator, _import_line
+from aegis.remediate.orchestrator import Budgets, ItemRun, Orchestrator, _import_line, tree_sha3
 from aegis.sandbox import SandboxRunner
 from test_remediate import FIX, items_for
 
@@ -125,8 +125,10 @@ def test_run_item_holds_when_patch_phase_leaves_helper_modified(tmp_path, monkey
     rec = o.run(os.path.join(FIX, "token", "before"), str(tmp_path / "out"))
     (it,) = rec["items"]
     assert it["state"] == "HOLD" and it["verdict"] == "HOLD - rollout shape: helper file modified"
-    # the tampered copy is replaced by the pristine helper in the output tree
-    assert rollout_helper.intact(str(tmp_path / "out" / "tree"), it["rollout_helper"])
+    # a HOLD leaves the output tree as it was before the item: no helper at all, tampered or pristine
+    out = tmp_path / "out" / "tree"
+    assert not (out / it["rollout_helper"]).exists()
+    assert tree_sha3(str(out)) == tree_sha3(os.path.join(FIX, "token", "before"))
 
 
 def test_helper_removed_when_no_patch_accepted(tmp_path):
@@ -161,3 +163,61 @@ def test_model_test_file_under_helper_name_rejected(tmp_path):
              {"path": "tests/test_ok.py", "content": "def test_x(): pass\n"}]
     errs = o._check_test_files(str(tmp_path), w, files)
     assert len(errs) == 1 and "the rollout helper is provided by Aegis and may not be changed" in errs[0]
+
+
+def test_shape_hold_restores_pristine_tree_for_later_items(tmp_path, monkeypatch):
+    """A patch promoted into the shared tree and then HELD at the rollout shape check is rolled back: the next item
+    in the same run sees the pristine file (and no helper), and the output tree equals the source."""
+    from aegis.remediate import orchestrator as orch_mod
+    src = os.path.join(FIX, "staged_services", "before")
+    seen = []
+
+    def fake_patch(self, tree, w, it, cmd, guard=None):
+        seen.append({p: open(os.path.join(tree, p)).read() if os.path.exists(os.path.join(tree, p)) else None
+                     for p in ("signer/service.py", f"signer/{NAME}")})
+        if list(w.files) == ["signer/service.py"]:
+            with open(os.path.join(tree, "signer", "service.py"), "a") as f:
+                f.write("\naegis_pqc_rollout = None\n")
+            it.to("PATCHED")
+            return "diff"
+        it.to("HOLD", "declined"); it.verdict = "HOLD - declined"
+        return None
+    monkeypatch.setattr(Orchestrator, "_patch_phase", fake_patch)
+    monkeypatch.setattr(orch_mod.rescan, "uncovered", lambda *a: [])
+    o = Orchestrator(None, SandboxRunner(backend="none"), allow_unsandboxed=True,
+                     scope=scopes.load(scopes.QUALIFICATION_SCOPE), rollout="staged")
+    o.port = type("P", (), {"describe": lambda s: ModelDescriptor("recorded", "x", "1")})()
+    rec = o.run(src, str(tmp_path / "out"))
+    first, second = rec["items"]
+    assert first["verdict"].startswith("HOLD - rollout shape:"), first["verdict"]
+    assert "helper shadowed" in first["verdict"]
+    pristine = open(os.path.join(src, "signer", "service.py")).read()
+    assert len(seen) == 2 and seen[1] == {"signer/service.py": pristine, f"signer/{NAME}": None}
+    assert tree_sha3(str(tmp_path / "out" / "tree")) == tree_sha3(src)
+
+
+def test_unsigned_bundle_hold_leaves_tree_pristine(tmp_path, monkeypatch):
+    """Any HOLD after promotion restores the tree, the unsigned-bundle HOLD included (no attestation is left)."""
+    def fake_patch(self, tree, w, it, cmd, guard=None):
+        with open(os.path.join(tree, "token_service.py"), "a") as f:
+            f.write("\n# change\n")
+        return "diff"
+    monkeypatch.setattr(Orchestrator, "_patch_phase", fake_patch)
+    from aegis.remediate import orchestrator as orch_mod
+    monkeypatch.setattr(orch_mod.rescan, "uncovered", lambda *a: [])
+    monkeypatch.setattr(orch_mod.mutgen, "generate", lambda *a: [type("M", (), dict(
+        id="m1", fingerprint="f", operator="op", path="token_service.py", line=1, description="d"))()])
+    monkeypatch.setattr(Orchestrator, "_test_phase", lambda self, *a: {
+        "work_item": "x", "total_mutants": 1, "killed": 1, "kill_rate": 1.0, "required_kill_rate": 1.0,
+        "passed": True, "operators": {"op": 1}, "mutants": ["f"], "equivalent_mutants": [], "new_tests": []})
+    monkeypatch.setattr(Orchestrator, "_describe", lambda self, *a: None)
+    monkeypatch.setattr(orch_mod.attest, "bundle", lambda *a, **k: {"verdict": "HOLD - bundle unsigned (test)"})
+    o = Orchestrator(None, SandboxRunner(backend="none"), allow_unsandboxed=True,
+                     scope=scopes.load(scopes.QUALIFICATION_SCOPE), rollout="cutover")
+    o.port = type("P", (), {"describe": lambda s: ModelDescriptor("recorded", "x", "1")})()
+    src = os.path.join(FIX, "token", "before")
+    (it,) = o.run(src, str(tmp_path / "out"))["items"]
+    assert it["state"] == "HOLD" and it["verdict"] == "HOLD - bundle unsigned (test)"
+    out = tmp_path / "out" / "tree"
+    assert not (out / ".aegis" / "attestations").exists()
+    assert tree_sha3(str(out)) == tree_sha3(src)

@@ -380,6 +380,9 @@ def test_survivors_after_budget_hold_for_human_review(tmp_path):
     assert it["state"] == "HOLD" and "surviving mutant" in it["verdict"] and "human review" in it["verdict"]
     assert it["survivors"] and all("fingerprint" in s for s in it["survivors"])
     assert it["bundle"] is None
+    # the patch was promoted before the mutation gate; the HOLD restores the pristine tree
+    from aegis.remediate.orchestrator import tree_sha3
+    assert tree_sha3(str(tmp_path / "out" / "tree")) == tree_sha3(os.path.join(FIX, "wrapper", "before"))
 
 
 def test_tests_that_pass_on_classical_code_are_rejected(tmp_path):

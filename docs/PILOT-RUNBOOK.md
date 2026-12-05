@@ -260,7 +260,9 @@ git add -A && git commit -m "<PR title from remediation-run.json>"
 git push -u origin aegis/wi-ff5f53da
 ```
 
-`$OUT/tree` holds every shipped item at once; HOLD items are left unchanged. If more than one item shipped, the
+`$OUT/tree` holds every shipped item at once; HOLD items are left unchanged: whatever check holds an item, Aegis
+restores the tree to its state before that item (its patch, new tests and rollout helper are all removed), so later
+items start from the shipped changes only. A HOLD's proposed patch stays in `applied_diff` for review. If more than one item shipped, the
 simplest path is one PR with all of them (each keeps its own bundle). To split them, build each branch by hand from
 that item's `applied_diff` (`git apply`), its new test files (`gate.new_tests`) and its
 `.aegis/attestations/<work_item>.json`.

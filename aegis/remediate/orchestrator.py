@@ -270,7 +270,6 @@ class Orchestrator:
         else:
             for it in live:
                 self._run_item(tree, works[it.id], it, cmd, inv)
-                self._restore_helper(tree, it)
 
         if self.deps is not None:
             self.deps.release()  # the cache entry may be evicted again once this run is over
@@ -283,44 +282,47 @@ class Orchestrator:
         return record
 
     def _run_item(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict):
+        """Run one item against the shared tree. On any HOLD the tree is restored to the pristine copy taken before
+        the item started (helper install and promoted patch included), so `out/tree` only ever holds SHIPped changes
+        and every later item starts from them."""
         with tempfile.TemporaryDirectory() as keep:
             pre = os.path.join(keep, "pre")
             shutil.copytree(tree, pre)
-            base_tree = tree_sha3(pre)
-            now = scan_path(tree)
-            guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
-            if self._strategy(w) == "staged":
-                it.rollout_helper = rollout_helper.install(tree, _helper_dir(now, w))
-            diff = self._patch_phase(tree, w, it, cmd, guard)
-            if diff is None:
-                if it.rollout_helper:  # no patch accepted: the helper must not leak into the next item's tree
-                    try:
-                        os.remove(os.path.join(tree, it.rollout_helper))
-                    except OSError:
-                        pass
-                return
-            if self._helper_modified(tree, it):
-                return
-            # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
-            left = rescan.uncovered(pre, now, tree, scan_path(tree), w.files)
-            if left:
-                reason = rescan.hold_reason(left)
-                it.findings_left = [asdict(s) for s in left]
-                it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
-                return
-            if self._side_channel_hold(pre, tree, w, it):
-                return
-            if self._rollout_shape_hold(pre, tree, w, it, now):
-                return
-            muts = mutgen.generate(tree, diff)
-            it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
-                           "line": m.line, "description": m.description} for m in muts]
-            if not muts:
-                it.to("HOLD", "no mutants derivable from the patch")
-                it.verdict = "HOLD - no mutants: the gate cannot judge this patch"
-                return
-            it.to("MUTANTS_GENERATED", f"{len(muts)} mutants")
-            gate = self._test_phase(tree, pre, w, it, cmd, diff, muts)
+            try:
+                self._run_item_in(tree, pre, w, it, cmd, inv)
+            finally:
+                if it.state == "HOLD":
+                    shutil.rmtree(tree); shutil.copytree(pre, tree)
+
+    def _run_item_in(self, tree: str, pre: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict):
+        base_tree = tree_sha3(pre)
+        now = scan_path(tree)
+        guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
+        if self._strategy(w) == "staged":
+            it.rollout_helper = rollout_helper.install(tree, _helper_dir(now, w))
+        diff = self._patch_phase(tree, w, it, cmd, guard)
+        if diff is None or self._helper_modified(tree, it):
+            return
+        # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
+        left = rescan.uncovered(pre, now, tree, scan_path(tree), w.files)
+        if left:
+            reason = rescan.hold_reason(left)
+            it.findings_left = [asdict(s) for s in left]
+            it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
+            return
+        if self._side_channel_hold(pre, tree, w, it):
+            return
+        if self._rollout_shape_hold(pre, tree, w, it, now):
+            return
+        muts = mutgen.generate(tree, diff)
+        it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
+                       "line": m.line, "description": m.description} for m in muts]
+        if not muts:
+            it.to("HOLD", "no mutants derivable from the patch")
+            it.verdict = "HOLD - no mutants: the gate cannot judge this patch"
+            return
+        it.to("MUTANTS_GENERATED", f"{len(muts)} mutants")
+        gate = self._test_phase(tree, pre, w, it, cmd, diff, muts)
         if gate is None or self._helper_modified(tree, it):
             return
         it.gate = gate
@@ -351,13 +353,6 @@ class Orchestrator:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as fh:
             json.dump(record, fh, indent=2)
-
-    def _restore_helper(self, tree: str, it: ItemRun) -> None:
-        """On a staged HOLD, a helper that is present but not intact is rewritten pristine, so a tampered copy
-        never stays in the shared or output tree. (A helper removed because no patch was accepted stays removed.)"""
-        if (it.rollout_helper and it.state == "HOLD" and os.path.exists(os.path.join(tree, it.rollout_helper))
-                and not rollout_helper.intact(tree, it.rollout_helper)):
-            rollout_helper.install(tree, os.path.dirname(it.rollout_helper))
 
     def _helper_modified(self, tree: str, it: ItemRun) -> bool:
         """HOLD when the installed rollout helper no longer matches the shipped source (staged items only)."""
