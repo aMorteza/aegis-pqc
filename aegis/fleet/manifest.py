@@ -18,6 +18,7 @@ _TOP_KEYS = {"version", "fleet", "defaults", "service", "trust", "ledger"}
 _SERVICE_KEYS = {"id", "repo", "path", "language", "roles", "signer_ed25519_public_keys",
                  "max_signature_lifetime", "external_verifiers", "self_verifies",
                  "mode_config", "peer_keys_config"}
+_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
 _MAX_REPOS_DEFAULT = 5
 
 
@@ -107,6 +108,8 @@ def _fp_list(d, k, where):
     for x in v:
         if not isinstance(x, str) or not _HEX64.fullmatch(x):
             raise ManifestError(f"{where}: {k} entries must be 64 lowercase hex characters")
+    if len(set(v)) != len(v):
+        raise ManifestError(f"{where}: {k} has duplicate fingerprints")
     return list(v)
 
 
@@ -133,6 +136,8 @@ def _service(raw, i):
     d = _table(raw, where)
     _no_unknown(d, _SERVICE_KEYS, where)
     sid = _str(d, "id", where)
+    if not _ID.fullmatch(sid) or ".." in sid:
+        raise ManifestError(f"{where}: id {sid!r} must match [a-z0-9][a-z0-9._-]{{0,62}} and not contain '..'")
     where = f"service {sid!r}"
     roles = d.get("roles")
     if (not isinstance(roles, list) or not roles
@@ -151,6 +156,8 @@ def _service(raw, i):
             if not isinstance(k, str) or not _HEX64.fullmatch(k):
                 raise ManifestError(f"{where}: signer_ed25519_public_keys entries must be 64 hex characters")
             ks.append(k)
+        if len(set(ks)) != len(ks):
+            raise ManifestError(f"{where}: signer_ed25519_public_keys has duplicate keys")
         keys = tuple(ks)
         if "max_signature_lifetime" not in d:
             raise ManifestError(f"{where}: a signer needs max_signature_lifetime")
@@ -213,6 +220,10 @@ def load(path):
                 raise ManifestError(f"{where}: unknown service {sid!r}")
             if role not in services[sid].roles:
                 raise ManifestError(f"{where}: service {sid!r} does not have the {role} role")
+        if v == s:
+            raise ManifestError(f"{where}: self-edge on {v!r} (use self_verifies instead)")
+        if Trust(verifier=v, signer=s) in trust:
+            raise ManifestError(f"{where}: duplicate edge {v!r} -> {s!r}")
         trust.append(Trust(verifier=v, signer=s))
     if "ledger" not in raw:
         raise ManifestError("missing required [ledger] table")

@@ -195,3 +195,34 @@ def test_ledger_table_sha3_order_independent(tmp_path):
     assert h == m.ledger_table_sha3(f2) and re.fullmatch(r"[0-9a-f]{64}", h)
     f3 = load(tmp_path, SPEC)
     assert m.ledger_table_sha3(f3) != h
+
+
+@pytest.mark.parametrize("bad", ["a/b", "a b", "a..b", "-a", ".a", "A", "", "a" * 64, "a\\nb"])
+def test_bad_service_id_rejected(tmp_path, bad):
+    with pytest.raises(m.ManifestError, match="id"):
+        load(tmp_path, SPEC.replace('id = "orders-api"', f'id = "{bad}"').replace(
+            'verifier = "orders-api"', 'verifier = "x"'))
+
+
+def test_good_service_id(tmp_path):
+    t = SPEC.replace("orders-api", "o.r_d-1" + "x" * 56)
+    assert len(next(iter(load(tmp_path, t).services))) >= 0
+
+
+def test_duplicates_rejected(tmp_path):
+    with pytest.raises(m.ManifestError, match="duplicate"):
+        load(tmp_path, SPEC.replace(f'["{FP_W}"]', f'["{FP_W}", "{FP_W}"]'))
+    with pytest.raises(m.ManifestError, match="duplicate"):
+        load(tmp_path, SPEC.replace(f'["{FP_O}"]', f'["{FP_O}", "{FP_O}"]'))
+    with pytest.raises(m.ManifestError, match="duplicate"):
+        load(tmp_path, SPEC.replace(f'["{K1.upper()}"]', f'["{K1.upper()}", "{K1}"]'))
+    edge = '[[trust]]\nverifier = "orders-api"\nsigner = "token-issuer"\n'
+    with pytest.raises(m.ManifestError, match="duplicate"):
+        load(tmp_path, SPEC.replace(edge, edge + "\n" + edge))
+
+
+def test_trust_self_edge_rejected(tmp_path):
+    t = SPEC.replace('roles = ["signer"]', 'roles = ["signer", "verifier"]').replace(
+        'verifier = "orders-api"', 'verifier = "token-issuer"')
+    with pytest.raises(m.ManifestError, match="self-edge"):
+        load(tmp_path, t)
