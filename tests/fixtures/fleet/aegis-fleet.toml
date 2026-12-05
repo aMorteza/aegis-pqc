@@ -1,0 +1,51 @@
+# Fixture fleet for tests/test_fleet_e2e.py. make_fleet.py substitutes the $$-prefixed names.
+# orders-api and audit-go are declared verifiers of token-issuer; ledger-api is not: `discover` finds it
+# from the signer's Ed25519 key literal in its repository, and an operator accepts the edge.
+version = 1
+fleet = "payments"
+
+[defaults]
+max_repos_per_run = 5
+
+[[service]]
+id = "token-issuer"
+repo = "$token_issuer"
+language = "Python"
+roles = ["signer"]
+signer_ed25519_public_keys = ["$signer_ed25519"]
+max_signature_lifetime = "1h"
+self_verifies = false          # the fixture signer has no verify path
+external_verifiers = "none"
+mode_config = { file = "deploy/values.yaml", key = "env.AEGIS_PQC_SIGNATURE_MODE" }
+
+[[service]]
+id = "orders-api"
+repo = "$orders_api"
+language = "Python"
+roles = ["verifier"]
+peer_keys_config = { file = "deploy/peer-keys.json" }
+
+[[service]]
+id = "ledger-api"
+repo = "$ledger_api"
+language = "Python"
+roles = ["verifier"]
+peer_keys_config = { file = "deploy/peer-keys.json" }
+
+[[service]]
+id = "audit-go"
+repo = "$audit_go"
+language = "Go"                # manual node: no code pull request, peer-key file written to the fleet output
+roles = ["verifier"]
+
+[[trust]]
+verifier = "orders-api"
+signer = "token-issuer"
+
+[[trust]]
+verifier = "audit-go"
+signer = "token-issuer"
+
+[ledger]
+writers = ["$writer"]
+operators = ["$operator"]

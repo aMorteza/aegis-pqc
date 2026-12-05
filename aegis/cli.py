@@ -15,6 +15,7 @@ COMMANDS = {
     "bench-scanner": "aegis.scanner_bench:main",
     "dashboard": "_dashboard_cmd",
     "export-dsse": "_export_dsse_cmd",
+    "fleet": "aegis.fleet.cli:main",
     "fuzz": "fuzz_cmd",
     "keygen": "keygen_cmd",
     "kms-check": "_kms_check_cmd",
@@ -47,7 +48,7 @@ def main(argv=None):
     if argv and argv[0] in COMMANDS:
         return _resolve(COMMANDS[argv[0]])(argv[1:])
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|all]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint>\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -110,9 +111,10 @@ def _dashboard_cmd(args):
     from .dashboard import build_dashboard
     target=args[0]; name=args[args.index("--name")+1] if "--name" in args else os.path.basename(os.path.abspath(target))
     out=args[args.index("--out")+1] if "--out" in args else "aegis-dashboard.html"
+    fs=json.load(open(args[args.index("--fleet-status")+1])) if "--fleet-status" in args else None  # from `aegis fleet status --json`
     inv=scan_path(target); cb=build_cbom(inv, name)
     open(out.replace(".html","-cbom.json"),"w").write(json.dumps(cb,indent=2))
-    open(out,"w").write(build_dashboard(inv, plan(inv)["steps"], cb, target, name))
+    open(out,"w").write(build_dashboard(inv, plan(inv)["steps"], cb, target, name, fleet_status=fs))
     print(f"Dashboard: {out} | CBOM: {out.replace('.html','-cbom.json')} | assets={cb['summary']['assets']} progress steps={len(plan(inv)['steps'])}")
     return 0
 
@@ -332,6 +334,18 @@ def keygen_cmd(argv):
     which=argv[0] if argv else "all"
     if which=="--show":
         return keygen_show()
+    if which=="operator":
+        # Not part of "all": it needs a person at a terminal to choose the passphrase.
+        from .fleet import operator_key
+        try:
+            fp=operator_key.keygen()
+        except FileExistsError as e:
+            print(f"refusing to overwrite existing key: {e.filename}"); keygen_show(); return 1
+        except operator_key.OperatorKeyError as e:
+            print(f"operator key not created: {e}"); return 1
+        print(f"operator key (ML-DSA-65) fingerprint: {fp}")
+        print(f"sealed under your passphrase in {keystore.home()} (mode 0600). List the fingerprint in aegis-fleet.toml [ledger] operators.")
+        return 0
     try:
         if which in ("bundle","all"):
             print(f"bundle key (ML-DSA-65) fingerprint: {bundle_keygen()}")
@@ -354,6 +368,12 @@ def keygen_show():
         except keystore.KeyMissing: continue
         found=True
         for label,f in fields: print(f"{label} fingerprint: {keystore.fp(keystore.unb64(d[f]))}")
+    from .fleet import operator_key  # its own loader validates the record (key_id == fp(public_key), KDF, AEAD)
+    try:
+        print(f"operator key (ML-DSA-65) fingerprint: {operator_key.fingerprint()}"); found=True
+    except keystore.KeyMissing: pass
+    except operator_key.OperatorKeyError as e:
+        print(f"operator key (ML-DSA-65): {e}"); found=True
     if not found: print(f"no keys under {keystore.home()}; run `python -m aegis keygen`")
     return 0 if found else 1
 

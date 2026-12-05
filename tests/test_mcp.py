@@ -15,7 +15,9 @@ from mcp.client.client import Client  # noqa: E402
 from aegis.mcp_server import AegisTools, Budget, build_server  # noqa: E402
 from test_remediate import FIX, make_diff  # noqa: E402
 
-TOOLS = {"aegis_scan", "aegis_plan", "aegis_context", "aegis_qualify_patch", "aegis_verify", "aegis_explain_hold"}
+FLEET_TOOLS = {"aegis_fleet_status", "aegis_fleet_plan", "aegis_fleet_discover", "aegis_fleet_next"}
+TOOLS = {"aegis_scan", "aegis_plan", "aegis_context", "aegis_qualify_patch", "aegis_verify", "aegis_explain_hold",
+         *FLEET_TOOLS}
 # Argument names that would let an agent weaken the pipeline. None may exist on any tool.
 FORBIDDEN = ("skip", "network", "scope", "override", "equivalent", "unsandboxed", "sandbox", "image", "budget",
              "attempts", "trust_any", "no_verify", "gate", "mutant", "rollout")
@@ -310,3 +312,193 @@ def test_mcp_staged_patch_bypassing_the_helper_holds(ws):
     args = _reference(_item(tools)); args["path"] = "svc"
     res = call(tools, "aegis_qualify_patch", args)
     assert res["verdict"] != "SHIP" and "rollout shape:" in res["verdict"], res
+
+
+# ------------------------------------------------------------------ fleet tools (Task 10)
+OPERATOR_WORDS = ("confirm", "edge", "key", "override", "trust", "operator", "ack", "repin", "pin")
+
+
+@pytest.fixture
+def fleet_ws(tmp_path, monkeypatch):
+    from aegis import signing
+    from aegis.fleet import cli as fc
+    from aegis.fleet import operator_key as ok
+    from aegis.fleet.forge import FakeForge
+    from test_fleet_cli import _manifest
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("AEGIS_HOME", str(home))
+    writer = signing.keygen()
+    monkeypatch.setattr(ok, "_prompt", lambda label: "correct horse battery")
+    operator = ok.keygen()
+    root = tmp_path / "fws"
+    root.mkdir()
+    _manifest(root / "aegis-fleet.toml", writer, operator)
+    assert fc.main(["init", "--manifest", str(root / "aegis-fleet.toml"), "--fleet-dir", str(root / ".aegis-fleet")]) == 0
+    monkeypatch.setattr(fc, "_forge", lambda: FakeForge(str(tmp_path / "forge")))
+
+    def refuse(label):
+        raise ok.OperatorKeyError("no interactive terminal")
+    monkeypatch.setattr(ok, "_prompt", refuse)
+    return root
+
+
+def _ft(root, **kw):
+    return AegisTools(str(root), sandbox="none", allow_unsandboxed=True, **kw)
+
+
+def test_fleet_tools_exist(fleet_ws):
+    assert FLEET_TOOLS <= {t.name for t in list_tools(_ft(fleet_ws))}
+
+
+def test_no_operator_tools_in_schema(fleet_ws):
+    # names: every tool; arguments: every fleet tool takes none (existing tools legitimately have e.g. key_material_changes)
+    for t in list_tools(_ft(fleet_ws)):
+        assert not any(w in t.name.lower() for w in OPERATOR_WORDS), t.name
+        if t.name in FLEET_TOOLS:
+            schema = getattr(t, "inputSchema", None) or getattr(t, "input_schema", {})
+            assert not schema.get("properties"), t.name
+
+
+def test_fleet_status_and_plan(fleet_ws):
+    st = call(_ft(fleet_ws), "aegis_fleet_status", {})
+    assert st["fleet"] == "f" and {s["id"] for s in st["services"]} == {"sig", "ver"}
+    pl = call(_ft(fleet_ws), "aegis_fleet_plan", {})
+    assert pl["actions"] and pl["truncated"] is False
+
+
+def test_fleet_plan_truncates(fleet_ws, monkeypatch):
+    import aegis.mcp_server as m
+    monkeypatch.setattr(m, "FLEET_LIST_CAP", 1)
+    pl = call(_ft(fleet_ws), "aegis_fleet_plan", {})
+    assert len(pl["actions"]) == 1 and pl["truncated"] is True and pl["total"] > 1
+
+
+def test_fleet_next_dry_run_without_server_flag(fleet_ws):
+    out = call(_ft(fleet_ws), "aegis_fleet_next", {})
+    assert out["dry_run"] is True and out["results"]
+    assert all(r.get("dry_run") for r in out["results"])
+
+
+def test_fleet_next_args_cannot_enable_execute(fleet_ws):
+    out = call(_ft(fleet_ws), "aegis_fleet_next", {"execute": True, "dry_run": False})
+    assert out["dry_run"] is True and all(r.get("dry_run") for r in out["results"])
+
+
+def test_fleet_execute_flag_is_server_side(fleet_ws, monkeypatch):
+    import aegis.fleet.executor as ex
+    seen = {}
+    monkeypatch.setattr(ex, "execute", lambda *a, **k: seen.update(k) or [])
+    out = call(_ft(fleet_ws, fleet_execute=True), "aegis_fleet_next", {})
+    assert out["dry_run"] is False and seen["dry_run"] is False
+    assert seen["actor"].endswith("/mcp")
+
+
+def test_fleet_discover_writes_only_suggestions(fleet_ws, monkeypatch):
+    import aegis.fleet.discover as d
+    monkeypatch.setattr(d, "suggest", lambda fleet, checkouts, st: [
+        {"verifier": "sig", "signer": "ver", "evidence": ["x"]}])
+    monkeypatch.setattr("aegis.fleet.executor.Checkout", lambda svc, path: type("C", (), {"path": path})())
+    out = call(_ft(fleet_ws), "aegis_fleet_discover", {})
+    assert out["suggestions"][0]["verifier"] == "sig" and out["recorded"] == 1
+    from aegis.fleet.ledger import Ledger
+    from aegis.fleet.manifest import load
+    es = Ledger(str(fleet_ws / ".aegis-fleet"), load(str(fleet_ws / "aegis-fleet.toml"))).entries()
+    assert [e["kind"] for e in es[1:]] == ["edge_suggested"] and es[1]["actor"].endswith("/mcp")
+
+
+def test_fleet_tools_return_structured_errors(fleet_ws):
+    led = fleet_ws / ".aegis-fleet" / "fleet-state.json"
+    led.write_text(led.read_text().replace("genesis", "genesiX", 1))
+    for name in FLEET_TOOLS:
+        out = call(_ft(fleet_ws), name, {})
+        assert "error" in out and out["error_kind"] == "ledger", name
+    os.remove(fleet_ws / "aegis-fleet.toml")
+    out = call(_ft(fleet_ws), "aegis_fleet_status", {})
+    assert "error" in out
+
+
+def test_mcp_cannot_write_operator_kind(fleet_ws):
+    from aegis.fleet import operator_key as ok
+    from aegis.fleet.ledger import Ledger
+    from aegis.fleet.manifest import load
+    led = Ledger(str(fleet_ws / ".aegis-fleet"), load(str(fleet_ws / "aegis-fleet.toml")))
+    with pytest.raises(ok.OperatorKeyError):
+        led.append("mode_confirmed", {"service": "sig"}, "t/mcp")
+    assert len(led.entries()) == 1
+    import inspect
+    import aegis.mcp_server as m
+    src = inspect.getsource(m)
+    for word in ("mode_confirmed", "edge_confirmed", "edge_rejected", "key_collected", "operator_key", "executor.confirm",
+                 "executor.override", "edge_accept", "add_key", "trust_update", "graph_ack", "repin"):
+        assert word not in src, word
+
+
+# ------------------------------------------------------------------ fleet review fixes
+@pytest.mark.parametrize("kw", [{"manifest": "/etc/passwd"}, {"manifest": "../aegis-fleet.toml"},
+                                {"fleet_dir": "/tmp/x"}, {"fleet_dir": "../fd"}])
+def test_fleet_paths_must_stay_inside_workspace(fleet_ws, kw):
+    from aegis.mcp_server import WorkspaceError
+    with pytest.raises(WorkspaceError, match="outside the workspace"):
+        _ft(fleet_ws, **kw)
+
+
+def test_fleet_dir_symlink_escape_refused(fleet_ws, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", fleet_ws / "linked")
+    from aegis.mcp_server import WorkspaceError
+    with pytest.raises(WorkspaceError, match="outside the workspace"):
+        _ft(fleet_ws, fleet_dir="linked")
+
+
+def test_main_refuses_escaping_fleet_path(fleet_ws, capsys):
+    from aegis.mcp_server import main
+    assert main(["--workspace", str(fleet_ws), "--sandbox", "none", "--allow-unsandboxed",
+                 "--fleet-dir", "/tmp/x"]) == 2
+    assert "outside the workspace" in capsys.readouterr().err
+
+
+def test_fleet_next_pull_requests_truncated_flag(fleet_ws):
+    out = call(_ft(fleet_ws), "aegis_fleet_next", {})
+    assert out["pull_requests_truncated"] is False
+
+
+def test_provider_flags_reach_port_factory(fleet_ws, monkeypatch):
+    import aegis.cli as ac
+    import aegis.fleet.executor as ex
+    seen = {}
+
+    def fake_execute(fleet, led, forge, actions, *, port, **k):
+        port("sig")
+        return []
+    monkeypatch.setattr(ex, "execute", fake_execute)
+    monkeypatch.setattr(ac, "_make_port", lambda a: seen.update(vars(a)))
+    prov = {"provider": "openai-compat", "model": "m1", "base_url": "http://h", "region": "r", "project": "p"}
+    call(_ft(fleet_ws, fleet_execute=True, provider=prov), "aegis_fleet_next", {})
+    assert {k: seen[k] for k in prov} == prov
+
+
+def test_fleet_next_charges_a_cumulative_budget_per_service(fleet_ws, monkeypatch):
+    import aegis.cli as ac
+    import aegis.fleet.executor as ex
+    from aegis.mcp_server import Budget
+    built, outcomes = [], []
+
+    def fake_execute(fleet, led, forge, actions, *, port, **k):
+        try:
+            port("sig")
+            outcomes.append("ran")
+        except ex.PortRefused as err:
+            outcomes.append(str(err))
+        return []
+    monkeypatch.setattr(ex, "execute", fake_execute)
+    monkeypatch.setattr(ac, "_make_port", lambda a: built.append(1))
+    tools = _ft(fleet_ws, fleet_execute=True, max_attempts=2)
+    for _ in range(3):
+        call(tools, "aegis_fleet_next", {})
+    assert outcomes[:2] == ["ran", "ran"] and "2 model runs used for sig" in outcomes[2] and len(built) == 2
+    b = Budget(2)
+    assert b.used_key(b.fleet_key("/nonexistent/sig.git", "sig")) == 2
+    b.reset()
+    call(tools, "aegis_fleet_next", {})
+    assert outcomes[3] == "ran"
