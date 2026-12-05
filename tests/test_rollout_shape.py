@@ -197,6 +197,47 @@ def test_helper_shadowed_flagged(tmp_path, rel, src):
     assert [(p.file, p.reason) for p in problems] == [(rel, "helper shadowed")]
 
 
+_W = "AEGIS_PQC_SIGNATURE_MODE"
+
+
+@pytest.mark.parametrize("src", [
+    f"import os\nos.environ['{_W}'] = 'accept-both'\n",
+    f"import os\nos.environ.setdefault('{_W}', 'sign-hybrid')\n",
+    f"import os\nos.environ.update({{'{_W}': 'classical'}})\n",
+    f"import os\nos.environ.update({_W}='classical')\n",
+    f"import os\nos.environ.pop('{_W}', None)\n",
+    f"import os\nos.environ.__setitem__('{_W}', 'classical')\n",
+    f"import os\nos.environ.__delitem__('{_W}')\n",
+    f"import os\ndel os.environ['{_W}']\n",
+    f"import os\nos.environ['{_W}'] += ''\n",
+    f"import os\nos.environ |= {{'{_W}': 'classical'}}\n",
+    f"import os\nos.environ['X'], os.environ['{_W}'] = 'a', 'b'\n",
+    f"import os\nos.putenv('{_W}', 'classical')\n",
+    f"import os\nos.unsetenv('{_W}')\n",
+    "import os\nos.environ['AEGIS_PQC_PEER_KEYS'] = '{}'\n",
+    "import os\nM = 'MODE'\nos.environ[f'AEGIS_PQC_SIGNATURE_{M}'] = 'classical'\n",
+    f"from os import environ\nenviron['{_W}'] = 'classical'\n",
+    f"from os import environ as E\nE.setdefault('{_W}', 'classical')\n",
+    f"from os import putenv as P\nP('{_W}', 'classical')\n",
+    "import os\nfrom . import aegis_pqc_rollout as rollout\nos.environ[rollout.SETTING] = 'classical'\n",
+    "import os\nfrom .aegis_pqc_rollout import PEER_KEYS_SETTING as K\nos.environ.setdefault(K, '{}')\n",
+    f"import os\ndef boot():\n    os.environ['{_W}'] = 'classical'\n",
+])
+def test_rollout_setting_written_flagged(tmp_path, src):
+    problems = _check(tmp_path, _staged(), extra={"pkg/boot.py": src})
+    assert [(p.file, p.reason) for p in problems] == [("pkg/boot.py", "rollout setting written")], problems
+
+
+@pytest.mark.parametrize("rel,src", [
+    ("pkg/boot.py", f"import os\nm = os.environ.get('{_W}', 'accept-both')\nn = os.environ['{_W}']\n"),
+    ("pkg/boot.py", f"import os\nok = '{_W}' in os.environ\nos.getenv('{_W}')\n"),
+    ("pkg/boot.py", "import os\nos.environ['OTHER_SETTING'] = '1'\nos.environ.setdefault('X', 'AEGIS')\n"),
+    ("tests/test_boot.py", f"import os\nos.environ['{_W}'] = 'hybrid-only'\n"),   # test files may set it
+])
+def test_rollout_setting_reads_and_test_files_not_flagged(tmp_path, rel, src):
+    assert _check(tmp_path, _staged(), extra={rel: src}) == []
+
+
 def test_legitimate_helper_import_is_not_shadowing(tmp_path):
     extra = {"pkg/__init__.py": "from . import aegis_pqc_rollout\n", "pkg/flat.py": "import aegis_pqc_rollout\n"}
     assert _check(tmp_path, _staged(), extra=extra) == []
@@ -331,7 +372,7 @@ def test_slot_passed_defs_resolve_lexically(tmp_path, body, expected):
                                                                      for f, ln in expected]
 
 
-def test_inherited_slot_method_and_lambda_wrapping_pass(tmp_path):
+def test_base_class_slot_method_and_lambda_calling_it_pass(tmp_path):
     src = _HEAD + '''
 class Base:
     def _ml(self, p):

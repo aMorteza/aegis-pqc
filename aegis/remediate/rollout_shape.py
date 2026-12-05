@@ -13,9 +13,15 @@ reports, deterministically:
      a helper `mode()` call, or a local name whose every assignment in that function is one;
   5. "helper shadowed": a changed or added file rebinds the module-level name `aegis_pqc_rollout` to something other
      than the helper (assignment, def/class, `import x as aegis_pqc_rollout`), writes a `sys.modules` key that
-     contains it, or calls `setattr`/`*.setattr` with it as the attribute name (or a dotted segment of a string).
+     contains it, or calls `setattr`/`*.setattr` with it as the attribute name (or a dotted segment of a string);
+  6. "rollout setting written": a non-test file writes an environment key that contains `AEGIS_PQC_` (a string
+     constant, f-strings included, or a helper constant such as `rollout.SETTING`), which would pin the mode in code:
+     `environ[k] = v` (also augmented/annotated and tuple targets), `del environ[k]`, `environ |= {...}`,
+     `environ = {...}`, `environ.setdefault/update/pop/__setitem__/__delitem__(...)` (keyword names of `update`
+     included) and `putenv`/`unsetenv`. `environ` is any dotted name ending in `environ` or a
+     `from os import environ [as X]` alias; `putenv`/`unsetenv` match by call name or `from os import` alias.
 
-Rules 3-5 look only at Python files the patch changed or added, minus the helper itself; rules 3 and 4 also skip
+Rules 3-6 look only at Python files the patch changed or added, minus the helper itself; rules 3, 4 and 6 also skip
 test files. Helper references resolve through `import aegis_pqc_rollout [as X]`, `import pkg.aegis_pqc_rollout`,
 `from <pkg or .> import aegis_pqc_rollout [as X]` and `from <...>aegis_pqc_rollout import sign [as s], verify, mode`.
 
@@ -31,7 +37,9 @@ As conservative as `wire_contract.py`: what it cannot see is unchecked, never a 
   - the oqs object API (`sig = oqs.Signature(...); sig.sign(p)`): the call name carries no PQC name;
   - `functools.partial` beyond its first argument when passed in a slot, and partial objects bound to names;
   - helper callables passed through containers or variables; dynamic names (`getattr` by string, f-strings,
-    `importlib`); a `global aegis_pqc_rollout` rebinding inside a function; helper calls at module level (rule 4)."""
+    `importlib`); a `global aegis_pqc_rollout` rebinding inside a function; helper calls at module level (rule 4);
+  - rule 6: `environ` held in a variable (`e = os.environ; e[k] = v`), keys built from variables or concatenation
+    of non-constant parts, `os.environb`, and writes made by subprocesses or other libraries."""
 from __future__ import annotations
 
 import ast
@@ -40,6 +48,7 @@ import re
 from dataclasses import dataclass, field
 
 from .. import rollout_helper
+from ..data import aegis_pqc_rollout as _helper_module
 from ..findings import is_test_path
 from . import wire_contract
 
@@ -48,6 +57,8 @@ PQC_SLOT = {"sign": (3, "sign_pqc"), "verify": (4, "verify_pqc")}  # positional 
 MISSING, SHADOWED = "helper missing or modified", "helper shadowed"
 _OP = re.compile(r"(^|_)(sign|verify)(_|$)", re.I)  # call names that sign or verify
 OUTSIDE, BAD_MODE = "PQC call outside a helper callable", "mode is not a helper mode() call"
+SETTING_WRITTEN, ENV_PREFIX = "rollout setting written", "AEGIS_PQC_"
+_ENV_METHODS = {"setdefault", "update", "pop", "__setitem__", "__delitem__"}
 
 
 @dataclass(frozen=True)
@@ -122,6 +133,7 @@ def check(pre: str, tree: str, helper_rel: str, migrated: dict[str, set[str]]) -
         out += _shadowing(after, rel)
         if not is_test_path(rel):
             out += _calls(after, _parse(os.path.join(pre, rel)), rel)
+            out += _env_writes(after, rel)
     return sorted(set(out), key=lambda p: (p.file, p.line, p.function, p.reason))
 
 
@@ -356,6 +368,63 @@ def _shadowing(tree: ast.Module, rel: str) -> list[ShapeProblem]:
                     any(_mentions(a) for a in list(n.args) + [k.value for k in n.keywords]):
                 flag(n)
     return out
+
+
+# ---- rule 6
+def _env_writes(tree: ast.Module, rel: str) -> list[ShapeProblem]:
+    refs = helper_aliases(tree)
+    env, setters = {"environ"}, {"putenv", "unsetenv"}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module == "os":
+            for a in n.names:
+                (env if a.name == "environ" else setters if a.name in ("putenv", "unsetenv") else set()).add(
+                    a.asname or a.name)
+
+    def is_env(node) -> bool:
+        d = wire_contract._dotted(node)
+        return d is not None and (d in env or d.endswith(".environ"))
+
+    def keyed(*nodes) -> bool:
+        return any(_rollout_key(x, refs) for x in nodes if x is not None)
+
+    out = []
+    for n in ast.walk(tree):
+        hit = False
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
+            for t in n.targets if isinstance(n, (ast.Assign, ast.Delete)) else [n.target]:
+                for sub in ast.walk(t):
+                    if isinstance(sub, ast.Subscript) and is_env(sub.value) and keyed(sub.slice):
+                        hit = True
+                if is_env(t) and not isinstance(n, ast.Delete) and keyed(n.value):
+                    hit = True   # environ |= {...} / environ = {...}
+        elif isinstance(n, ast.Call):
+            f = n.func
+            args = list(n.args) + [k.value for k in n.keywords]
+            if isinstance(f, ast.Attribute) and f.attr in _ENV_METHODS and is_env(f.value):
+                hit = keyed(*args) or any(k.arg and ENV_PREFIX in k.arg for k in n.keywords)
+            elif _last(f) in setters or (isinstance(f, ast.Attribute) and f.attr in ("putenv", "unsetenv")):
+                hit = keyed(*args)
+        if hit:
+            out.append(ShapeProblem(rel, "", n.lineno, SETTING_WRITTEN))
+    return out
+
+
+def _rollout_key(node, refs: HelperRefs) -> bool:
+    """A string constant containing AEGIS_PQC_, or a helper constant whose value does (`rollout.SETTING`)."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and ENV_PREFIX in sub.value:
+            return True
+        name = None
+        if isinstance(sub, ast.Attribute):
+            base = wire_contract._dotted(sub.value)
+            if base is not None and (base in refs.modules or base.split(".")[-1] == STEM):
+                name = sub.attr
+        elif isinstance(sub, ast.Name):
+            name = refs.functions.get(sub.id)
+        value = getattr(_helper_module, name, None) if name else None
+        if isinstance(value, str) and ENV_PREFIX in value:
+            return True
+    return False
 
 
 def _module_level(tree: ast.Module):
