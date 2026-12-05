@@ -9,5 +9,7 @@
 #   docker buildx imagetools inspect python:3.12-slim-bookworm
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 RUN pip install --no-cache-dir pytest==9.2.0 cryptography==50.0.2 pqcrypto==1.0.0
+# git: real repository test suites call it (the base image ships without it).
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 sandbox
 USER sandbox

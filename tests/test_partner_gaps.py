@@ -24,6 +24,15 @@ def test_packaged_dockerfile_matches_repo_copy():
     assert "COPY" not in sandbox_image.dockerfile_text()  # builds from stdin with no context
 
 
+def test_python_sandbox_image_has_git():
+    flat = (ROOT / sandbox_image.DOCKERFILE_REL).read_text().replace("\\\n", " ")
+    git_runs = [line for line in flat.splitlines()
+                if line.startswith("RUN ") and "apt-get install -y --no-install-recommends git" in line
+                and "rm -rf /var/lib/apt/lists/*" in line]
+    assert git_runs, "sandbox image must install git (real repo test suites call it)"
+    assert flat.index(git_runs[0]) < flat.index("USER sandbox")
+
+
 def test_missing_image_hold_names_the_fix(monkeypatch):
     import subprocess
     calls = []
