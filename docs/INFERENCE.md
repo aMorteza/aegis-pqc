@@ -47,8 +47,10 @@ python3 tools/aegis-verify.py bundle out/run/tree/.aegis/attestations/<work-item
 
 Each work item ends **SHIP** (with a signed bundle) or **HOLD** (with a reason). The run record is
 `out/run/remediation-run.json`. The patched tree is `out/run/tree`, with each shipped item's bundle at
-`.aegis/attestations/<work-item>.json`. [PILOT-RUNBOOK.md](PILOT-RUNBOOK.md) walks through review and verification. Aegis never pushes or opens a pull request:
-a person reviews the patch and the model-written PR description.
+`.aegis/attestations/<work-item>.json`. [PILOT-RUNBOOK.md](PILOT-RUNBOOK.md) walks through review and verification. `aegis remediate` never pushes or opens a pull request:
+a person reviews the patch and the model-written PR description. The one exception is the fleet planner:
+`aegis fleet next --execute` (or an MCP server started with `--fleet-execute`) pushes branches and opens pull
+requests, only with the operator's own `gh` login ([FLEET.md](FLEET.md)).
 
 Useful options (all in `aegis remediate --help`):
 

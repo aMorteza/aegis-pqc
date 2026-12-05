@@ -102,6 +102,11 @@ aegis remediate path/to/your/repo --out out/run --provider anthropic   # or bedr
 - **Bring your own agent.** `aegis mcp` lets Claude Code, Cursor or any MCP client write the patch, while Aegis
   runs the same gate and signs the result ([docs/MCP.md](docs/MCP.md)).
 
+- **Fleet rollout.** `aegis fleet` orders the staged rollout across many repositories and tracks it in a signed
+  ledger ([docs/FLEET.md](docs/FLEET.md)). `aegis remediate` and every other command never push or open a pull
+  request; the one exception is `aegis fleet next --execute` (or `aegis mcp --fleet-execute`), which does so only with
+  your own `gh` login.
+
 Details, data handling and limits: [docs/INFERENCE.md](docs/INFERENCE.md).
 
 ## How it works
@@ -225,6 +230,7 @@ aegis/remediate/       remediation orchestrator: work items, context, guarded pa
 tools/aegis-verify.py  standalone single-file verifier
 tools/pilot-dryrun.sh  offline end-to-end dry run (docs/PILOT-RUNBOOK.md)
 tools/measure.py       published scanner precision/recall and remediation numbers (docs/MEASUREMENTS.md)
+docs/FLEET.md          fleet planner: manifest, operator key, unlock rules, ledger
 rust/aegis-migrate/    Rust port of the scanner
 examples/              reference services used by the migration patterns
 docs/                  spec, roadmap, demo output

@@ -27,7 +27,8 @@ re-anchors, explicit key management, CI and packaging.
 - [x] model qualification suite with scored fixtures (`aegis qualify`)
 - [ ] first published qualification report on a frontier model
 - [x] wire-compatibility: staged rollout with dual-accept windows (`AEGIS_PQC_SIGNATURE_MODE`, bundle format 1.3)
-- [ ] wire-compatibility: protocol negotiation and cross-service rollout sequencing
+- [x] wire-compatibility: cross-service rollout sequencing (`aegis fleet`, [FLEET.md](FLEET.md))
+- [ ] wire-compatibility: protocol negotiation
 
 ## Open attestation standard
 - [x] subject binding: repository, base and head trees and commit, migration policy (format 1.1)

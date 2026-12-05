@@ -249,7 +249,9 @@ not a git repository root (for example a subdirectory of a monorepo), the bundle
 
 ### Turn a SHIP into a pull request
 
-Aegis never pushes, merges or opens pull requests. A person does:
+`aegis remediate` never pushes, merges or opens pull requests. A person does. (The only exception is
+`aegis fleet next --execute`, or an MCP server started with `--fleet-execute`, which pushes and opens pull requests
+with the operator's own `gh` login; it never merges. See [FLEET.md](FLEET.md).)
 
 ```bash
 cd "$REPO"
