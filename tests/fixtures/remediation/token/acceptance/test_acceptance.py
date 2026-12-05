@@ -46,3 +46,11 @@ def test_accept_both_accepts_both_kinds(monkeypatch):
     hybrid = t.sign(b"m")
     monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "accept-both")
     assert t.verify(b"m", classical) and t.verify(b"m", hybrid) and len(hybrid) > len(classical)
+
+
+def test_classical_mode_rejects_hybrid(monkeypatch):
+    t = TokenService()
+    monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "sign-hybrid")
+    hybrid = t.sign(b"m")
+    monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "classical")
+    assert not t.verify(b"m", hybrid) and t.verify(b"m", t.sign(b"m")) and len(t.sign(b"m")) == 64

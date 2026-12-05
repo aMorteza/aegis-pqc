@@ -115,7 +115,10 @@ def test_classical_mode_reads_no_pqc_key(monkeypatch):
     import aegis_pqc_rollout
     calls = []
     monkeypatch.setattr(aegis_pqc_rollout, "peer_pqc_key", lambda pk: calls.append(pk))
-    s = _svc(monkeypatch, "classical")
-    assert s.verify(b"m", s.sign(b"m")) is True and calls == [] and s._ml is None
+    s = _svc(monkeypatch)
+    h = _hybrid_sig(monkeypatch, TokenService(), b"m")
+    monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "classical")
+    assert s.verify(b"m", s.sign(b"m")) is True and s.verify(b"m", h) is False
+    assert calls == [] and s._ml is None
     monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", "accept-both")
     assert s.verify(b"m", s.sign(b"m")) is True and len(calls) == 1

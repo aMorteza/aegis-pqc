@@ -76,3 +76,25 @@ def test_accept_both_accepts_both_kinds(tmp_path, monkeypatch):
     assert iss.verify(classical)["sub"] == "svc" and iss.verify(hybrid)["sub"] == "svc"
     assert len(unb64(hybrid.split(".")[2])) > len(unb64(classical.split(".")[2]))
     assert (tmp_path / "ed25519.key").read_bytes() == key.private_bytes_raw()
+
+
+def _legacy_eddsa_reader_accepts(token, public_key):
+    """What an unpatched reader does: alg must be "EdDSA" and the Ed25519 signature must cover the signing input."""
+    h, b, s = token.split(".")
+    if json.loads(unb64(h)).get("alg") != "EdDSA":
+        return False
+    try:
+        public_key.verify(unb64(s), (h + "." + b).encode())
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.parametrize("mode", (None, "classical", "accept-both"))
+def test_unpatched_readers_still_accept_tokens_before_sign_hybrid(tmp_path, monkeypatch, mode):
+    if mode:
+        monkeypatch.setenv("AEGIS_PQC_SIGNATURE_MODE", mode)
+    key = _existing(tmp_path)
+    tok = JwtIssuer(str(tmp_path)).issue({"sub": "svc"})
+    assert _legacy_eddsa_reader_accepts(tok, key.public_key())
+    assert not _legacy_eddsa_reader_accepts(tok, Ed25519PrivateKey.generate().public_key())

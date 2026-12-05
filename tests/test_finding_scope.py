@@ -386,7 +386,7 @@ def test_staged_python_ship_binds_the_staged_policy_hash(tmp_path, aegis_home):
     pytest.importorskip("jsonschema")
     import hashlib
 
-    from test_qualify import reference_script
+    from _qualify_helpers import reference_script
     (w,) = plan(scan_path(str(FIX / "wrapper" / "before")))[0]
     o, _ = _orch(reference_script("wrapper"), attempts=2)
     (it,) = o.run(str(FIX / "wrapper" / "before"), str(tmp_path / "out"))["items"]

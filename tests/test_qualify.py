@@ -55,18 +55,13 @@ import sys
 
 from aegis.qualify import _score, load_expectation
 from aegis.remediate import mutants as mutgen
+from _qualify_helpers import (REF_TEST_FILE, _lang, _ref_test_path, _root, _staged, reference_diff,  # noqa: F401
+                              reference_script, reference_tests)
 
-def _root(name):
-    return os.path.join(DEFAULT_FIXTURES, name)
 
 
 ALL_FIXTURES = [n for n, p in discover(DEFAULT_FIXTURES) if load_expectation(p)]
 TOOLCHAIN = {"Python": None, "Go": "go", "Rust": "cargo"}
-ECOSYSTEM = {"Python": "pypi", "Go": "go", "Rust": "crates"}
-
-
-def _lang(name):
-    return load_expectation(os.path.join(_root(name), "before")).get("language", "Python")
 
 
 def _runnable(name):
@@ -96,84 +91,14 @@ def _pytest(tree, *args):
     return _run_tests(tree, "Python", *args)
 
 
-REF_TEST_FILE = {"Python": "reference_tests.py", "Go": "reference_tests.go", "Rust": "reference_tests.rs"}
-REF_TEST_PATH = {"Python": "tests/test_pqc_reference.py"}
-
-
-def _ref_test_path(name):
-    exp = load_expectation(os.path.join(_root(name), "before"))
-    return exp.get("reference_tests_path") or REF_TEST_PATH[_lang(name)]
-
-
-def reference_tests(name):
-    """[(work item, reference test source file, tree path)] in plan order. One item by default; a multi-item fixture
-    maps each item's directory to its own pair in expected.json "reference_tests"."""
-    exp = load_expectation(os.path.join(_root(name), "before"))
-    items = tr.items_for(name)
-    per_item = exp.get("reference_tests")
-    if per_item is None:
-        (w,) = items
-        return [(w, REF_TEST_FILE[_lang(name)], _ref_test_path(name))]
-    assert sorted(per_item) == sorted(w.directory for w in items), name
-    return [(w, *per_item[w.directory]) for w in items]
-
-
-def _reference_tree(name):
-    exp = load_expectation(os.path.join(_root(name), "before"))
-    return os.path.join(_root(name), exp.get("reference", "after"))
-
-
-def reference_diff(name):
-    """before -> reference diff without the rollout helper: Aegis installs it for staged items, and a patch may not
-    touch it. Cutover reference trees have no helper, so their diff is unchanged."""
-    import tempfile
-    with tempfile.TemporaryDirectory() as td:
-        ref = os.path.join(td, "ref")
-        shutil.copytree(_reference_tree(name), ref, ignore=shutil.ignore_patterns(rollout_helper.FILENAME, "__pycache__"))
-        diff, touches = tr.make_diff(os.path.join(_root(name), "before"), ref)
-    return diff, touches
-
-
-def _staged(name):
-    """Does the qualification scope stage this fixture's items (Python Ed25519)?"""
-    w = tr.items_for(name)[0]
-    return scopes.load(scopes.QUALIFICATION_SCOPE).strategy(w.policy.id, w.language) == "staged"
-
-
-def _item_diff(diff, touches, w):
-    """The part of a whole-fixture diff inside one work item's allowed paths."""
-    keep = [t for t in touches if any(t.startswith(a) for a in w.allowed_paths)]
-    chunks, cur = [], None
-    for line in diff.splitlines(True):
-        if line.startswith("--- "):
-            cur = []
-            chunks.append(cur)
-        cur.append(line)
-    out = ["".join(c) for c in chunks
-           if any(c[1].rstrip("\n").removeprefix("+++ b/") == t for t in keep)]
-    return "".join(out), keep
-
-
-def reference_script(name, refuse=False):
-    """What the reference model answers on each fixture, recorded: patch (before -> reference tree), tests, PR text."""
-    exp = load_expectation(os.path.join(_root(name), "before"))
-    if refuse or exp.get("reference") == "refuse":
-        return [{"__stop__": "refusal", "detail": "cannot migrate without breaking deployed verifiers"}]
-    lang = _lang(name)
-    diff, touches = reference_diff(name)
-    plan = reference_tests(name)
-    script = []
-    for w, src, path in plan:
-        d, t = _item_diff(diff, touches, w) if len(plan) > 1 else (diff, touches)
-        p = tr.proposal(w.id, d, t, exp.get("dependencies", ["pqcrypto"]))
-        for dep in p["new_dependencies"]:
-            dep["ecosystem"] = ECOSYSTEM[lang]
-        if w.policy.rule == "ECDH_X25519":
-            p["key_material_changes"] = [{"kind": "new-keypair", "algorithm": "ML-KEM-768", "persisted_via": "in-memory"}]
-        with open(os.path.join(_root(name), src), encoding="utf-8") as f:
-            tests = f.read()
-        script += [p, tr.make_test_proposal(w.id, tests, path=path), tr.PR_DESC]
-    return script
+def test_split_diff_headers_preamble_and_deletions():
+    from _qualify_helpers import split_diff
+    a = "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n--- not a header\n+++ nor this\n keep\n"
+    b = "diff --git a/p/y.py b/p/y.py\nnew file mode 100644\n--- /dev/null\n+++ b/p/y.py\n@@ -0,0 +1 @@\n+y\n"
+    got = split_diff("preamble line\n" + a + b)
+    assert [p for p, _ in got] == ["x.py", "p/y.py"] and got[0][1] == a and got[1][1] == b
+    with pytest.raises(ValueError, match="deletion"):
+        split_diff("--- a/x.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")
 
 
 def test_fixture_set_spans_the_families():
