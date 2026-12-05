@@ -39,12 +39,12 @@ def gitenv(tmp_path, monkeypatch):
         monkeypatch.setenv(f"GIT_{who}_EMAIL", "fleet@example.com")
 
 
-def _origin(tmp_path, name, src=FIX, extra=None):
+def _origin(tmp_path, name, src=FIX, extra=None, prefix=""):
     bare = tmp_path / f"{name}.git"
     _git("init", "--bare", "-b", "main", str(bare), cwd=tmp_path)
     seed = tmp_path / f"seed-{name}"
     if src:
-        shutil.copytree(src, seed, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(src, seed / prefix if prefix else seed, ignore=shutil.ignore_patterns("__pycache__"))
     else:
         seed.mkdir()
         (seed / "README").write_text("x\n")
@@ -59,11 +59,12 @@ def _origin(tmp_path, name, src=FIX, extra=None):
 
 
 def _svc(sid, repo, roles=("signer", "verifier"), language="Python", mode_config=None, peer_keys_config=None,
-         keys_=(ED,)):
+         keys_=(ED,), path=".", self_verifies=None):
     signer = "signer" in roles
-    return Service(id=sid, repo=repo, path=".", language=language, roles=frozenset(roles),
+    return Service(id=sid, repo=repo, path=path, language=language, roles=frozenset(roles),
                    signer_ed25519_public_keys=tuple(keys_) if signer else (),
-                   max_signature_lifetime_s=3600 if signer else 0, external_verifiers="none", self_verifies=signer,
+                   max_signature_lifetime_s=3600 if signer else 0, external_verifiers="none",
+                   self_verifies=signer if self_verifies is None else self_verifies,
                    mode_config=mode_config, peer_keys_config=peer_keys_config)
 
 
@@ -128,8 +129,9 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
 
 
 def test_code_action_opens_pr_and_records(tmp_path, monkeypatch):
-    repo = _origin(tmp_path, "svc")
-    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+    """Monorepo layout: the service lives under apps/svc; every pushed path carries that prefix."""
+    repo = _origin(tmp_path, "svc", prefix="apps/svc", extra={"README": "monorepo\n"})
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo, path="apps/svc")})
     forge = FakeForge(str(tmp_path / "forge"))
     ports = _reference()
     (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, ports)
@@ -142,7 +144,7 @@ def test_code_action_opens_pr_and_records(tmp_path, monkeypatch):
     assert entry["data"] == {"service": "svc", "kind": "code", "url": res["pr"], "branch": br, "head_sha": head}
     wis = sorted(res["shipped"])
     pushed = sorted(_git("diff", "--name-only", "main", br, cwd=repo).split())
-    assert pushed == sorted([f".aegis/attestations/{w}.json" for w in wis] + [
+    assert pushed == sorted("apps/svc/" + p for p in [f".aegis/attestations/{w}.json" for w in wis] + [
         "signer/aegis_pqc_rollout.py", "signer/service.py", "tests/test_pqc_signer.py",
         "tests/test_pqc_verifier.py", "verifier/aegis_pqc_rollout.py", "verifier/service.py"])
     (pr,) = _prs(forge)
@@ -232,6 +234,54 @@ def test_hold_recorded_and_nothing_pushed(tmp_path, monkeypatch):
     (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, ports)
     assert "hold" in res and ports.services == ["svc", "svc"]
     assert ledger.entries()[-1]["data"]["head"] == _git("rev-parse", "main", cwd=repo).strip() != main
+
+
+def _partial():
+    """The first planned item gets the reference answers (SHIP); the other is refused (HOLD)."""
+    from _qualify_helpers import reference_script
+    return _Ports(lambda: reference_script("staged_services")[:3] + [{"__stop__": "refusal", "detail": "no"}] * 20)
+
+
+def test_signer_only_partial_ship_pushes_and_reports_held(tmp_path, monkeypatch):
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo, roles=("signer",), self_verifies=False)})
+    forge = FakeForge(str(tmp_path / "forge"))
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _partial())
+    assert len(res["shipped"]) == 1 and len(res["held_items"]) == 1 and "HOLD" in res["held_items"][0]
+    (pr,) = _prs(forge)
+    assert res["held_items"][0] in pr["body"] and _branches(repo) == ["aegis/svc/pqc-staged"]
+    assert "hold" not in _kinds(ledger) and _kinds(ledger)[-1] == "pr_opened"
+    pushed = _git("diff", "--name-only", "main", "aegis/svc/pqc-staged", cwd=repo).split()
+    assert f".aegis/attestations/{res['shipped'][0]}.json" in pushed
+    assert not any(p.endswith(f"{res['held_items'][0].split()[0]}.json") for p in pushed)
+
+
+@pytest.mark.parametrize("roles", [("signer", "verifier"), ("signer",)])  # a self-verifying signer verifies itself
+def test_verifier_partial_ship_holds_and_pushes_nothing(tmp_path, monkeypatch, roles):
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo, roles=roles)})
+    forge = FakeForge(str(tmp_path / "forge"))
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, _partial())
+    entry = ledger.entries()[-1]
+    assert entry["kind"] == "hold" and res["hold"] == entry["data"]["reasons"] and len(res["hold"]) == 1
+    assert _branches(repo) == [] and _prs(forge) == []
+
+
+def test_monorepo_services_get_own_clones_and_branches(tmp_path, monkeypatch):
+    values = "env:\n  AEGIS_PQC_SIGNATURE_MODE: classical\n"
+    repo = _origin(tmp_path, "mono", src=None, extra={"a/values.yaml": values, "b/values.yaml": values})
+    services = {s: _svc(s, repo, path=s, mode_config={"file": f"{s}/values.yaml", "key": "env.AEGIS_PQC_SIGNATURE_MODE"})
+                for s in ("a", "b")}
+    fleet, ledger = make_env(tmp_path, monkeypatch, services)
+    forge = FakeForge(str(tmp_path / "forge"))
+    res = _run(fleet, ledger, forge, [Action(s, "mode", "accept-both", ()) for s in ("a", "b")], tmp_path, _never)
+    assert [r["branch"] for r in res] == ["aegis/a/pqc-mode-accept-both", "aegis/b/pqc-mode-accept-both"]
+    assert sorted(_branches(repo)) == ["aegis/a/pqc-mode-accept-both", "aegis/b/pqc-mode-accept-both"]
+    for s in ("a", "b"):
+        assert _git("diff", "--name-only", "main", f"aegis/{s}/pqc-mode-accept-both", cwd=repo).split() == [
+            f"{s}/values.yaml"]
+        assert (tmp_path / "work" / s / ".git").is_dir()
+    assert len(_prs(forge)) == 2 and _kinds(ledger).count("pr_opened") == 2
 
 
 def test_mode_config_pr_and_checklist_fallback(tmp_path, monkeypatch):

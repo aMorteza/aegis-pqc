@@ -266,7 +266,9 @@ class _Run:
         held = [f"{it['id']} ({it['directory'] or '.'}): {it['verdict']}" for it in items if it["verdict"] != "SHIP"]
         if not items:
             held = ["no work items found"]
-        if not ship or ("verifier" in svc.roles and held):
+        # a self-verifying signer is a verifier of itself (section 3): an unpatched verify path holds it too
+        verifies = "verifier" in svc.roles or svc.self_verifies
+        if not ship or (verifies and held):
             self.ledger.append("hold", {"service": svc.id, "reasons": held, "head": co.head}, self.actor)
             return {"hold": held}
         tree = os.path.join(run_dir, "tree")
