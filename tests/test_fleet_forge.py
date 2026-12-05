@@ -150,3 +150,15 @@ def test_create_pr_empty_output_and_pr_state_url(monkeypatch):
         GhCliForge().create_pr("o/r", BR, "main", "T", "B")
     with pytest.raises(ValueError):
         GhCliForge().pr_state("--repo=evil")
+
+
+def test_prestaged_unrelated_file_not_committed(tmp_path, repo):
+    bare, co = repo
+    (co / "ok.txt").write_text("ok\n")
+    (co / "pre.txt").write_text("staged earlier\n")
+    _git("add", "pre.txt", cwd=co)
+    FakeForge(str(tmp_path / "forge")).push_branch(str(co), BR, "m", ["ok.txt"], None)
+    files = _git("ls-tree", "-r", "--name-only", BR, cwd=bare)
+    assert "ok.txt" in files and "pre.txt" not in files
+    FakeForge(str(tmp_path / "f2")).push_branch(str(co), "aegis/svc-b/pqc-staged", "m", [], None)
+    assert "pre.txt" not in _git("ls-tree", "-r", "--name-only", "aegis/svc-b/pqc-staged", cwd=bare)

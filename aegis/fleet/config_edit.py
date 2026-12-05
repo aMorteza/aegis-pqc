@@ -169,13 +169,22 @@ def _edit_json(text: str, dotted: str, value: str) -> str | None:
     return out + ("\n" if text.endswith("\n") else "")
 
 
-def set_key(path: str, dotted_key: str, value: str) -> bool:
-    """Set an existing scalar key to `value`. Returns False (file untouched) if it cannot be done safely."""
+def set_key(path: str, dotted_key: str, value: str, root: str | None = None) -> bool:
+    """Set an existing scalar key to `value`. Returns False (file untouched) if it cannot be done safely.
+
+    With `root` (the checkout), only symlinks at or below root are refused; ancestors of root may be symlinks
+    (macOS /tmp, /var). Without it, no symlink anywhere in the path is accepted.
+    """
     if not isinstance(value, str) or _has_bad_chars(value) or not dotted_key:
         return False
-    real = os.path.realpath(path)
-    if real != os.path.abspath(path) or os.path.islink(path) or not os.path.isfile(real):
-        return False
+    if root is None:
+        real = os.path.realpath(path)
+        if real != os.path.abspath(path) or os.path.islink(path) or not os.path.isfile(real):
+            return False
+    else:
+        real = _resolve_under_root(path, root)
+        if real is None or not os.path.isfile(real):
+            return False
     name = os.path.basename(real).lower()
     ext = os.path.splitext(name)[1]
     try:
@@ -202,6 +211,28 @@ def set_key(path: str, dotted_key: str, value: str) -> bool:
     if new_text == text:
         return True
     return _atomic_write(real, new_text)
+
+
+def _resolve_under_root(path: str, root: str) -> str | None:
+    root_real = os.path.realpath(root)
+    ap = os.path.abspath(path)
+    for base in (os.path.abspath(root), root_real):
+        if ap == base or ap.startswith(base + os.sep):
+            rel = os.path.relpath(ap, base)
+            break
+    else:
+        return None
+    cur = root_real
+    for part in rel.split(os.sep):
+        if part in ("", ".", ".."):
+            return None
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return None
+    real = os.path.realpath(cur)
+    if real != cur or not (real == root_real or real.startswith(root_real + os.sep)):
+        return None
+    return real
 
 
 def _has_bad_chars(value: str) -> bool:

@@ -86,12 +86,14 @@ def _git_push_branch(checkout: str, branch: str, message: str, paths: list[str],
     _run(git + ["switch", "-C", branch])
     if paths:
         _run(git + ["add", "--"] + paths)
-    staged = subprocess.run(git + ["diff", "--cached", "--quiet"], shell=False, check=False,
-                            capture_output=True, timeout=TIMEOUT)
-    if staged.returncode == 1:
-        _run(git + ["commit", "--no-verify", "-m", message])
-    elif staged.returncode != 0:
-        raise ForgeError("git diff failed")
+    if paths:
+        staged = subprocess.run(git + ["diff", "--cached", "--quiet", "--"] + paths, shell=False, check=False,
+                                capture_output=True, timeout=TIMEOUT)
+        if staged.returncode == 1:
+            # `-- paths` commits only these paths, even if other entries were staged beforehand
+            _run(git + ["commit", "--no-verify", "-m", message, "--"] + paths)
+        elif staged.returncode != 0:
+            raise ForgeError("git diff failed")
     sha = _run(git + ["rev-parse", "HEAD"]).strip()
     lease = f"--force-with-lease=refs/heads/{branch}:{expected_remote_sha or ''}"
     try:

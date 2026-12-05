@@ -102,3 +102,28 @@ def test_env_inline_comment_kept(tmp_path):
     p = w(tmp_path, ".env", "A=1 # why\n")
     assert set_key(p, "A", "2")
     assert open(p).read() == "A=2 # why\n"
+
+
+def test_root_allows_symlinked_ancestors_outside_checkout(tmp_path):
+    real = tmp_path / "real"
+    (real / "co" / "sub").mkdir(parents=True)
+    (tmp_path / "lnk").symlink_to(real)
+    f = real / "co" / "sub" / "c.json"
+    f.write_text('{"a": "x"}\n')
+    via = str(tmp_path / "lnk" / "co" / "sub" / "c.json")
+    assert set_key(via, "a", "z", root=str(tmp_path / "lnk" / "co"))
+    assert json.loads(f.read_text()) == {"a": "z"}
+
+
+def test_root_refuses_symlink_inside_checkout(tmp_path):
+    co = tmp_path / "co"
+    co.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "c.json").write_text('{"a": "x"}\n')
+    (co / "d").symlink_to(out)
+    (co / "f.json").symlink_to(out / "c.json")
+    assert not set_key(str(co / "d" / "c.json"), "a", "z", root=str(co))
+    assert not set_key(str(co / "f.json"), "a", "z", root=str(co))
+    assert not set_key(str(out / "c.json"), "a", "z", root=str(co))
+    assert json.loads((out / "c.json").read_text()) == {"a": "x"}
