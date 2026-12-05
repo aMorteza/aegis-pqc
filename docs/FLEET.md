@@ -170,7 +170,10 @@ items. `--execute` performs the actions, with your own `gh` and `git` identity. 
 (`--max-repos` overrides) counts only code actions that run the model.
 
 - **Code PR** `aegis/<service>/pqc-staged`: the existing remediation pipeline with staged rollout, signed bundle at
-  `.aegis/attestations/`. On HOLD nothing is pushed; the HOLD and its reason are recorded.
+  `.aegis/attestations/`. On HOLD nothing is pushed; the HOLD and its reason are recorded. A failure after the
+  model ran and before the push (the shipped tree deletes a file, a recorded file is missing, a path runs through a
+  symlink) is also a HOLD, so the next run skips the service until its default branch moves instead of paying for
+  the model again.
 - **Config PR** `aegis/<service>/pqc-mode-<mode>`: edits the one `mode_config` key. Without `mode_config`, or when
   the file cannot be edited safely (block scalars, symlinks, anything ambiguous), the action is a checklist item.
 - **Peer-key PR** `aegis/<service>/pqc-peer-keys`: writes the `AEGIS_PQC_PEER_KEYS` JSON. Without

@@ -460,7 +460,16 @@ class Ledger:
 
     def verify(self) -> tuple[list, dict]:
         """Chain, signatures, head anchor, genesis pin, and (unless `fleet` is None) the manifest match. On success
-        pins the genesis on first sight and advances the anchor. Returns (entries, final trust state)."""
+        pins the genesis on first sight and advances the anchor. Returns (entries, final trust state).
+
+        Holds the fleet lock, so a concurrent append is never seen half-way (its anchor ahead of the file read here
+        would look like a rollback). Without a fleet directory there is no lock file and nothing to race with."""
+        if not os.path.isdir(self.fleet_dir):
+            return self._verify()
+        with _locked(self.lock_path):
+            return self._verify()
+
+    def _verify(self) -> tuple[list, dict]:
         entries = self.entries()
         state = _verify_pinned(self.fleet_dir, entries)
         if self.fleet is not None:

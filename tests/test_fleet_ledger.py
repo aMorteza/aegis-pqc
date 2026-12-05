@@ -305,6 +305,23 @@ def test_concurrent_append_serialised(env):
         (t, i) for t in "ab" for i in range(20))
 
 
+def test_verify_during_concurrent_appends_never_reports_rollback(env):
+    """verify() takes the fleet lock: reading the file, then the anchor a concurrent append already advanced, would
+    otherwise look like truncation."""
+    led = _genesis(env)
+    child_env = {**os.environ, "AEGIS_HOME": str(env["home"]), "PYTHONPATH": WORKTREE}
+    p = subprocess.Popen([sys.executable, "-c", _CHILD, env["dir"], env["writer"], env["op"], "a"],
+                         env=child_env, cwd=WORKTREE, stderr=subprocess.PIPE)
+    seen = 0
+    while p.poll() is None:
+        entries, _ = led.verify()
+        seen = max(seen, len(entries))
+    _, err = p.communicate(timeout=120)
+    assert p.returncode == 0, err.decode()[-2000:]
+    entries, _ = led.verify()
+    assert len(entries) == 21 and seen >= 1
+
+
 BEHIND = r"ledger is behind its last-seen head \(seq {}\)"
 
 

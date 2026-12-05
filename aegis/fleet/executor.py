@@ -18,7 +18,9 @@ checks for an open pull request the ledger does not know or a remote branch othe
 after push or after `create_pr`): it is adopted (PR found or created, `pr_opened` recorded, no model call) only when
 this work directory's local branch equals the remote one, or the remote equals the recorded head; otherwise conflict.
 Pushed paths are those the run record names for SHIPped items (patch diff, new tests, helper, bundle) that the tree
-diff confirms; a tree change outside that list is a HOLD and nothing is pushed.
+diff confirms; a tree change outside that list is a HOLD and nothing is pushed. Any failure after the model ran
+and before the push (a deletion, a recorded file missing from the tree, a symlink on a path) is a HOLD on the repo
+head too, so the model is not paid for again until the head moves.
 """
 from __future__ import annotations
 
@@ -296,25 +298,29 @@ class _Run:
         # a self-verifying signer is a verifier of itself (section 3): an unpatched verify path holds it too
         verifies = "verifier" in svc.roles or svc.self_verifies
         if not ship or (verifies and held):
-            self.ledger.append("hold", {"service": svc.id, "reasons": held, "head": co.head}, self.actor)
-            return {"hold": held}
+            return self._hold(svc, co, held)
+        # The model has been paid for from here on: a failure to turn the shipped tree into pushable files is a
+        # HOLD on this repo head (retried only once the head moves), never a bare error that re-runs the model.
+        # Push and pull-request failures stay errors: they are transient or need a person, not a new head.
         tree = os.path.join(run_dir, "tree")
-        changed, expected = _changed_files(src, tree), _record_paths(ship)
-        stray = sorted(changed - expected)
-        if stray:
-            reasons = [f"shipped tree changes files outside the run record: {', '.join(stray[:10])}"]
-            self.ledger.append("hold", {"service": svc.id, "reasons": reasons, "head": co.head}, self.actor)
-            return {"hold": reasons}
-        rels = changed & expected
-        paths = []
-        for rel in sorted(rels):
-            if not os.path.isfile(os.path.join(tree, rel)):
-                raise CheckoutError(f"shipped file missing from the run tree: {rel}")
-            paths.append(co.safe_rel(os.path.join(svc.path, rel)))
-        for rel, path in zip(sorted(rels), paths):
-            dst = os.path.join(co.path, path)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(os.path.join(tree, rel), dst)
+        try:
+            changed, expected = _changed_files(src, tree), _record_paths(ship)
+            stray = sorted(changed - expected)
+            if stray:
+                return self._hold(svc, co, [f"shipped tree changes files outside the run record: "
+                                            f"{', '.join(stray[:10])}"])
+            rels = changed & expected
+            paths = []
+            for rel in sorted(rels):
+                if not os.path.isfile(os.path.join(tree, rel)):
+                    raise CheckoutError(f"shipped file missing from the run tree: {rel}")
+                paths.append(co.safe_rel(os.path.join(svc.path, rel)))
+            for rel, path in zip(sorted(rels), paths):
+                dst = os.path.join(co.path, path)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(os.path.join(tree, rel), dst)
+        except (CheckoutError, ValueError, OSError) as err:
+            return self._hold(svc, co, [f"shipped tree cannot be pushed: {err}"])
         body = _code_body(svc, ship, held)
         res = self._push_and_open(svc, co, "code", branch, paths, f"aegis: staged PQC hybrid signatures for {svc.id}",
                                   f"Aegis PQC: staged hybrid signatures ({svc.id})", body)
@@ -322,6 +328,10 @@ class _Run:
         if held:
             res["held_items"] = held
         return res
+
+    def _hold(self, svc, co, reasons):
+        self.ledger.append("hold", {"service": svc.id, "reasons": reasons, "head": co.head}, self.actor)
+        return {"hold": reasons}
 
     # -- mode
 

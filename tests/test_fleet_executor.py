@@ -515,6 +515,65 @@ def test_pushed_paths_come_from_the_run_record(tmp_path, monkeypatch, stray):
                           "tests/test_new.py"]
 
 
+def _counting_run(calls, mutate=None, new_tests=("tests/test_new.py",)):
+    """_fake_run with a call counter; `mutate(tree)` damages the shipped tree after it is built."""
+    base = _fake_run()
+
+    def run(self, repo, out_dir, only=None):
+        calls.append(repo)
+        rec = base(self, repo, out_dir, only)
+        rec["items"][0]["gate"]["new_tests"] = list(new_tests)
+        if mutate:
+            mutate(os.path.join(out_dir, "tree"))
+        return rec
+    return run
+
+
+def _delete_a_file(tree):
+    os.unlink(os.path.join(tree, "verifier", "__init__.py"))
+
+
+def _link_test(tree):
+    shutil.rmtree(os.path.join(tree, "link"), ignore_errors=True)  # copytree followed the symlink
+    os.makedirs(os.path.join(tree, "link"))
+    with open(os.path.join(tree, "link", "test_x.py"), "w") as f:
+        f.write("x\n")
+
+
+@pytest.mark.parametrize("case", ["deletion", "missing", "symlink"])
+def test_post_model_failures_hold_and_do_not_rerun_the_model(tmp_path, monkeypatch, case):
+    """A failure after the orchestrator spent model calls is a HOLD on the repo head, so the next run skips the
+    service until the head moves (it used to be a bare error that re-ran the model every time)."""
+    from aegis.remediate import orchestrator as orch
+    calls = []
+    if case == "deletion":
+        run = _counting_run(calls, _delete_a_file)
+    elif case == "missing":
+        run = _counting_run(calls, new_tests=("tests/test_new.py", "tests/ghost.py"))
+        real = ex._changed_files
+        monkeypatch.setattr(ex, "_changed_files", lambda a, b: real(a, b) | {"tests/ghost.py"})
+    else:
+        run = _counting_run(calls, _link_test, new_tests=("tests/test_new.py", "link/test_x.py"))
+    monkeypatch.setattr(orch.Orchestrator, "run", run)
+    repo = _origin(tmp_path, "svc")
+    if case == "symlink":  # the default branch has link -> signer, so a shipped link/... path goes through a symlink
+        seed = tmp_path / "seed-svc"
+        os.symlink("signer", seed / "link")
+        _git("add", "link", cwd=seed)
+        _git("commit", "-m", "link", cwd=seed)
+        _git("push", repo, "main", cwd=seed)
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+    forge = FakeForge(str(tmp_path / "forge"))
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, object())
+    want = {"deletion": "deletes files", "missing": "shipped file missing", "symlink": "symlink"}[case]
+    assert "error" not in res and want in " ".join(res["hold"]), res
+    entry = ledger.entries()[-1]
+    assert entry["kind"] == "hold" and entry["data"]["head"] == _git("rev-parse", "main", cwd=repo).strip()
+    assert _branches(repo) == [] and _prs(forge) == []
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, object())
+    assert res["skipped"] == "repo unchanged since hold" and len(calls) == 1
+
+
 def test_deleted_remote_branch_ignores_stale_lease(tmp_path, monkeypatch):
     """A merged peer-keys PR whose branch was deleted: the next rotation pushes with the must-not-exist lease."""
     rv = _origin(tmp_path, "ver", src=None)
