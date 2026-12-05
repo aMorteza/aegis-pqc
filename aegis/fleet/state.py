@@ -12,8 +12,8 @@ Entry `data` shapes. Every writer must use exactly these:
   override        {"signer": id, "what": "external-verifiers", "reason": str}
   graph_ack       {"graph_sha3": hex}
 Every operator kind (OPERATOR_KINDS, genesis and trust_update included) written by this version also carries
-"graph_sha3": manifest.graph_sha3 of the manifest it was signed against (the ledger adds it); older entries without
-it are tolerated. genesis and trust_update carry no other planner state. `at_utc` is ISO 8601 (naive means UTC) and becomes epoch seconds.
+"graph_sha3": manifest.graph_sha3 of the manifest it was signed against (the ledger adds it, for audit); older
+entries without it are tolerated. Only GRAPH_ACK_KINDS acknowledge a graph (see graph_sha3 below). genesis and trust_update carry no other planner state. `at_utc` is ISO 8601 (naive means UTC) and becomes epoch seconds.
 
 Folding rules (entries are applied in `seq` order, so the input order does not matter):
 - modes: the latest `mode_confirmed` per service. Its timestamp changes only when the mode changes, so a peer-key
@@ -37,8 +37,10 @@ Folding rules (entries are applied in `seq` order, so the input order does not m
 - signed_hybrid_at: service -> epoch of its latest move from below sign-hybrid to sign-hybrid or above (the
   signature-lifetime anchor); dropped when it goes back below sign-hybrid.
 - overrides: signer -> reason, for `what == "external-verifiers"`.
-- graph_sha3: the "graph_sha3" of the latest OPERATOR-kind entry that carries one (None if none does). A writer-kind
-  entry never sets it, so automation (MCP) cannot acknowledge a manifest graph change.
+- graph_sha3: the acknowledged manifest graph, the "graph_sha3" of the latest genesis / trust_update / graph_ack
+  (GRAPH_ACK_KINDS) that carries one; None if none does. A routine operator entry (confirm, key, edge, override)
+  records the graph but is not a review, and a writer-kind entry never counts, so automation (MCP) cannot
+  acknowledge a manifest graph change.
 - out_of_order: per service, the `mode_confirmed` entry flagged `out_of_order` that set (or re-confirmed) its
   current mode, as {seq, service, mode, previous_mode, at}. It is dropped when a later entry changes that service's
   mode. Recorded information only: the planner derives violations from current-state invariants, not this flag.
@@ -50,6 +52,8 @@ MODES = ("classical", "accept-both", "sign-hybrid", "hybrid-only")
 # Entry kinds only an operator key may sign (the ledger enforces it; defined here so this module stays import-free).
 OPERATOR_KINDS = frozenset({"genesis", "trust_update", "edge_confirmed", "edge_rejected", "key_collected",
                             "mode_confirmed", "override", "graph_ack"})
+# Operator kinds whose graph_sha3 is an acknowledgement of the manifest graph (a deliberate review), not just audit.
+GRAPH_ACK_KINDS = frozenset({"genesis", "trust_update", "graph_ack"})
 
 
 def rank(mode):
@@ -97,7 +101,7 @@ def state_from_ledger(entries, fleet):
     ooo = {}
     for e in sorted(entries, key=lambda e: e["seq"]):
         kind, d = e["kind"], e.get("data") or {}
-        if kind in OPERATOR_KINDS and isinstance(d.get("graph_sha3"), str):
+        if kind in GRAPH_ACK_KINDS and isinstance(d.get("graph_sha3"), str):
             st.graph_sha3 = d["graph_sha3"]
         if kind in ("edge_suggested", "edge_confirmed", "edge_rejected"):
             edge = _edge(fleet, d)

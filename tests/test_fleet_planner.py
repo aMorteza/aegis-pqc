@@ -608,3 +608,19 @@ def test_open_mode_and_peer_key_prs_listed_when_their_step_is_blocked():
     (p,) = blocked_prs(st, plan(g, st, T0))
     assert p["url"] == "u-pk" and p["mode"] is None and p["blocked_by"] == [GRAPH_CHANGED]
     assert " for api peer keys — now blocked: manifest graph changed" in blocked_pr_line(p)
+
+
+def test_only_genesis_trust_update_and_graph_ack_acknowledge_a_graph():
+    g = _edited("edge deleted")
+    led = _graph_ledger()
+    for kind, data in (("mode_confirmed", dict(service="x", mode="accept-both", manual=False, peer_keys_sha3=None,
+                                                out_of_order=False)),
+                       ("override", dict(signer="tok", what="external-verifiers", reason="r")),
+                       ("edge_confirmed", dict(verifier="api", signer="tok")),
+                       ("key_collected", dict(signer="tok", ed25519=K1, ml_dsa=M2))):
+        led.add(kind, graph_sha3=graph_sha3(g), **data)  # recorded for audit, not an acknowledgement
+        st = state_from_ledger(led.entries, g)
+        assert st.graph_sha3 == graph_sha3(G0)
+        assert any(GRAPH_CHANGED in a.blocked_by for a in plan(g, st, T0)), kind
+    led.add("trust_update", graph_sha3=graph_sha3(g))
+    assert all(GRAPH_CHANGED not in a.blocked_by for a in plan(g, state_from_ledger(led.entries, g), T0))

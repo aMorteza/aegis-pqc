@@ -17,6 +17,9 @@ someone else moved is never overwritten (`{"conflict": ...}`, nothing recorded).
 checks for an open pull request the ledger does not know or a remote branch other than the recorded head (a crash
 after push or after `create_pr`): it is adopted (PR found or created, `pr_opened` recorded, no model call) only when
 this work directory's local branch equals the remote one, or the remote equals the recorded head; otherwise conflict.
+A SHIP whose push or pull request then fails is kept (`runs/<service>/fleet-shipped.json` marks the run record and
+tree with the checkout HEAD it ran on): the next run on the same HEAD retries only the push and pull request, with no
+model call and outside the max_repos cap; a moved HEAD discards it and runs normally.
 Pushed paths are those the run record names for SHIPped items (patch diff, new tests, helper, bundle) that the tree
 diff confirms; a tree change outside that list is a HOLD and nothing is pushed. Any failure after the model ran
 and before the push (a deletion, a recorded file missing from the tree, a symlink on a path) is a HOLD on the repo
@@ -24,7 +27,6 @@ head too, so the model is not paid for again until the head moves.
 """
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import os
 import re
@@ -40,6 +42,7 @@ from .state import MODES, rank, state_from_ledger
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _JUNK_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "node_modules", "target"})
 MODE_VAR = "AEGIS_PQC_SIGNATURE_MODE"
+SHIPPED_FILE = "fleet-shipped.json"  # in runs/<service>: {head, path, record} of a SHIP not yet in a recorded PR
 MERGE_CHECK = "Run `aegis fleet plan` immediately before merging; do not merge if this step is blocked."
 
 
@@ -116,9 +119,7 @@ def confirm(ledger, fleet, service, mode, *, manual: bool, peer_keys_sha3: str |
     elif mode == current:
         out_of_order = False
     else:
-        # this entry records the current manifest graph itself, so the graph rule is not held against it
-        acked = dataclasses.replace(state, graph_sha3=graph_sha3(fleet))
-        step = [a for a in planner.plan(fleet, acked, now)
+        step = [a for a in planner.plan(fleet, state, now)
                 if a.service == service and a.kind == "mode" and a.target_mode == mode]
         out_of_order = not (step and step[0].allowed)
     data = {"service": service, "mode": mode, "manual": bool(manual) or svc.language.lower() != "python",
@@ -127,8 +128,8 @@ def confirm(ledger, fleet, service, mode, *, manual: bool, peer_keys_sha3: str |
 
 
 def graph_ack(ledger, actor):
-    """Acknowledge the current manifest graph (`graph_ack`, operator-only). Returns the entry, or None when the latest
-    operator entry already recorded this graph (nothing written, no prompt)."""
+    """Acknowledge the current manifest graph (`graph_ack`, operator-only). Returns the entry, or None when the graph
+    is already the acknowledged one (latest genesis / trust_update / graph_ack; nothing written, no prompt)."""
     ledger.verify()
     current = graph_sha3(ledger.fleet)
     if state_from_ledger(ledger.entries(), ledger.fleet).graph_sha3 == current:
@@ -273,6 +274,9 @@ class _Run:
             recovered = self._recover(svc, co, branch)
             if recovered is not None:
                 return {**out, **recovered}
+            saved = self._saved_ship(svc, co)
+            if saved is not None:  # a SHIP whose push or PR failed: retry only that (no model call, not capped)
+                return {**out, **self._ship(svc, co, co.subdir(svc.path), branch, saved), "reused_run": True}
         if self.model_runs >= cap:
             return {**out, "deferred": f"max_repos cap ({cap}) reached for this run"}
         self.model_runs += 1
@@ -302,18 +306,49 @@ class _Run:
             url = self.forge.create_pr(svc.repo, branch, co.base, f"Aegis PQC: staged hybrid signatures ({svc.id})",
                                        _code_body(svc, ship, held))
         self._record(svc, "code", url, branch, remote)
+        try:  # the pushed branch is now a recorded PR: a saved SHIP of it must not be pushed again
+            os.unlink(os.path.join(self._run_dir(svc), SHIPPED_FILE))
+        except FileNotFoundError:
+            pass
         return {"pr": url, "head_sha": remote, "existing": True}
 
     def _remediate(self, svc, co, src, branch):
         from ..remediate.orchestrator import Orchestrator
         from ..sandbox import SandboxRunner
         port = self._port(svc.id)  # may raise PortRefused: before the last run's output is removed
-        run_dir = os.path.join(self.workdir, "runs", svc.id)
+        run_dir = self._run_dir(svc)
         if os.path.exists(run_dir):
             shutil.rmtree(run_dir)
         opts = {"rollout": "staged", **self.options}
         o = Orchestrator(port, self.sandbox or SandboxRunner(backend="docker"), self.budgets, **opts)
-        rec = o.run(src, run_dir)
+        return self._ship(svc, co, src, branch, o.run(src, run_dir))
+
+    def _run_dir(self, svc):
+        return os.path.join(self.workdir, "runs", svc.id)
+
+    def _saved_ship(self, svc, co):
+        """The run record of an earlier SHIP on this very checkout HEAD whose push or pull request failed (its
+        SHIPPED_FILE is still there, next to the run's tree), or None. One for another HEAD or path is discarded with
+        its run directory."""
+        import json
+        run_dir = self._run_dir(svc)
+        try:
+            with open(os.path.join(run_dir, SHIPPED_FILE), encoding="utf-8") as f:
+                mark = json.load(f)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            mark = None
+        rec = mark.get("record") if isinstance(mark, dict) else None
+        if (mark and mark.get("head") == co.head and mark.get("path") == svc.path and isinstance(rec, dict)
+                and isinstance(rec.get("items"), list) and os.path.isdir(os.path.join(run_dir, "tree"))):
+            return rec
+        shutil.rmtree(run_dir, ignore_errors=True)
+        return None
+
+    def _ship(self, svc, co, src, branch, rec):
+        """Turn a run record (and its tree under the run directory) into a hold, or a push and a pull request."""
+        run_dir = self._run_dir(svc)
         items = rec["items"]
         ship = [it for it in items if it["verdict"] == "SHIP"]
         held = [f"{it['id']} ({it['directory'] or '.'}): {it['verdict']}" for it in items if it["verdict"] != "SHIP"]
@@ -346,8 +381,14 @@ class _Run:
         except (CheckoutError, ValueError, OSError) as err:
             return self._hold(svc, co, [f"shipped tree cannot be pushed: {err}"])
         body = _code_body(svc, ship, held)
+        # Until the pull request is recorded, the marker keeps this SHIP for a retry on the same HEAD: a push or
+        # pull-request failure then costs no second model run (_saved_ship).
+        marker = os.path.join(run_dir, SHIPPED_FILE)
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(canonical_json({"head": co.head, "path": svc.path, "record": {"items": items}}).decode())
         res = self._push_and_open(svc, co, "code", branch, paths, f"aegis: staged PQC hybrid signatures for {svc.id}",
                                   f"Aegis PQC: staged hybrid signatures ({svc.id})", body)
+        os.unlink(marker)
         res["shipped"] = [it["id"] for it in ship]
         if held:
             res["held_items"] = held

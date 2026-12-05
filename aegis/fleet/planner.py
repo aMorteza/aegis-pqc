@@ -26,7 +26,8 @@ a violation is not counted against the one action that fixes it (a signer's sign
 violation: they are how one gets fixed.
 
 Graph rule: the manifest graph (manifest.graph_sha3: services, roles, keys, lifetimes, external_verifiers,
-self_verifies, trust edges) is bound by the latest operator entry (state.graph_sha3). When the current manifest's
+self_verifies, trust edges) is bound by the latest genesis / trust_update / graph_ack (state.graph_sha3); other
+operator entries record the graph for audit only. When the current manifest's
 graph differs, every mode and peer_keys action also carries GRAPH_CHANGED (last), so deleting an edge or shortening a
 lifetime cannot silently unlock a step; code actions are unaffected. A ledger with no recorded graph (entries
 written before graph_sha3 existed) is not checked.
@@ -38,7 +39,7 @@ from ..attest import canonical_json
 from .manifest import graph_sha3
 from .state import rank
 
-GRAPH_CHANGED = "manifest graph changed since last operator entry — review and run `aegis fleet ack-graph`"
+GRAPH_CHANGED = "manifest graph changed since it was last acknowledged — review and run `aegis fleet ack-graph`"
 
 AB, SH, HO = rank("accept-both"), rank("sign-hybrid"), rank("hybrid-only")
 _STAGE = {"code": 0, "accept-both": 1, "peer_keys": 2, "sign-hybrid": 3, "hybrid-only": 4}
@@ -200,7 +201,7 @@ def _sequence(fleet, sid):
 
 
 def graph_changed(fleet, state):
-    """True when the manifest graph differs from the one the latest operator entry recorded (None: not checked)."""
+    """True when the manifest graph differs from the acknowledged one (None: not checked)."""
     return state.graph_sha3 is not None and state.graph_sha3 != graph_sha3(fleet)
 
 

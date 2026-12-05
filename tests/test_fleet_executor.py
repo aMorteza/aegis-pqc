@@ -638,7 +638,7 @@ def test_run_bytes_timeout_is_a_forge_error(monkeypatch):
         ex._run_bytes(["git", "show", "x"])
 
 
-def test_graph_ack_by_operator_unblocks_and_confirm_is_not_flagged_for_the_graph(tmp_path, monkeypatch):
+def test_only_graph_ack_unblocks_a_graph_change_not_other_operator_entries(tmp_path, monkeypatch):
     import dataclasses
     from aegis.fleet import ledger as L
     services = {"sig": _svc("sig", "u1"), "ver": _svc("ver", "u2", roles=("verifier",)),
@@ -649,9 +649,13 @@ def test_graph_ack_by_operator_unblocks_and_confirm_is_not_flagged_for_the_graph
     led2 = L.Ledger(ledger.fleet_dir, edited)
     blocked = [a for a in ex.next_actions(edited, led2, time.time()) if a.kind == "mode"]
     assert blocked and all(planner.GRAPH_CHANGED in a.blocked_by for a in blocked)
-    # a manual node's accept-both is otherwise allowed: confirming it records the graph, not an out-of-order step
+    # a routine operator entry records the graph for audit but is not a review: the step it reports was blocked
+    # (so out_of_order), and the graph change still blocks every mode step afterwards
     e = ex.confirm(led2, edited, "gov", "accept-both", manual=True, peer_keys_sha3=None, now=time.time(), actor=ACTOR)
-    assert e["data"]["out_of_order"] is False and e["data"]["graph_sha3"] == graph_sha3(edited)
+    assert e["data"]["out_of_order"] is True and e["data"]["graph_sha3"] == graph_sha3(edited)
+    ex.override(led2, "sig", "platform team list", ACTOR)
+    still = [a for a in ex.next_actions(edited, led2, time.time()) if a.kind == "mode"]
+    assert still and all(planner.GRAPH_CHANGED in a.blocked_by for a in still)
     edited2 = dataclasses.replace(edited, trust=())
     led3 = L.Ledger(ledger.fleet_dir, edited2)
     assert any(planner.GRAPH_CHANGED in a.blocked_by for a in ex.next_actions(edited2, led3, time.time()))
@@ -660,6 +664,75 @@ def test_graph_ack_by_operator_unblocks_and_confirm_is_not_flagged_for_the_graph
     assert all(planner.GRAPH_CHANGED not in a.blocked_by for a in ex.next_actions(edited2, led3, time.time()))
     n = len(ledger.entries())
     assert ex.graph_ack(led3, ACTOR) is None and len(ledger.entries()) == n
+
+
+class _FlakyForge(FakeForge):
+    """FakeForge whose push_branch (or create_pr) raises a ForgeError the first `fail` times."""
+
+    def __init__(self, root, op="push_branch", fail=1):
+        super().__init__(root)
+        self.op, self.fail = op, fail
+
+    def _maybe_fail(self):
+        if self.fail:
+            self.fail -= 1
+            raise ex.ForgeError("forge unavailable")
+
+    def push_branch(self, *a, **k):
+        if self.op == "push_branch":
+            self._maybe_fail()
+        return super().push_branch(*a, **k)
+
+    def create_pr(self, *a, **k):
+        if self.op == "create_pr":
+            self._maybe_fail()
+        return super().create_pr(*a, **k)
+
+
+@pytest.mark.parametrize("op", ["push_branch", "create_pr"])
+def test_forge_failure_after_ship_retries_push_without_model_calls(tmp_path, monkeypatch, op):
+    from aegis.remediate import orchestrator as orch
+    calls = []
+    monkeypatch.setattr(orch.Orchestrator, "run", _counting_run(calls))
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+    forge = _FlakyForge(str(tmp_path / "forge"), op)
+    built = []
+
+    def ports(sid):
+        built.append(sid)
+        return object()
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, ports)
+    assert "forge unavailable" in res["error"] and len(calls) == 1 and _prs(forge) == []
+    assert "pr_opened" not in _kinds(ledger) and "hold" not in _kinds(ledger)
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, ports, max_repos=0)  # reuse is not a model run
+    assert len(calls) == 1 and built == ["svc"] and res.get("pr") and len(_prs(forge)) == 1, res
+    assert ledger.entries()[-1]["kind"] == "pr_opened"
+    marker = tmp_path / "work" / "runs" / "svc" / ex.SHIPPED_FILE
+    # push failed: the saved SHIP is pushed again; PR creation failed: the pushed branch is adopted (recovery)
+    assert bool(res.get("reused_run")) == (op == "push_branch") and bool(res.get("existing")) == (op == "create_pr")
+    assert not marker.exists()
+    pushed = sorted(_git("diff", "--name-only", "main", "aegis/svc/pqc-staged", cwd=repo).split())
+    assert pushed == [".aegis/attestations/wi-1.json", "signer/aegis_pqc_rollout.py", "signer/service.py",
+                      "tests/test_new.py"]
+
+
+def test_saved_ship_is_discarded_when_the_head_moves(tmp_path, monkeypatch):
+    from aegis.remediate import orchestrator as orch
+    calls = []
+    monkeypatch.setattr(orch.Orchestrator, "run", _counting_run(calls))
+    repo = _origin(tmp_path, "svc")
+    fleet, ledger = make_env(tmp_path, monkeypatch, {"svc": _svc("svc", repo)})
+    forge = _FlakyForge(str(tmp_path / "forge"))
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, object())
+    assert "error" in res and len(calls) == 1
+    seed = tmp_path / "seed-svc"
+    (seed / "NEWS").write_text("moved\n")
+    _git("add", "NEWS", cwd=seed)
+    _git("commit", "-m", "move", cwd=seed)
+    _git("push", repo, "main", cwd=seed)
+    (res,) = _run(fleet, ledger, forge, [_code("svc")], tmp_path, object())
+    assert len(calls) == 2 and res["pr"]
 
 
 def test_port_refused_is_a_structured_budget_error_without_a_model_run(tmp_path, monkeypatch):

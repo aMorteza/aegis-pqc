@@ -104,14 +104,16 @@ as held; it also counts as held when nothing ships.
 **Manifest graph binding.** Every operator entry records `graph_sha3`, the hash of the manifest graph it was
 signed against: per service its id, repo, path, language, roles, signer keys, `max_signature_lifetime`,
 `external_verifiers` and `self_verifies`, plus every `[[trust]]` edge (order-independent; `mode_config` and
-`peer_keys_config` are not part of it). When the current manifest's graph differs from the latest operator entry's,
-every mode and peer-key action is blocked with ``manifest graph changed since last operator entry — review and run
-`aegis fleet ack-graph` ``, and `status` says so on its first line. So deleting an edge, setting `external_verifiers =
-"none"` or `self_verifies = false`, or shortening a lifetime never unlocks a step by itself. Code pull requests are
-not affected. Review the manifest change, then run `aegis fleet ack-graph` (operator passphrase; writes a `graph_ack`
-entry). Any other operator entry also records the current graph; `confirm` does not flag a step as out of order
-because of the graph alone. Automation (writer key, MCP) cannot acknowledge a graph. A ledger written before this
-field existed has no recorded graph and is not checked until its next operator entry.
+`peer_keys_config` are not part of it). Only `genesis`, `trust_update` and `graph_ack` **acknowledge** a graph; the
+other operator entries (`confirm`, `key add`, `edge`, `override`) record it for audit and acknowledge nothing. When
+the current manifest's graph differs from the acknowledged one, every mode and peer-key action is blocked with
+``manifest graph changed since it was last acknowledged — review and run `aegis fleet ack-graph` ``, and `status`
+says so on its first line. So deleting an edge, setting `external_verifiers = "none"` or `self_verifies = false`, or
+shortening a lifetime never unlocks a step by itself, and a routine `confirm` does not clear the block (a step it
+reports while blocked is flagged out of order). Code pull requests are not affected. Review the manifest change,
+then run `aegis fleet ack-graph` (operator passphrase; writes a `graph_ack` entry). Automation (writer key, MCP)
+cannot acknowledge a graph. A ledger written before this field existed has no acknowledged graph and is not checked
+until its next `trust update` or `ack-graph`.
 
 **Violations.** The planner recomputes two invariants from current state on every call, so a violation clears by
 itself when the state is fixed:
@@ -186,7 +188,10 @@ items. `--execute` performs the actions, with your own `gh` and `git` identity. 
   `.aegis/attestations/`. On HOLD nothing is pushed; the HOLD and its reason are recorded. A failure after the
   model ran and before the push (the shipped tree deletes a file, a recorded file is missing, a path runs through a
   symlink) is also a HOLD, so the next run skips the service until its default branch moves instead of paying for
-  the model again.
+  the model again. If the push or pull request fails after a SHIP, the run is kept
+  (`<fleet-dir>/work/runs/<service>/fleet-shipped.json`, keyed by the default-branch commit it ran on): the next run
+  on the same commit retries only the push and pull request, with no model call and outside `max_repos_per_run`; a
+  moved default branch discards it and runs normally.
 - **Config PR** `aegis/<service>/pqc-mode-<mode>`: edits the one `mode_config` key. Without `mode_config`, or when
   the file cannot be edited safely (block scalars, symlinks, anything ambiguous), the action is a checklist item.
 - **Peer-key PR** `aegis/<service>/pqc-peer-keys`: writes the `AEGIS_PQC_PEER_KEYS` JSON. Without
