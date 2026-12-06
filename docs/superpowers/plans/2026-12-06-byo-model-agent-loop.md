@@ -75,7 +75,7 @@ def test_inferred_leaves_default_empty():
 
 - [ ] **Step 2: Run** `pytest tests/test_agent_types.py -q`. Expected: FAIL (`converse` / `leaves` missing).
 - [ ] **Step 3: Implement** the dataclasses, `supports_tools`, default `converse` and `Inferred.leaves` in `port.py`.
-- [ ] **Step 4: Run** `pytest tests/test_agent_types.py tests/test_inference*.py -q`. Expected: PASS.
+- [ ] **Step 4: Run** `pytest tests/test_agent_types.py tests/test_inference.py -q`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(inference): neutral agent turn types and converse()`.
 
 ### Task 2: Read-only exploration tools
@@ -151,7 +151,7 @@ def test_unknown_tool_and_bad_args(tree):
     - `describe() -> ModelDescriptor`: the adapter's, with `adapter_version + "+agent-loop-1"`.
     - `bind_tree(tree: str, allowed_dependencies: tuple[str, ...] = ()) -> None`.
     - `propose_patch(req)`, `propose_tests(req)` and `describe_change(req)`, each returning `Inferred[dict]`.
-    - `summary(work_item: str) -> dict`: `{"turns": int, "tool_calls": int, "submits": int, "retries": int, "input_tokens": int, "output_tokens": int}`.
+    - `summary(work_item: str) -> dict`: `{"turns": int, "tool_calls": int, "submits": int, "retries": int, "retry_reasons": {str: int}, "input_tokens": int, "output_tokens": int}`. The `retry_reasons` key is the first line of the feedback, cut to 80 characters.
   - `retries_late_checks = True` (class attribute the orchestrator reads, Task 7).
 
 **Behaviour:**
@@ -289,7 +289,7 @@ def test_token_ceiling(tree, patch_req): ...                     # usage {"input
   - `tools=None` sends no tools.
 - [ ] **Step 2: Run** `pytest tests/test_anthropic_converse.py -q`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `pytest tests/test_anthropic_converse.py tests/test_inference*.py -q`. Expected: PASS.
+- [ ] **Step 4: Run** `pytest tests/test_anthropic_converse.py tests/test_inference.py -q`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(inference): tool calling in the Anthropic adapter (anthropic, bedrock, vertex, foundry)`.
 
 ### Task 6: OpenAI-compatible `converse` and provider aliases
@@ -353,7 +353,7 @@ def test_token_ceiling(tree, patch_req): ...                     # usage {"input
   - Without the loop port, the flow is identical to today: first late failure → HOLD.
 
 - [ ] **Step 1: Write failing tests:**
-  - **Off path:** the existing late-check HOLD tests still pass unmodified (run `tests/test_remediate.py`). Add one assertion test: with `RecordedPort`, a side-channel patch HOLDs with no `RETRY` transition.
+  - **Off path:** the existing late-check HOLD tests still pass unmodified (run `tests/test_remediate.py`). Add one assertion test: with `RecordedPort`, a side-channel patch HOLDs with no `RETRY` transition. Reuse the side-channel diff construction from `tests/test_wire_contract.py`.
   - **Retry:** `AgentLoopPort(RecordedAgentAdapter(...))` on the `wrapper` fixture (`rollout="cutover"`). The first `submit_patch` is a side-channel diff, then `submit_patch` the good diff (`make_diff(before, after)`), then `submit_tests` with `WRAPPER_STRONG`, then `submit_description`. Assert:
     - `verdict == "SHIP"`;
     - a `RETRY` transition whose detail starts with `HOLD - wire contract`;
@@ -372,7 +372,7 @@ def test_token_ceiling(tree, patch_req): ...                     # usage {"input
 - Modify: `aegis/cli.py` (`--provider` choices, `_make_port`, the remediate/qualify parser, Orchestrator construction at line ~497)
 - Modify: `aegis/qualify.py` (row fields)
 - Modify: `docs/INFERENCE.md`; README "AI-assisted remediation" section (one paragraph and the command table)
-- Create: `changelog.d/agent-loop.md` (changelog fragment, per the repo's fragment convention)
+- Create: `changes/agent-loop.added.md` per `changes/README.md` (never edit `CHANGELOG.md`)
 - Test: `tests/test_cli_agent_loop.py`
 
 **Interfaces:**
