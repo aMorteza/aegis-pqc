@@ -357,6 +357,22 @@ def _code_only_script(tmp_path, name, test_path, tests, deps):
     return p, tp
 
 
+def _assert_cargo_lock_matches(produced: Path, reference: str, deps: dict) -> None:
+    """The declared crates resolve to the reference versions and every registry package is hash-pinned.
+
+    Transitive crates are not compared: a new semver-compatible release upstream (for example ctutils
+    0.4.8 -> 0.4.9) changes them without any change in Aegis."""
+    import tomllib
+    got = {p["name"]: p for p in tomllib.loads(produced.read_text())["package"]}
+    ref = {p["name"]: p for p in tomllib.loads(reference)["package"]}
+    for n in deps:
+        assert n in got, n
+        assert got[n]["version"] == ref[n]["version"], (n, got[n]["version"], ref[n]["version"])
+    for p in got.values():
+        if p.get("source", "").startswith("registry+"):
+            assert len(p.get("checksum", "")) == 64, p["name"]
+
+
 @pytest.mark.parametrize("name,test_path,tests,deps,lockfile", DECLARED)
 def test_declared_dependency_without_manifest_edit_ships(tmp_path, aegis_home, name, test_path, tests,
                                                          deps, lockfile):
@@ -373,9 +389,12 @@ def test_declared_dependency_without_manifest_edit_ships(tmp_path, aegis_home, n
     assert lockfile in dc["files"] and manifest in dc["files"]
     for n in deps:
         assert n in dc["manifest_diff"]
-    # the lockfile Aegis produced is the reference one (same resolved versions and hashes)
     tree = tmp_path / "out" / "tree"
-    assert (tree / lockfile).read_text() == Path(FIX, name, "after", lockfile).read_text()
+    reference = Path(FIX, name, "after", lockfile).read_text()
+    if name.startswith("go"):  # minimal version selection: the go.sum Aegis produced is the reference one
+        assert (tree / lockfile).read_text() == reference
+    else:  # cargo picks the newest semver-compatible transitive crates, so only what Aegis controls is pinned
+        _assert_cargo_lock_matches(tree / lockfile, reference, deps)
     assert f"+++ b/{manifest}" in it["applied_diff"]
     if name.startswith("go"):  # the imported module is a direct requirement; its own deps stay indirect
         mod = (tree / "go.mod").read_text()
