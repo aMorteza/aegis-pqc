@@ -20,17 +20,19 @@ _PATTERNS = [
     ("assigned-secret", re.compile(
         r"(?i)((?:api[_-]?key|secret|password|passwd|token|access[_-]?key)\s*[:=]\s*)(['\"])([^'\"\n]{8,})\2")),
 ]
-# Extended only. `scheme://user:pass@` keeps the user, redacts the password.
-_URL_CREDENTIAL = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://[^\s/:@'\"]+:)([^\s/@'\"]+)(@)")
+# Extended only. `scheme://user:pass@` keeps the user, redacts the password. Bounded quantifiers (scheme, key
+# prefix and suffix) and an unambiguous snake_case lookahead (split at its first `_`) keep both extended patterns
+# linear on crafted single-line input.
+_URL_CREDENTIAL = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]{0,32}://[^\s/:@'\"]+:)([^\s/@'\"]+)(@)")
 # Extended only. Line-anchored `KEY=VALUE` / `KEY: VALUE` (env, ini, yaml) whose key names a secret. The value is
 # one bare token: no quotes, brackets, parentheses, commas or whitespace (so code like `api_key = get_key()` or
 # `token = os.environ["T"]` is left alone), not a dotted name (`self.token`), not a letters-only or snake_case
 # name (`self._secret = cookie_secret`), not a URL, at least 8 characters.
 _BARE_ASSIGNMENT = re.compile(
-    r"(?im)^([ \t]*(?:export[ \t]+)?[\w.-]*?"
+    r"(?im)^([ \t]*(?:export[ \t]+)?[\w.-]{0,64}?"
     r"(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?|auth)"
-    r"(?:[_.-][\w.-]*)?[ \t]*[:=][ \t]*)"
-    r"(?![A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+[ \t\r]*$)(?![A-Za-z_]+[ \t\r]*$)(?![a-z_][a-z0-9_]*_[a-z0-9_]*[ \t\r]*$)"
+    r"(?:[_.-][\w.-]{0,64})?[ \t]*[:=][ \t]*)"
+    r"(?![A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+[ \t\r]*$)(?![A-Za-z_]+[ \t\r]*$)(?![a-z_][a-z0-9]*_[a-z0-9_]*[ \t\r]*$)"
     r"(?!\S*://)"
     r"([^\s'\"()\[\]{}<>,;]{8,})([ \t\r]*)$")  # \r: CRLF files
 
