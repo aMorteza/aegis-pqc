@@ -183,3 +183,120 @@ def test_rule_first_patch_failing_a_late_check_is_not_retried_and_not_credited(t
     assert len(retries) == 1 and retries[0]["note"].startswith("HOLD - wire contract") and retries[0]["attempt"] == 0
     assert it["patch_source"] == "model" and it["attempts"] == 1
     assert len(it["inference"]) == it["bundle"]["inference_leaf_count"] == 3
+
+
+# ------------------------------------------------------------ final-review fixes
+
+def _verifier():
+    spec = importlib.util.spec_from_file_location("aegis_verify", ROOT / "tools" / "aegis-verify.py")
+    v = importlib.util.module_from_spec(spec); spec.loader.exec_module(v)
+    return v
+
+
+def _ship_turns(wid):
+    return [submit("submit_patch", good_patch(wid)), submit("submit_tests", strong_tests(wid)),
+            submit("submit_description", dict(tr.PR_DESC))]
+
+
+def test_repo_symlinks_are_refused_and_hidden_by_the_bound_explorer(tmp_path, monkeypatch):
+    """C1: run() copies the repo with symlinks dereferenced; the explorer it binds still refuses and hides every
+    path that was a symlink in the repo (file and dir), so out-of-repo content never reaches the provider."""
+    import shutil
+    outside = tmp_path / "outside"
+    (outside / "dir").mkdir(parents=True)
+    (outside / "creds").write_text("OUTSIDE-FILE-CREDS\n")
+    (outside / "dir" / "inner.txt").write_text("OUTSIDE-DIR-CREDS\n")
+    repo = tmp_path / "repo"
+    shutil.copytree(BEFORE, repo)
+    os.symlink(outside / "creds", repo / "notes.txt")
+    os.symlink(outside / "dir", repo / "billing" / "shared")
+    w = _work_item()
+    port = AgentLoopPort(RecordedAgentAdapter(_ship_turns(w.id), model="recorded-agent"))
+    seen = []
+    real = AgentLoopPort.propose_patch
+
+    def spy(self, req):
+        ex = self._explorer
+        seen.append({p: ex.run("read_file_range", {"path": p}) for p in
+                     ("notes.txt", "NOTES.TXT", "billing/shared/inner.txt", "billing/Shared/inner.txt")})
+        seen.append(ex.run("list_files", {}).content + ex.run("find_references", {"name": "CREDS"}).content)
+        return real(self, req)
+    monkeypatch.setattr(AgentLoopPort, "propose_patch", spy)
+    o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=3),
+                     allow_unsandboxed=True, scope=scopes.load(scopes.QUALIFICATION_SCOPE), rollout="staged")
+    o.run(str(repo), str(tmp_path / "out"))
+    # The copy really did dereference them (the explorer's own symlink checks could not see them).
+    assert (tmp_path / "out" / "tree" / "notes.txt").read_text() == "OUTSIDE-FILE-CREDS\n"
+    assert not os.path.islink(tmp_path / "out" / "tree" / "billing" / "shared")
+    reads, text = seen[0], seen[1]
+    for p, r in reads.items():
+        assert r.error and "OUTSIDE" not in r.content, (p, r.content)
+    assert "notes.txt" not in text and "billing/shared" not in text and "OUTSIDE" not in text
+
+
+def test_off_path_does_not_compute_or_bind_denied(tmp_path, monkeypatch):
+    """C1 stays on the loop path: a single-shot port (no bind_tree) never triggers the symlink walk."""
+    from aegis.remediate import orchestrator as orch
+    called = []
+    monkeypatch.setattr(orch, "_repo_symlinks", lambda repo: called.append(repo) or frozenset())
+    w = _work_item()
+    orchestrate(tmp_path, RecordedPort([side_channel_patch(w.id)], model="recorded"), attempts=1)
+    assert called == []
+
+
+def test_retry_restore_failure_holds_with_pristine_tree(tmp_path, monkeypatch):
+    """I4(c): an exception while restoring the post-helper snapshot between late-check retries ends in a HOLD with
+    the pre-item tree restored and a run record written - never an aborted run or a partial tree."""
+    import shutil
+    w = _work_item()
+    real = shutil.copytree
+
+    def flaky(src, dst, *a, **k):
+        if os.path.basename(str(src)) == "post_helper":
+            raise OSError(28, "No space left on device")
+        return real(src, dst, *a, **k)
+    turns = [submit("submit_patch", side_channel_patch(w.id))] + _ship_turns(w.id)
+    port = AgentLoopPort(RecordedAgentAdapter(turns, model="recorded-agent"))
+    from aegis.remediate import orchestrator as orch
+    monkeypatch.setattr(orch.shutil, "copytree", flaky)
+    rec, it = orchestrate(tmp_path, port)
+    assert it["verdict"].startswith("HOLD - "), it["transitions"]
+    assert "restore" in it["verdict"]
+    assert (tmp_path / "out" / "remediation-run.json").exists()
+    assert (tmp_path / "out" / "tree" / "billing" / "receipts.py").read_text() == \
+        (Path(BEFORE) / "billing" / "receipts.py").read_text()
+    assert not (tmp_path / "out" / "tree" / "billing" / "aegis_pqc_rollout.py").exists()
+
+
+def test_describe_hold_keeps_turn_leaves_in_the_bundle(tmp_path, aegis_home):
+    """I5: describe_change HOLDs (turn budget) on an item whose patch and tests pass: the item SHIPs and the bundle
+    binds the describe conversation's turns (they read the repo and went to the provider)."""
+    from aegis.remediate.agent_loop import LoopBudgets
+    w = _work_item()
+    explore = {"tool_calls": [{"name": "list_files", "arguments": {}}], "stop": "tool_use", "usage": {}}
+    turns = _ship_turns(w.id)[:2] + [explore, explore]
+    port = AgentLoopPort(RecordedAgentAdapter(turns, model="recorded-agent"), LoopBudgets(max_turns=2))
+    rec, it = orchestrate(tmp_path, port)
+    assert it["verdict"] == "SHIP", it["transitions"]
+    assert it["pr"]["error"].startswith("HOLD - budget"), it["pr"]
+    b = it["bundle"]
+    phases = [(i["op"], i.get("phase")) for i in it["inference"]]
+    assert phases == [("agent_turn", "patch"), ("agent_turn", "tests"),
+                      ("agent_turn", "describe"), ("agent_turn", "describe")]
+    assert len(it["inference"]) == b["inference_leaf_count"] == 4
+    record = json.loads((tmp_path / "out" / "tree" / ".aegis" / "attestations" / f"{w.id}.json").read_text())
+    ok, checks = _verifier().verify_bundle(record, {aegis_home["bundle"]})
+    assert ok and checks["inference_leaf_count_matches"] and checks["merkle_root_recomputed_matches"], checks
+
+
+def test_patch_hold_records_turn_leaves_in_the_run_record(tmp_path):
+    """I5: a patch-phase HOLD out of the loop (decline) keeps its turns in the run record (no bundle is made)."""
+    w = _work_item()
+    turns = [{"tool_calls": [{"name": "list_files", "arguments": {}}], "stop": "tool_use", "usage": {}},
+             submit("decline", {"reason": "cannot"})]
+    port = AgentLoopPort(RecordedAgentAdapter(turns, model="recorded-agent"))
+    rec, it = orchestrate(tmp_path, port)
+    assert it["verdict"].startswith("HOLD - refusal: declined"), it["verdict"]
+    assert [(i["op"], i["phase"], i["turn"]) for i in it["inference"]] == [("agent_turn", "patch", 1),
+                                                                          ("agent_turn", "patch", 2)]
+    assert it["bundle"] is None

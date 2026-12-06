@@ -405,3 +405,12 @@ def call_or_hold(fn, *args):
         return fn(*args), None
     except PortError as e:
         return None, f"HOLD - {e.kind}: {e.detail}"
+
+
+def call_or_hold_with_leaves(fn, *args):
+    """As call_or_hold, plus the leaves a HOLD carries: (Inferred, None, ()) or (None, hold_reason, leaves). The
+    agent loop attaches the turns it made to its PortError (`e.leaves`); single-shot ports never do, so () there."""
+    try:
+        return fn(*args), None, ()
+    except PortError as e:
+        return None, f"HOLD - {e.kind}: {e.detail}", tuple(getattr(e, "leaves", None) or ())
