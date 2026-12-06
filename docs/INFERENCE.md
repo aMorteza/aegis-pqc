@@ -284,8 +284,9 @@ With `--agent-loop` the model may read the repository (read-only tools) over sev
 submission (patch, tests or PR text). Aegis itself runs entirely on your machine (nothing is installed on a
 vendor or client server), and you choose the code, the model, the endpoint and which changes are kept. With a hosted
 provider (anthropic, bedrock, vertex, foundry, openai, gemini) the prompts, which carry repository excerpts scrubbed
-of detected secrets, go to that provider. With a local model (ollama, or openai-compat on localhost) nothing leaves
-your machine. Add `--tool-mode json` for models without native tool calling (typically small local models): tools are
+of detected secrets, go to that provider. With a model served on localhost (ollama's default endpoint, or
+openai-compat with a localhost `--base-url`) the prompts stay on your machine; a remote `--base-url`, or an Ollama
+model that Ollama itself proxies to a cloud service, sends them to that host. Add `--tool-mode json` for models without native tool calling (typically small local models): tools are
 then called as JSON objects in plain text.
 
 | Provider | Flags | Key environment variable |
@@ -300,19 +301,28 @@ then called as JSON objects in plain text.
 | openai-compat | `--provider openai-compat --base-url U --model M` | `AEGIS_OPENAI_COMPAT_API_KEY` |
 
 The preset providers (openai, gemini, ollama) need `--model`; `--base-url` overrides the preset URL (https, or http
-on localhost / 127.0.0.1). Keys come only from environment variables, never from a flag.
+on localhost / 127.0.0.1 / ::1; no `user:password@` in the URL). Keys come only from environment variables, never from a flag.
 
 - **Budgets.** `--max-turns` (default 8), `--max-tool-calls` (default 8) and an optional `--token-ceiling`. Tool
   results are capped at 64 KiB. A spent budget is a HOLD.
 - **Gates unchanged.** Every submission goes through the same guarded applier, sandbox, tests and mutation gate. The
   model never writes to the tree: tools only read. A late check (for example the wire contract) failing gives the
   model the reason and another try within the patch budget.
-- **What is signed.** Each turn is an `agent_turn` inference leaf in the bundle: provider, model, prompt and response
-  hashes and, on a retry, the feedback hash. Hashes, not raw text. The run record gains an `agent` summary (turns,
-  tool calls, retries, tokens).
+- **What the tools can read.** Files in the run tree only. `.git`, `.aegis`, paths that were symlinks in your
+  repository, and well-known secret files (`.env*`, `*.pem`, `*.key`, `id_rsa*` and other SSH keys, `.npmrc`,
+  `.pypirc`, `.netrc`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `credentials*`) are refused and hidden (names compared
+  case-insensitively). Each file is scrubbed whole before it is windowed or searched; in the loop the scrub also
+  covers unquoted `KEY=VALUE` / `KEY: VALUE` secrets and passwords in URLs (`scheme://user:pass@`).
+- **What is signed.** Each turn is an `agent_turn` inference leaf: provider, model, prompt and response hashes, the
+  tool calls (name, argument and result hashes; a tool name the model invented is recorded as `<unknown>` with its
+  hash) and, on a retry, the feedback hash. Hashes, not raw text. For an item that SHIPs, the bundle binds every
+  turn of its patch, tests and PR-description conversations, including a PR-description conversation that ended
+  in a HOLD. An item that HOLDs gets no bundle: the turns made up to the HOLD are kept, unsigned, in the run
+  record's `inference` list. The run record gains an `agent` summary (turns, tool calls, retries, tokens).
 - **Replay and qualify.** `--agent-transcript FILE` replays a recorded run offline (`--answers` is single-shot only
   and cannot be combined with the loop). `aegis qualify` rows gain `turns`, `tool_calls` and `retries`.
-- `scripts/agent-loop-smoke.sh` runs a live check against a local model.
+- `scripts/agent-loop-smoke.sh` runs a live check against your model in the Docker sandbox (run
+  `aegis sandbox build` first; `UNSANDBOXED=1` runs model-written code on the host instead, with a warning).
 
 ## Using your own coding agent (MCP)
 
