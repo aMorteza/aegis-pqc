@@ -3,6 +3,9 @@
 #   PROVIDER=ollama MODEL=qwen2.5-coder scripts/agent-loop-smoke.sh
 # Preset providers read their key from the environment (OPENAI_API_KEY, GEMINI_API_KEY, ...). Exits non-zero
 # unless the verdict is SHIP and the signed bundle verifies.
+# Model-written code runs in the network-isolated Docker sandbox: build the image first with `aegis sandbox build`
+# (IMAGE defaults to its local tag). UNSANDBOXED=1 runs it on this host, with network, instead: only for a model
+# and machine you trust.
 set -euo pipefail
 
 PROVIDER="${PROVIDER:-ollama}"
@@ -10,21 +13,36 @@ MODEL="${MODEL:?set MODEL to the model name (for example MODEL=qwen2.5-coder)}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="${PYTHON:-python3}"
 OUT="${OUT:-$(mktemp -d)/run}"
+IMAGE="${IMAGE:-aegis-sandbox-python:local}"
+cd "$ROOT"
 
-# Never touch the operator's real key store unless they point AEGIS_HOME at one on purpose.
+# Never touch the operator's real key store unless they point AEGIS_HOME at one on purpose. A key store this script
+# creates is removed on exit; OUT (run record, tree, bundles) is kept.
+CREATED_HOME=""
+cleanup() {
+  if [ -n "$CREATED_HOME" ]; then rm -rf -- "$CREATED_HOME"; fi
+  echo "smoke: output kept in $OUT"
+}
+trap cleanup EXIT
 if [ -z "${AEGIS_HOME:-}" ]; then
-  AEGIS_HOME="$(mktemp -d)"; export AEGIS_HOME
+  CREATED_HOME="$(mktemp -d)"; AEGIS_HOME="$CREATED_HOME"; export AEGIS_HOME
   "$PY" -m aegis keygen bundle >/dev/null
 fi
 FP="$("$PY" -m aegis keygen --show | awk '/^bundle .*fingerprint:/ {print $NF; exit}')"
 [ -n "$FP" ] || { echo "smoke: no bundle fingerprint under $AEGIS_HOME" >&2; exit 1; }
 
-echo "smoke: provider=$PROVIDER model=$MODEL"
+if [ "${UNSANDBOXED:-}" = "1" ]; then
+  echo "smoke: WARNING - UNSANDBOXED=1: model-written code and tests run on this host, with network access" >&2
+  SANDBOX=(--sandbox none --allow-unsandboxed)
+else
+  SANDBOX=(--sandbox docker --image "$IMAGE")
+fi
+
+echo "smoke: provider=$PROVIDER model=$MODEL sandbox=${SANDBOX[*]}"
 echo "smoke: AEGIS_HOME=$AEGIS_HOME trusting bundle fingerprint $FP"
 
-cd "$ROOT"
 "$PY" -m aegis remediate tests/fixtures/remediation/wrapper/before --out "$OUT" --agent-loop \
-  --provider "$PROVIDER" --model "$MODEL" --sandbox none --allow-unsandboxed --rollout cutover \
+  --provider "$PROVIDER" --model "$MODEL" "${SANDBOX[@]}" --rollout cutover \
   || { echo "smoke: FAIL - remediate did not SHIP (see $OUT/remediation-run.json)" >&2; exit 1; }
 
 shopt -s nullglob
