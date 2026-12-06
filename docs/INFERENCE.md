@@ -301,7 +301,7 @@ then called as JSON objects in plain text.
 | openai-compat | `--provider openai-compat --base-url U --model M` | `AEGIS_OPENAI_COMPAT_API_KEY` |
 
 The preset providers (openai, gemini, ollama) need `--model`; `--base-url` overrides the preset URL (https, or http
-on localhost / 127.0.0.1 / ::1; no `user:password@` in the URL). Keys come only from environment variables, never from a flag.
+on localhost / 127.0.0.1 / ::1, matched on the parsed hostname). Keys come only from environment variables, never from a flag.
 
 - **Budgets.** `--max-turns` (default 8), `--max-tool-calls` (default 8) and an optional `--token-ceiling`. Tool
   results are capped at 64 KiB. A spent budget is a HOLD.

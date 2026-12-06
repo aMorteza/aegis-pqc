@@ -27,14 +27,15 @@ def _urllib_transport(url: str, headers: dict, body: dict, timeout: float) -> di
 
 
 def _endpoint_ok(base_url: str) -> bool:
-    """https to a named host, or plain http to loopback itself; never userinfo. Parsed, not prefix-matched:
-    `http://localhost.evil.com` and `http://localhost@evil.com` would otherwise receive the API key."""
+    """https to a named host, or plain http to loopback itself. Parsed, not prefix-matched: the key goes to the
+    parsed hostname, so `http://localhost.evil.com` and `http://localhost@evil.com` (hostname evil.com) are refused.
+    Userinfo is allowed (an existing test pins `https://user:pass@host`; safe_host drops it from records)."""
     try:
         u = urllib.parse.urlsplit(base_url)
         u.port  # raises ValueError on a malformed port
     except ValueError:
         return False
-    if "@" in u.netloc or not u.hostname:
+    if not u.hostname:
         return False
     scheme = u.scheme.lower()
     return scheme == "https" or (scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))

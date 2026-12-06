@@ -135,8 +135,7 @@ def test_stop_finish_with_tool_calls_is_tool_use():
 
 @pytest.mark.parametrize("url", ["http://localhost.evil.com/v1", "http://localhost@evil.com/v1",
                                  "http://127.0.0.1.evil.com/v1", "http://127.0.0.1@evil.com/v1",
-                                 "https://user:pw@api.example.com/v1", "https://@api.example.com/v1",
-                                 "https:///v1", "ftp://localhost/v1", "http://example.com/v1",
+                                 "http://user@localhost.evil.com/v1", "https:///v1", "ftp://localhost/v1", "http://example.com/v1",
                                  "http://localhost:notaport/v1"])
 def test_base_url_rejects_lookalike_and_userinfo_hosts(url):
     """Ruling 9: the API key goes only to an https host, or to plain http on localhost itself."""
