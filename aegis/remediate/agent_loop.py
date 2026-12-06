@@ -204,7 +204,8 @@ class AgentLoopPort:
                     out = "declined"
                 elif c.name == submit_name:
                     errs = validate(op, c.arguments) if isinstance(c.arguments, dict) else ["<root>: not an object"]
-                    if not errs and c.arguments.get("work_item") != wi:
+                    # The PR description schema has no work_item field (additionalProperties: false).
+                    if not errs and "work_item" in SCHEMAS[op][1]["properties"] and c.arguments.get("work_item") != wi:
                         errs = [f"work_item: must be {wi}"]
                     if errs:
                         out = "submission invalid: " + "; ".join(errs)[:1500]
