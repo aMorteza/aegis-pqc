@@ -95,16 +95,24 @@ class Explorer:
         norm = rel.replace("\\", "/")
         if os.path.isabs(rel) or ".." in norm.split("/"):
             raise _Refused(f"path refused: {rel}")
-        if norm.split("/")[0] in (".git", ".aegis"):
+        if self._protected(os.path.join(self.root, os.path.normpath(norm))):
             raise _Refused(f"path refused: {rel}")
         full = os.path.realpath(os.path.join(self.root, rel))
         if full != self.root and not full.startswith(self.root + os.sep):
             raise _Refused(f"path refused (outside tree): {rel}")
+        if self._protected(full):
+            raise _Refused(f"path refused: {rel}")
         return full
+
+    def _protected(self, full: str) -> bool:
+        first = os.path.relpath(full, self.root).replace(os.sep, "/").split("/")[0]
+        return first in (".git", ".aegis")
 
     def _walk(self, start: str | None = None):
         """Yield (relpath, fullpath) for regular files inside the tree, sorted."""
         base = start or self.root
+        if self._protected(base):
+            return
         for dirpath, dirs, files in os.walk(base, followlinks=False):
             dirs[:] = sorted(d for d in dirs if d not in _HIDDEN
                              and not os.path.islink(os.path.join(dirpath, d)))
@@ -113,7 +121,7 @@ class Explorer:
                 real = os.path.realpath(full)
                 if not (real == self.root or real.startswith(self.root + os.sep)):
                     continue
-                if not os.path.isfile(real):
+                if not os.path.isfile(real) or self._protected(real):
                     continue
                 yield os.path.relpath(full, self.root).replace(os.sep, "/"), full
 

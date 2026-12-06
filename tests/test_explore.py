@@ -92,3 +92,16 @@ def test_unknown_tool_and_bad_args(tree):
     assert ex.run("write_file", {}).error
     assert ex.run("read_file_range", {"path": 3}).error
     assert ex.run("list_files", {"limit": 501}).error
+
+
+def test_protected_dirs_not_bypassed(tree):
+    os.symlink(".git", tree / "g")
+    os.symlink(".git/config", tree / "gf")
+    ex = Explorer(str(tree))
+    for p in ("./.git/config", "./.aegis/k", "g/config", "gf", "a/../.git/config"):
+        assert ex.run("read_file_range", {"path": p}).error, p
+    for p in (".git", "./.git", "g", ".aegis"):
+        r = ex.run("find_references", {"name": "core", "path": p})
+        assert r.error or ".git" not in r.content, p
+    assert "[core]" not in ex.run("find_references", {"name": "core"}).content
+    assert "gf" not in ex.run("list_files", {}).content.splitlines()
