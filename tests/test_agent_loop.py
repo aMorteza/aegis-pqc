@@ -267,3 +267,15 @@ def test_feedback_and_tool_output_use_extended_scrub(tree, patch_req):
     port.propose_patch(replace(patch_req, feedback="DB_PASSWORD=s3cretpw99\n"))
     sent = json.dumps(fake.seen[-1])
     assert "hunter2" not in sent and "s3cretpw99" not in sent
+
+
+def test_first_message_uses_extended_scrub_single_shot_does_not(tree, patch_req):
+    """The loop's first user message (work-item files) gets the wider scrub; single-shot rendering is unchanged."""
+    from aegis.inference.port import render_user
+    req = replace(patch_req, files=(CodeFile("auth/settings.ini", "password = hunter2hunter2\n"),))
+    fake = FakeAdapter([turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    inf = port.propose_patch(req)
+    assert "hunter2" not in fake.seen[0][0]["content"] and inf.leaves[0]["redactions"] == 1
+    assert "hunter2hunter2" in render_user("propose_patch", req)[0]

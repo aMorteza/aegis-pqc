@@ -30,9 +30,9 @@ _BARE_ASSIGNMENT = re.compile(
     r"(?im)^([ \t]*(?:export[ \t]+)?[\w.-]*?"
     r"(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?|auth)"
     r"(?:[_.-][\w.-]*)?[ \t]*[:=][ \t]*)"
-    r"(?![A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+[ \t]*$)(?![A-Za-z_]+[ \t]*$)(?![a-z_][a-z0-9_]*_[a-z0-9_]*[ \t]*$)"
+    r"(?![A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+[ \t\r]*$)(?![A-Za-z_]+[ \t\r]*$)(?![a-z_][a-z0-9_]*_[a-z0-9_]*[ \t\r]*$)"
     r"(?!\S*://)"
-    r"([^\s'\"()\[\]{}<>,;]{8,})([ \t]*)$")
+    r"([^\s'\"()\[\]{}<>,;]{8,})([ \t\r]*)$")  # \r: CRLF files
 
 
 def _tag(kind: str, value: str) -> str:

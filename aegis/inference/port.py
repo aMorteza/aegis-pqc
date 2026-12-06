@@ -257,14 +257,15 @@ def _rollout_text(r: dict) -> str:
             f"strategy {r['strategy']}; path {r['helper_path']}; import line: {r['import_line']}")
 
 
-def render_user(op: str, req) -> tuple[str, int]:
-    """Build the user message. Returns (text, redaction_count). Deterministic except the nonce."""
+def render_user(op: str, req, extended: bool = False) -> tuple[str, int]:
+    """Build the user message. Returns (text, redaction_count). Deterministic except the nonce. extended: the agent
+    loop's wider scrub (single-shot keeps the default, so its prompts are unchanged)."""
     nonce = secrets.token_hex(8)
     redactions = 0
 
     def data(label, text):
         nonlocal redactions
-        clean, n = scrub(text)
+        clean, n = scrub(text, extended=extended)
         redactions += n
         return _block(label, clean, nonce)
 

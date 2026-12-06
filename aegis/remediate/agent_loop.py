@@ -140,7 +140,7 @@ class AgentLoopPort:
         pending_redactions, feedback_sha3 = 0, None
         conv = self._convs.get(key)
         if conv is None:
-            user, pending_redactions = render_user(op, req)
+            user, pending_redactions = render_user(op, req, extended=True)
             conv = self._convs[key] = _Conv(system_prompt(op, req) + self._addendum(op, tools),
                                             [{"role": "user", "content": user}])
         elif (req.feedback or "").strip():

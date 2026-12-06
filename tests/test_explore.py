@@ -235,6 +235,7 @@ def test_extended_scrub_patterns():
     cases = {
         "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY\n": "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY",
         "DB_PASSWORD=s3cretpw99\n": "s3cretpw99",
+        "DB_PASSWORD=s3cretpw99\r\nX=1\r\n": "s3cretpw99",
         "export GITHUB_TOKEN=abcdefgh12345678\n": "abcdefgh12345678",
         "  api_key: 1234567890abcdef\n": "1234567890abcdef",
         "auth_token = zzzz1234zzzz\n": "zzzz1234zzzz",
@@ -249,7 +250,7 @@ def test_extended_scrub_patterns():
     for code in ("TOKEN_TTL = 3600\n", "api_key = get_key()\n", 'token = os.environ["T"]\n',
                  "password = self.password_value\n", "author: JohnSmithJunior\n",
                  "TOKEN_URL = https://example.com/oauth/token\n", "auth_header = make_header(user, pw)\n",
-                 "secret_len: 4\n", "        self._secret = cookie_secret\n", "token_kind: bearer_v2\n", "def sign(payload):\n    return self._ed.sign(payload)\n"):
+                 "secret_len: 4\n", "        self._secret = cookie_secret\n", "        self._secret = cookie_secret\r\n", "token_kind: bearer_v2\n", "def sign(payload):\n    return self._ed.sign(payload)\n"):
         assert scrub(code, extended=True) == (code, 0), code
 
 
