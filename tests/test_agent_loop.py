@@ -174,3 +174,96 @@ def test_model_stop_kinds(tree, patch_req):
         with pytest.raises(PortError) as e:
             port.propose_patch(patch_req)
         assert e.value.kind == kind
+
+
+# ------------------------------------------------------------ final-review fixes
+
+def test_decline_reason_is_scrubbed_stripped_and_capped(tree, patch_req):
+    """I3: the decline reason reaches PortError -> verdict -> run record; no secrets, no control characters."""
+    reason = "AKIAABCDEFGHIJKLMNOP \x1b[31mred\x07 ‮evil\nline2 \ud800" + "x" * 500
+    port = AgentLoopPort(FakeAdapter([turn(call("decline", reason=reason))]))
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    d = e.value.detail
+    assert e.value.kind == "refusal" and d.startswith("declined: ")
+    assert "AKIA" not in d and "<REDACTED:" in d
+    assert not any(ord(ch) < 32 or 0x7f <= ord(ch) < 0xa0 or ch in "‮\ud800" for ch in d), repr(d)
+    assert len(d) <= len("declined: ") + 200
+    d.encode("utf-8")
+
+
+def test_unknown_tool_name_is_a_placeholder_in_leaves(tree, patch_req):
+    """I3: a model-chosen unknown tool name never lands in the signed leaf; the error text caps and scrubs it."""
+    long_name = "AKIAABCDEFGHIJKLMNOP-" + "z" * 5000
+    fake = FakeAdapter([turn(call("rm_rf"), ToolCall("c-long", long_name, {})),
+                        turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    inf = port.propose_patch(patch_req)
+    calls = inf.leaves[0]["tool_calls"]
+    assert [c["name"] for c in calls] == ["<unknown>", "<unknown>"]
+    assert all(len(c["name_sha3"]) == 64 for c in calls) and calls[0]["name_sha3"] != calls[1]["name_sha3"]
+    assert inf.leaves[1]["tool_calls"][0]["name"] == "submit_patch" and "name_sha3" not in inf.leaves[1]["tool_calls"][0]
+    tool_msgs = [m["content"] for m in fake.seen[-1] if m["role"] == "tool"]
+    assert "rm_rf" in tool_msgs[0]
+    assert "AKIA" not in tool_msgs[1] and len(tool_msgs[1]) < 200
+
+
+def test_lone_surrogates_are_tool_errors_not_crashes(tree, patch_req):
+    """I4: a lone surrogate in arguments or a tool name keeps the loop going (tool error), never aborts the run."""
+    fake = FakeAdapter([turn(call("read_file_range", path="\ud800"), ToolCall("c-x", "nope\ud800", {"a": "\udcff"})),
+                        turn(call("submit_patch", **VALID_PATCH), text="\ud800")])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    inf = port.propose_patch(patch_req)
+    assert inf.value["diff"] == VALID_PATCH["diff"] and len(inf.leaves) == 2
+    tool_msgs = [m["content"] for m in fake.seen[-1] if m["role"] == "tool"]
+    assert tool_msgs[0].startswith("read_file_range:") and "unknown tool" in tool_msgs[1]
+
+
+def test_unexpected_exception_after_converse_is_invalid_output_with_leaves(tree, patch_req):
+    """I4(b): anything but a PortError while processing a turn becomes PortError(invalid_output) - a HOLD."""
+    fake = FakeAdapter([turn(call("list_files")), turn(ToolCall("c-bad", "list_files", {"x": object()}))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    assert e.value.kind == "invalid_output" and "object" not in e.value.detail
+    assert [l["turn"] for l in e.value.leaves] == [1]
+
+
+def test_port_error_carries_turn_leaves(tree, patch_req):
+    """I5: every HOLD out of the loop carries the leaves of the turns it made (budget, decline)."""
+    port = AgentLoopPort(FakeAdapter([turn(call("list_files"))] * 3), LoopBudgets(max_turns=2))
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    assert e.value.kind == "budget" and [l["turn"] for l in e.value.leaves] == [1, 2]
+    port = AgentLoopPort(FakeAdapter([turn(call("list_files")), turn(call("decline", reason="no"))]))
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    assert [l["turn"] for l in e.value.leaves] == [1, 2] and e.value.leaves[1]["tool_calls"][0]["name"] == "decline"
+
+
+def test_bind_tree_passes_denied_paths(tree, patch_req):
+    (tree / "link.txt").write_text("outside\n")
+    fake = FakeAdapter([turn(call("read_file_range", path="link.txt")), turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree), (), denied=frozenset({"link.txt"}))
+    port.propose_patch(patch_req)
+    tool_msgs = [m["content"] for m in fake.seen[-1] if m["role"] == "tool"]
+    assert tool_msgs[0].startswith("path refused") and "outside" not in tool_msgs[0]
+
+
+def test_feedback_and_tool_output_use_extended_scrub(tree, patch_req):
+    (tree / "settings.ini").write_text("password = hunter2hunter2\n")
+    fake = FakeAdapter([turn(call("submit_patch", **VALID_PATCH)),
+                        turn(call("read_file_range", path="settings.ini")), turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    port.propose_patch(patch_req)
+    port.propose_patch(replace(patch_req, feedback="DB_PASSWORD=s3cretpw99\n"))
+    sent = json.dumps(fake.seen[-1])
+    assert "hunter2" not in sent and "s3cretpw99" not in sent
