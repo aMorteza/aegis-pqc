@@ -1,0 +1,176 @@
+import json
+from dataclasses import replace
+
+import pytest
+
+from aegis.inference.port import AgentTurn, CodeFile, ModelDescriptor, PatchRequest, PortError, ToolCall
+from aegis.inference.schemas import validate
+from aegis.remediate.agent_loop import AgentLoopPort, LoopBudgets
+
+DIFF = "--- a/auth/signer.py\n+++ b/auth/signer.py\n@@ -1 +1 @@\n-old\n+new\n"
+VALID_PATCH = {"work_item": "wi-1", "diff": DIFF, "touches": ["auth/signer.py"], "new_dependencies": [],
+               "key_material_changes": [{"kind": "new-keypair", "algorithm": "ML-DSA-65", "persisted_via": "KeyStore"}],
+               "api_preserved": True, "rationale": "hybrid signer"}
+
+
+def call(name, **args):
+    return ToolCall(id=f"c-{name}", name=name, arguments=args)
+
+
+def turn(*calls, text="", usage=None, stop=None):
+    return AgentTurn(text=text, tool_calls=tuple(calls), stop=stop or ("tool_use" if calls else "complete"),
+                     usage=usage or {}, model_answered="m-1")
+
+
+class FakeAdapter:
+    supports_tools = True
+
+    def __init__(self, turns):
+        self.turns, self.seen, self.tools_seen = list(turns), [], []
+
+    def describe(self):
+        return ModelDescriptor("fake", "m-1", "fake-1")
+
+    def converse(self, system, messages, tools, effort):
+        self.seen.append(list(messages))
+        self.tools_seen.append(tools)
+        return self.turns.pop(0)
+
+
+@pytest.fixture
+def tree(tmp_path):
+    (tmp_path / "auth").mkdir()
+    (tmp_path / "auth/signer.py").write_text("def sign():\n    return 1\n")
+    return tmp_path
+
+
+@pytest.fixture
+def patch_req():
+    return PatchRequest(work_item="wi-1", task="Migrate signing", policy="ED25519 -> HYBRID-ED25519-MLDSA65",
+                        files=(CodeFile("auth/signer.py", "def sign(): ..."),), allowed_paths=("auth/",),
+                        allowed_dependencies=())
+
+
+def test_valid_patch_fixture():
+    assert validate("propose_patch", VALID_PATCH) == []
+
+
+def test_explore_then_submit_returns_proposal_and_leaves(tree, patch_req):
+    port = AgentLoopPort(FakeAdapter([turn(call("read_file_range", path="auth/signer.py")),
+                                      turn(call("submit_patch", **VALID_PATCH))]))
+    port.bind_tree(str(tree))
+    inf = port.propose_patch(patch_req)
+    assert inf.value["diff"] == VALID_PATCH["diff"]
+    assert [l["turn"] for l in inf.leaves] == [1, 2] and all(l["op"] == "agent_turn" for l in inf.leaves)
+    assert not any(isinstance(v, float) for l in inf.leaves for v in l.values())
+    assert inf.leaves[0]["tool_calls"][0]["name"] == "read_file_range"
+    assert port.describe().adapter_version == "fake-1+agent-loop-1"
+
+
+def test_feedback_continues_same_conversation(tree, patch_req):
+    fake = FakeAdapter([turn(call("submit_patch", **VALID_PATCH)), turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    port.propose_patch(patch_req)
+    port.propose_patch(replace(patch_req, feedback="tests failed: AKIAABCDEFGHIJKLMNOP"))
+    last_user = [m for m in fake.seen[-1] if m["role"] == "user"][-1]["content"]
+    assert last_user.startswith("Aegis checks rejected") and "AKIA" not in last_user
+    s = port.summary(patch_req.work_item)
+    assert s["retries"] == 1 and list(s["retry_reasons"].values()) == [1]
+    assert all("AKIA" not in k for k in s["retry_reasons"])
+
+
+def test_budget_hold_when_model_never_submits(tree, patch_req):
+    port = AgentLoopPort(FakeAdapter([turn(text="thinking")] * 9), LoopBudgets(max_turns=3))
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    assert e.value.kind == "budget" and "3 turns" in e.value.detail
+
+
+def test_invalid_submit_and_unknown_tool_are_tool_errors(tree, patch_req):
+    fake = FakeAdapter([turn(call("submit_patch", **{**VALID_PATCH, "work_item": "other"})),
+                        turn(call("rm_rf")),
+                        turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    inf = port.propose_patch(patch_req)
+    assert inf.value["work_item"] == "wi-1" and len(inf.leaves) == 3
+    tool_msgs = [m["content"] for m in fake.seen[-1] if m["role"] == "tool"]
+    assert "work_item" in tool_msgs[0] and "rm_rf" in tool_msgs[1]
+
+
+def test_submit_for_other_phase_is_unknown(tree, patch_req):
+    fake = FakeAdapter([turn(call("submit_tests")), turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    port.propose_patch(patch_req)
+    assert "unknown tool: submit_tests" in [m for m in fake.seen[-1] if m["role"] == "tool"][0]["content"]
+
+
+def test_too_many_tool_calls_in_one_turn(tree, patch_req):
+    reads = [call("list_files") for _ in range(3)]
+    fake = FakeAdapter([turn(*reads), turn(call("submit_patch", **VALID_PATCH))])
+    port = AgentLoopPort(fake, LoopBudgets(max_tool_calls=2))
+    port.bind_tree(str(tree))
+    port.propose_patch(patch_req)
+    tool_msgs = [m["content"] for m in fake.seen[-1] if m["role"] == "tool"]
+    assert len(tool_msgs) == 3 and tool_msgs[2] == "too many tool calls in one turn (max 2)"
+    assert "too many" not in tool_msgs[1]
+
+
+def test_decline_is_refusal(tree, patch_req):
+    port = AgentLoopPort(FakeAdapter([turn(call("decline", reason="cannot do this safely"))]))
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    assert e.value.kind == "refusal" and e.value.detail.startswith("declined:")
+
+
+def test_json_mode_parses_actions(tree, patch_req):
+    fake = FakeAdapter([turn(text="not json"),
+                        turn(text=json.dumps({"tool": "list_files", "arguments": {}})),
+                        turn(text=json.dumps({"tool": "submit_patch", "arguments": VALID_PATCH}))])
+    fake.supports_tools = False
+    port = AgentLoopPort(fake, tool_mode="json")
+    port.bind_tree(str(tree))
+    inf = port.propose_patch(patch_req)
+    assert inf.value["work_item"] == "wi-1" and fake.tools_seen == [None, None, None]
+    users = [m["content"] for m in fake.seen[-1] if m["role"] == "user"]
+    assert "Call one of the tools, or a submit tool." in users
+    assert any(u.startswith("Result of list_files:") for u in users)
+
+
+def test_token_ceiling(tree, patch_req):
+    port = AgentLoopPort(FakeAdapter([turn(text="x", usage={"input_tokens": 600})] * 5),
+                         LoopBudgets(token_ceiling=1000))
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    assert e.value.kind == "budget" and "token ceiling 1000" in e.value.detail
+    assert port.summary("wi-1")["turns"] == 2
+
+
+def test_native_mode_requires_tool_support(tree, patch_req):
+    fake = FakeAdapter([])
+    fake.supports_tools = False
+    port = AgentLoopPort(fake)
+    port.bind_tree(str(tree))
+    with pytest.raises(PortError) as e:
+        port.propose_patch(patch_req)
+    assert e.value.kind == "unsupported" and fake.seen == []
+
+
+def test_propose_before_bind_tree_fails(patch_req):
+    with pytest.raises(PortError) as e:
+        AgentLoopPort(FakeAdapter([])).propose_patch(patch_req)
+    assert e.value.kind == "invalid_output" and "bind_tree" in e.value.detail
+
+
+def test_model_stop_kinds(tree, patch_req):
+    for stop, kind in (("refusal", "refusal"), ("max_tokens", "max_tokens"), ("other", "invalid_output")):
+        port = AgentLoopPort(FakeAdapter([turn(stop=stop)]))
+        port.bind_tree(str(tree))
+        with pytest.raises(PortError) as e:
+            port.propose_patch(patch_req)
+        assert e.value.kind == kind
