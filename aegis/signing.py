@@ -39,6 +39,25 @@ def sign_message(message: bytes):
             "signed_message": "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))"}
 
 
+def signer_ready() -> str | None:
+    """None when this process can sign a bundle now, else the operator hint an unsigned bundle would carry. Checked
+    before a gated run, so a missing key or PQC library costs seconds instead of a full mutation gate. The local
+    key signs a probe message (catches an unusable key file); KMS is checked for configuration only, never called."""
+    try:
+        if os.environ.get("AEGIS_SIGNER") == "kms":
+            from .kms_signer import kms_status
+            s = kms_status()
+            if not s["kms_key_id_set"]:
+                return "set AEGIS_KMS_KEY_ID for AEGIS_SIGNER=kms"
+            return None if s["boto3_available"] else "install boto3 for KMS signing"
+        _pk, sk = load_keypair()
+        _ml().sign(sk, b"aegis-signer-preflight")
+    except Exception as e:
+        from .attest import unsigned_reason
+        return unsigned_reason(e)[1]
+    return None
+
+
 def trusted_from_env():
     return [t.strip().lower() for t in os.environ.get("AEGIS_TRUSTED_KEYS", "").split(",") if t.strip()]
 

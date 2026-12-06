@@ -502,3 +502,27 @@ def test_fleet_next_charges_a_cumulative_budget_per_service(fleet_ws, monkeypatc
     b.reset()
     call(tools, "aegis_fleet_next", {})
     assert outcomes[3] == "ran"
+
+
+def test_missing_signer_holds_before_the_gate_without_using_an_attempt(ws, monkeypatch, tmp_path):
+    """A gated run whose bundle cannot be signed is wasted: the signer is checked before any attempt is spent."""
+    empty = tmp_path / "no-key-home"; empty.mkdir()
+    monkeypatch.setenv("AEGIS_HOME", str(empty))  # no aegis.key.json here
+    Budget(4).reset()
+    tools = AegisTools(str(ws), **CUTOVER)
+    wi = [w for w in call(tools, "aegis_plan", {"path": "svc"})["work_items"] if w["eligible"]][0]["work_item"]
+    r = call(tools, "aegis_qualify_patch", {**_reference(wi), "path": "svc"})
+    assert r["verdict"].startswith("HOLD - signer unavailable") and "keygen" in r["verdict"]
+    assert r["attempt"] is None and Budget(4).used(str(ws / "svc"), wi) == 0
+    assert call(tools, "aegis_explain_hold", {"verdict": r["verdict"]})["kind"] == "signing"
+
+
+def test_signer_ready_names_the_fix(aegis_home, monkeypatch, tmp_path):
+    from aegis import signing
+    assert signing.signer_ready() is None
+    monkeypatch.setenv("AEGIS_SIGNER", "kms")
+    monkeypatch.delenv("AEGIS_KMS_KEY_ID", raising=False)
+    assert "AEGIS_KMS_KEY_ID" in signing.signer_ready()
+    monkeypatch.delenv("AEGIS_SIGNER")
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path))
+    assert "keygen" in signing.signer_ready()

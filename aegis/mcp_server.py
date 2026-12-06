@@ -392,6 +392,8 @@ class AegisTools:
             ("mutation", "gate", "A patch-derived mutant survived: the tests do not detect that change. Strengthen the "
              "tests (tamper and classical-only rejection) or the patch."),
             ("dependency", "dependencies", "A dependency could not be resolved or is not allowlisted."),
+            ("signer unavailable", "signing", "No usable bundle signer in the MCP server's environment; nothing "
+             "ran and no attempt was used. The reason names the fix (key, pqcrypto, KMS); an operator must apply it."),
             ("unsigned", "signing", "The bundle could not be signed; the reason names the fix (key, pqcrypto, KMS)."),
             ("refusal", "refusal", "The submission declined the migration; the work item needs a human decision."),
         ]
@@ -401,9 +403,14 @@ class AegisTools:
         return {"kind": "other", "explanation": "See docs/PILOT-RUNBOOK.md for HOLD reasons."}
 
     def _preflight(self, repo: str, w) -> str | None:
-        """HOLD reasons that need no attempt: ineligible item, or a dirty git working tree. The agent can edit the
-        workspace, so uncommitted changes (for example weakened existing tests) must not become the baseline."""
+        """HOLD reasons that need no attempt: no usable bundle signer, ineligible item, or a dirty git working tree.
+        The agent can edit the workspace, so uncommitted changes (for example weakened existing tests) must not become
+        the baseline. A run that cannot be signed can never SHIP, so the signer is checked before the gate runs."""
         import subprocess
+        from .signing import signer_ready
+        hint = signer_ready()
+        if hint:
+            return f"HOLD - signer unavailable: {hint}"
         from .remediate import eligibility as elig
         from .scanner import scan_path
         from .scope import load as load_scope
