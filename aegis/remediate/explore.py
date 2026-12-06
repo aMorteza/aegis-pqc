@@ -100,7 +100,11 @@ class Explorer:
         self.root = os.path.realpath(root)
         self.allowed = tuple(allowed_dependencies)
         self.max_bytes = max_bytes
-        self._denied_raw = tuple(sorted({d.replace("\\", "/").strip("/") for d in denied if d.strip("/")}))
+        # Both spellings of each path: as given (a backslash is a legal POSIX name character, and walks report the
+        # literal name) and with `\\` as a separator (how _resolve reads a requested path). Identities are collected
+        # for whichever exists; the name layer matches either.
+        self._denied_raw = tuple(sorted({v.strip("/") for d in denied if d.strip("/")
+                                         for v in (d, d.replace("\\", "/")) if v.strip("/")}))
         self.denied = frozenset(_fold(d) for d in self._denied_raw)
         self._ids = self._collect_ids()
 

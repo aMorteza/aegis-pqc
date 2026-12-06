@@ -314,7 +314,7 @@ def test_denied_identity_layer_refuses_without_any_name_match(tmp_path):
     ex.denied = frozenset()  # bypass every name check: only identity is left
 
     def check():
-        for p in ("link.txt", "linkdir/inner.txt", "linkdir/sub/deep.txt", "linkdir/sub/../inner.txt"):
+        for p in ("link.txt", "linkdir/inner.txt", "linkdir/sub/deep.txt", "./linkdir//sub/deep.txt"):
             r = ex.run("read_file_range", {"path": p})
             assert r.error and "OUTSIDE" not in r.content, p
         assert ex.run("list_files", {}).content.splitlines() == ["ok.py"]

@@ -279,6 +279,46 @@ def test_repo_symlinks_refused_in_every_unicode_spelling(tmp_path, monkeypatch):
     assert "café" not in folded and "résumé" not in folded and "OUTSIDE" not in text
 
 
+def test_backslash_named_repo_symlinks_refused_and_hidden(tmp_path, monkeypatch):
+    """C1 follow-up: a backslash is a legal POSIX name character. A repo symlink named `x\\notes.txt` (file) or
+    `y\\dir` (dir) is refused and hidden under its literal name, by name and by identity."""
+    import shutil
+    import sys
+    if sys.platform == "win32":
+        pytest.skip("backslash is the path separator on Windows")
+    outside = tmp_path / "outside"
+    (outside / "dir").mkdir(parents=True)
+    (outside / "creds").write_text("OUTSIDE-FILE-CREDS\n")
+    (outside / "dir" / "inner.txt").write_text("OUTSIDE-DIR-CREDS\n")
+    repo = tmp_path / "repo"
+    shutil.copytree(BEFORE, repo)
+    os.symlink(outside / "creds", repo / "x\\notes.txt")
+    os.symlink(outside / "dir", repo / "y\\dir")
+    w = _work_item()
+    port = AgentLoopPort(RecordedAgentAdapter(_ship_turns(w.id), model="recorded-agent"))
+    seen = []
+    real = AgentLoopPort.propose_patch
+
+    def spy(self, req):
+        ex = self._explorer
+        seen.append(len(ex._ids) > 0)
+        seen.append({p: ex.run("read_file_range", {"path": p}) for p in
+                     ("x\\notes.txt", "x/notes.txt", "y\\dir/inner.txt", "y/dir/inner.txt")})
+        seen.append(ex.run("list_files", {}).content + ex.run("find_references", {"name": "CREDS"}).content
+                    + ex.run("find_references", {"name": "OUTSIDE"}).content)
+        return real(self, req)
+    monkeypatch.setattr(AgentLoopPort, "propose_patch", spy)
+    o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=3),
+                     allow_unsandboxed=True, scope=scopes.load(scopes.QUALIFICATION_SCOPE), rollout="staged")
+    o.run(str(repo), str(tmp_path / "out"))
+    assert (tmp_path / "out" / "tree" / "x\\notes.txt").read_text() == "OUTSIDE-FILE-CREDS\n"
+    has_ids, reads, text = seen[0], seen[1], seen[2]
+    assert has_ids
+    for p, r in reads.items():
+        assert r.error and "OUTSIDE" not in r.content, (p, r.content)
+    assert "notes.txt" not in text and "inner.txt" not in text and "OUTSIDE" not in text, text
+
+
 def test_off_path_does_not_compute_or_bind_denied(tmp_path, monkeypatch):
     """C1 stays on the loop path: a single-shot port (no bind_tree) never triggers the symlink walk."""
     from aegis.remediate import orchestrator as orch
