@@ -281,8 +281,11 @@ correct decline written as an empty diff, since recorded as a refusal. Treat 13/
 ## Agent loop (bring your own model)
 
 With `--agent-loop` the model may read the repository (read-only tools) over several turns, then finish with one
-submission (patch, tests or PR text). Nothing runs on a vendor server: you choose the code, the model and the
-endpoint. Add `--tool-mode json` for models without native tool calling (typically small local models): tools are
+submission (patch, tests or PR text). Aegis itself runs entirely on your machine (nothing is installed on a
+vendor or client server), and you choose the code, the model, the endpoint and which changes are kept. With a hosted
+provider (anthropic, bedrock, vertex, foundry, openai, gemini) the prompts, which carry repository excerpts scrubbed
+of detected secrets, go to that provider. With a local model (ollama, or openai-compat on localhost) nothing leaves
+your machine. Add `--tool-mode json` for models without native tool calling (typically small local models): tools are
 then called as JSON objects in plain text.
 
 | Provider | Flags | Key environment variable |
