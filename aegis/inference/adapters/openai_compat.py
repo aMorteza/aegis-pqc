@@ -9,7 +9,14 @@ import json
 import os
 import urllib.request
 
-from ..port import BasePort, ModelDescriptor, RawCompletion
+from ..port import AgentTurn, BasePort, ModelDescriptor, RawCompletion, ToolCall, ToolSpec
+
+PROVIDER_PRESETS: dict[str, dict] = {
+    "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY"},
+    "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+               "api_key_env": "GEMINI_API_KEY"},
+    "ollama": {"base_url": "http://localhost:11434/v1", "api_key_env": "OLLAMA_API_KEY"},
+}
 
 
 def _urllib_transport(url: str, headers: dict, body: dict, timeout: float) -> dict:
@@ -19,6 +26,8 @@ def _urllib_transport(url: str, headers: dict, body: dict, timeout: float) -> di
 
 
 class OpenAICompatPort(BasePort):
+    supports_tools = True
+
     def __init__(self, base_url: str, model: str, api_key_env: str = "AEGIS_OPENAI_COMPAT_API_KEY",
                  transport=None, timeout: float = 600.0, max_tokens: int = 16000):
         if not base_url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
@@ -62,3 +71,69 @@ class OpenAICompatPort(BasePort):
             return RawCompletion(text=msg.get("content") or "", model_answered=answered, stop="other", usage=usage,
                                  detail=f"unexpected finish_reason {finish}")
         return RawCompletion(text=msg.get("content") or "", model_answered=answered, stop="complete", usage=usage)
+
+    def converse(self, system: str, messages: list[dict], tools: list[ToolSpec] | None, effort: str) -> AgentTurn:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        body = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "messages": [{"role": "system", "content": system}] + _to_openai_messages(messages),
+        }
+        if tools is not None:
+            body["tools"] = [{"type": "function", "function": {
+                "name": t.name, "description": t.description, "parameters": t.parameters}} for t in tools]
+        r = self.transport(f"{self.base_url}/chat/completions", headers, body, self.timeout)
+        choice = (r.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        u = r.get("usage") or {}
+        usage = {out: u[src] for src, out in (("prompt_tokens", "input_tokens"),
+                                              ("completion_tokens", "output_tokens"))
+                 if isinstance(u.get(src), int) and not isinstance(u.get(src), bool)}
+        answered = r.get("model") or self.model
+        text = msg.get("content") or ""
+        if msg.get("refusal"):
+            return AgentTurn(text=text, tool_calls=(), stop="refusal", usage=usage, model_answered=answered,
+                             detail="declined")
+        finish = choice.get("finish_reason")
+        if finish == "tool_calls":
+            calls = tuple(_parse_call(c) for c in (msg.get("tool_calls") or []))
+            return AgentTurn(text=text, tool_calls=calls, stop="tool_use", usage=usage, model_answered=answered)
+        if finish == "length":
+            return AgentTurn(text=text, tool_calls=(), stop="max_tokens", usage=usage, model_answered=answered)
+        if finish == "stop":
+            return AgentTurn(text=text, tool_calls=(), stop="complete", usage=usage, model_answered=answered)
+        return AgentTurn(text=text, tool_calls=(), stop="other", usage=usage, model_answered=answered,
+                         detail=f"unexpected finish_reason {finish}")
+
+
+def _parse_call(c: dict) -> ToolCall:
+    fn = c.get("function") or {}
+    raw = fn.get("arguments")
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        args = None
+    if not isinstance(args, dict):
+        args = {"__invalid_json__": (raw if isinstance(raw, str) else json.dumps(raw, default=str))[:200]}
+    return ToolCall(id=str(c.get("id") or ""), name=str(fn.get("name") or ""), arguments=args)
+
+
+def _to_openai_messages(messages: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for m in messages:
+        role = m["role"]
+        if role == "tool":
+            out.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": m["content"]})
+        elif role == "assistant":
+            a = {"role": "assistant", "content": m.get("content") or ""}
+            calls = m.get("tool_calls") or []
+            if calls:
+                a["tool_calls"] = [{"id": c["id"], "type": "function",
+                                    "function": {"name": c["name"], "arguments": json.dumps(c["arguments"])}}
+                                   for c in calls]
+            out.append(a)
+        else:
+            out.append({"role": "user", "content": m["content"]})
+    return out

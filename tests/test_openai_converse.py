@@ -1,0 +1,118 @@
+import json
+
+import pytest
+
+from aegis.inference.adapters.openai_compat import PROVIDER_PRESETS, OpenAICompatPort
+from aegis.inference.port import ToolSpec
+
+TOOLS = [ToolSpec("read_file", "read", {"type": "object", "properties": {"path": {"type": "string"}}})]
+
+
+def make(resp):
+    seen = {}
+
+    def transport(url, headers, body, timeout):
+        seen.update(url=url, headers=headers, body=body)
+        return resp
+
+    return OpenAICompatPort("https://x.test/v1", "m", transport=transport), seen
+
+
+def reply(msg=None, finish="stop", usage=None, model="m-1"):
+    r = {"model": model, "choices": [{"message": msg or {"content": "hi"}, "finish_reason": finish}]}
+    if usage is not None:
+        r["usage"] = usage
+    return r
+
+
+def test_request_shape_and_message_mapping():
+    p, seen = make(reply())
+    msgs = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "read_file", "content": "data"},
+    ]
+    p.converse("sys", msgs, TOOLS, "high")
+    b = seen["body"]
+    assert seen["url"] == "https://x.test/v1/chat/completions"
+    assert b["messages"][0] == {"role": "system", "content": "sys"}
+    assert b["messages"][1] == {"role": "user", "content": "go"}
+    a = b["messages"][2]
+    assert a["role"] == "assistant"
+    assert a["tool_calls"] == [{"id": "c1", "type": "function",
+                                "function": {"name": "read_file", "arguments": json.dumps({"path": "a"})}}]
+    assert b["messages"][3] == {"role": "tool", "tool_call_id": "c1", "content": "data"}
+    assert b["tools"] == [{"type": "function", "function": {
+        "name": "read_file", "description": "read", "parameters": TOOLS[0].parameters}}]
+    assert "response_format" not in b
+    assert b["model"] == "m"
+
+
+def test_assistant_without_calls_has_no_tool_calls_key_and_no_tools_when_none():
+    p, seen = make(reply())
+    p.converse("s", [{"role": "assistant", "content": "x", "tool_calls": []}], None, "low")
+    assert "tool_calls" not in seen["body"]["messages"][1]
+    assert "tools" not in seen["body"]
+
+
+def test_tool_calls_parsed():
+    msg = {"content": None, "tool_calls": [{"id": "c1", "type": "function",
+           "function": {"name": "read_file", "arguments": '{"path": "a.py"}'}}]}
+    p, _ = make(reply(msg, "tool_calls"))
+    t = p.converse("s", [], TOOLS, "low")
+    assert t.stop == "tool_use" and t.model_answered == "m-1" and t.text == ""
+    assert t.tool_calls[0].id == "c1" and t.tool_calls[0].arguments == {"path": "a.py"}
+
+
+def test_invalid_json_arguments_marker():
+    for args in ("{not json" + "x" * 300, "[1,2]"):
+        msg = {"tool_calls": [{"id": "c", "function": {"name": "read_file", "arguments": args}}]}
+        p, _ = make(reply(msg, "tool_calls"))
+        t = p.converse("s", [], TOOLS, "low")
+        assert t.tool_calls[0].arguments == {"__invalid_json__": args[:200]}
+
+
+def test_empty_or_missing_tool_calls_parse():
+    for msg in ({"content": "x", "tool_calls": []}, {"content": "x"}):
+        p, _ = make(reply(msg, "tool_calls"))
+        t = p.converse("s", [], TOOLS, "low")
+        assert t.stop == "tool_use" and t.tool_calls == ()
+
+
+def test_stops():
+    assert make(reply(finish="stop"))[0].converse("s", [], None, "l").stop == "complete"
+    assert make(reply(finish="length"))[0].converse("s", [], None, "l").stop == "max_tokens"
+    assert make(reply(finish="content_filter"))[0].converse("s", [], None, "l").stop == "other"
+    t = make(reply({"content": None, "refusal": "no"}, "stop"))[0].converse("s", [], None, "l")
+    assert t.stop == "refusal"
+    t = make(reply({"refusal": "no", "tool_calls": []}, "tool_calls"))[0].converse("s", [], None, "l")
+    assert t.stop == "refusal" and t.tool_calls == ()
+
+
+def test_usage_normalized_ints_only():
+    u = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    assert make(reply(usage=u))[0].converse("s", [], None, "l").usage == {"input_tokens": 10, "output_tokens": 5}
+    u = {"prompt_tokens": 10.5, "completion_tokens": "5"}
+    assert make(reply(usage=u))[0].converse("s", [], None, "l").usage == {}
+    u = {"prompt_tokens": True, "completion_tokens": 3}
+    assert make(reply(usage=u))[0].converse("s", [], None, "l").usage == {"output_tokens": 3}
+    assert make(reply())[0].converse("s", [], None, "l").usage == {}
+
+
+def test_presets(monkeypatch):
+    assert PROVIDER_PRESETS == {
+        "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY"},
+        "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                   "api_key_env": "GEMINI_API_KEY"},
+        "ollama": {"base_url": "http://localhost:11434/v1", "api_key_env": "OLLAMA_API_KEY"}}
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    p = OpenAICompatPort(model="m", **PROVIDER_PRESETS["gemini"])
+    assert p.api_key == "k"
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    o = OpenAICompatPort(model="m", **PROVIDER_PRESETS["ollama"])
+    assert o.api_key == "" and o.supports_tools
+
+
+def test_http_non_localhost_still_refused():
+    with pytest.raises(ValueError):
+        OpenAICompatPort("http://example.com/v1", "m")
