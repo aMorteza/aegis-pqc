@@ -289,3 +289,55 @@ def test_secret_named_directory_refused_by_direct_path(tmp_path):
     assert ex.run("find_references", {"name": "k", "path": "credentials"}).error
     assert ex.run("list_files", {}).content == ""
 
+
+def _copy_back(tree):
+    """Replace the tree with a fresh copy of itself (new inodes), as the orchestrator's restores do."""
+    import shutil
+    snap = str(tree) + ".snap"
+    shutil.copytree(tree, snap)
+    shutil.rmtree(tree)
+    shutil.copytree(snap, tree)
+    shutil.rmtree(snap)
+
+
+def test_denied_identity_layer_refuses_without_any_name_match(tmp_path):
+    """C1 residual: denied paths are refused and hidden by file identity, not only by name. With the name layer
+    switched off, the identity layer alone refuses the denied file, the denied dir and everything under it, and it
+    still does after the tree is replaced with a fresh copy (new inodes)."""
+    tree = tmp_path / "tree"
+    (tree / "linkdir" / "sub").mkdir(parents=True)
+    (tree / "link.txt").write_text("OUTSIDE creds\n")
+    (tree / "linkdir" / "inner.txt").write_text("OUTSIDE creds\n")
+    (tree / "linkdir" / "sub" / "deep.txt").write_text("OUTSIDE creds\n")
+    (tree / "ok.py").write_text("creds = 1\n")
+    ex = Explorer(str(tree), denied=frozenset({"link.txt", "linkdir"}))
+    ex.denied = frozenset()  # bypass every name check: only identity is left
+
+    def check():
+        for p in ("link.txt", "linkdir/inner.txt", "linkdir/sub/deep.txt", "linkdir/sub/../inner.txt"):
+            r = ex.run("read_file_range", {"path": p})
+            assert r.error and "OUTSIDE" not in r.content, p
+        assert ex.run("list_files", {}).content.splitlines() == ["ok.py"]
+        refs = ex.run("find_references", {"name": "creds"}).content
+        assert "OUTSIDE" not in refs and "ok.py:1:" in refs
+        for p in ("linkdir", "linkdir/sub"):
+            r = ex.run("find_references", {"name": "creds", "path": p})
+            assert r.error or "OUTSIDE" not in r.content, p
+    check()
+    _copy_back(tree)
+    check()
+
+
+def test_name_checks_are_nfc_normalized():
+    """C1 residual: every name check agrees across Unicode normalization forms (NFC then casefold)."""
+    import unicodedata
+    from aegis.remediate import explore
+    nfc = unicodedata.normalize("NFC", "Café.txt")
+    nfd = unicodedata.normalize("NFD", "Café.txt")
+    assert nfc != nfd
+    ex = Explorer("/nonexistent-root", denied=frozenset({nfc}))
+    for p in (nfc, nfd, nfd.upper(), nfc + "/x"):
+        assert ex._blocked(p) == "path refused", p
+    ex = Explorer("/nonexistent-root", denied=frozenset({nfd}))
+    assert ex._blocked(nfc) == "path refused"
+    assert explore._fold(nfd) == explore._fold(nfc.upper())

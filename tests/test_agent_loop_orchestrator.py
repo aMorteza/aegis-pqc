@@ -234,6 +234,51 @@ def test_repo_symlinks_are_refused_and_hidden_by_the_bound_explorer(tmp_path, mo
     assert "notes.txt" not in text and "billing/shared" not in text and "OUTSIDE" not in text
 
 
+def test_repo_symlinks_refused_in_every_unicode_spelling(tmp_path, monkeypatch):
+    """C1 residual: a non-ASCII-named repo symlink (file and dir) is refused and hidden in both its NFC and NFD
+    spellings. darwin's APFS resolves either spelling to the same file; elsewhere the second spelling does not
+    resolve at all, so there is nothing to bypass."""
+    import shutil
+    import unicodedata
+    nfc = lambda s: unicodedata.normalize("NFC", s)  # noqa: E731
+    nfd = lambda s: unicodedata.normalize("NFD", s)  # noqa: E731
+    fname, dname = nfc("café.txt"), nfc("résumé")
+    outside = tmp_path / "outside"
+    (outside / "dir").mkdir(parents=True)
+    (outside / "creds").write_text("OUTSIDE-FILE-CREDS\n")
+    (outside / "dir" / "inner.txt").write_text("OUTSIDE-DIR-CREDS\n")
+    repo = tmp_path / "repo"
+    shutil.copytree(BEFORE, repo)
+    os.symlink(outside / "creds", repo / fname)
+    os.symlink(outside / "dir", repo / dname)
+    if not (repo / nfd(fname)).exists():
+        pytest.skip("filesystem distinguishes NFC from NFD: the other spelling does not resolve")
+    w = _work_item()
+    port = AgentLoopPort(RecordedAgentAdapter(_ship_turns(w.id), model="recorded-agent"))
+    seen = []
+    real = AgentLoopPort.propose_patch
+    paths = [f(p) for f in (nfc, nfd) for p in (fname, fname.upper(), dname + "/inner.txt")]
+
+    def spy(self, req):
+        ex = self._explorer
+        seen.append({p: ex.run("read_file_range", {"path": p}) for p in paths})
+        seen.append([ex.run("find_references", {"name": "CREDS", "path": f(dname)}) for f in (nfc, nfd)])
+        seen.append(ex.run("list_files", {}).content + ex.run("find_references", {"name": "CREDS"}).content)
+        return real(self, req)
+    monkeypatch.setattr(AgentLoopPort, "propose_patch", spy)
+    o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=2, test_attempts=3),
+                     allow_unsandboxed=True, scope=scopes.load(scopes.QUALIFICATION_SCOPE), rollout="staged")
+    o.run(str(repo), str(tmp_path / "out"))
+    assert (tmp_path / "out" / "tree" / nfd(fname)).read_text() == "OUTSIDE-FILE-CREDS\n"
+    reads, scoped, text = seen[0], seen[1], seen[2]
+    for p, r in reads.items():
+        assert r.error and "OUTSIDE" not in r.content, (p, r.content)
+    for r in scoped:
+        assert r.error and "OUTSIDE" not in r.content, r.content
+    folded = nfc(text).casefold()
+    assert "café" not in folded and "résumé" not in folded and "OUTSIDE" not in text
+
+
 def test_off_path_does_not_compute_or_bind_denied(tmp_path, monkeypatch):
     """C1 stays on the loop path: a single-shot port (no bind_tree) never triggers the symlink walk."""
     from aegis.remediate import orchestrator as orch

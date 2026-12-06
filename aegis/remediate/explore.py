@@ -2,8 +2,9 @@
 
 Every file is scrubbed whole (extended patterns) before it is windowed or searched, so a partial read never cuts a
 secret out of its pattern; every result is scrubbed again, then truncated on a UTF-8 boundary. Name checks
-(protected and hidden dirs, secret files, denied paths) compare casefolded names: darwin's default filesystem is
-case-insensitive and `os.path.normcase` is a no-op there."""
+(protected and hidden dirs, secret files, denied paths) compare NFC-normalized, casefolded names: darwin's default
+filesystem is case- and normalization-insensitive and `os.path.normcase` is a no-op there. Denied paths are also
+refused by file identity (st_dev, st_ino), so a spelling no name check anticipates still cannot reach them."""
 from __future__ import annotations
 
 import ast
@@ -11,6 +12,7 @@ import fnmatch
 import json
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 
 import jsonschema
@@ -67,8 +69,21 @@ class _Refused(Exception):
     pass
 
 
+def _fold(name: str) -> str:
+    """The form every name check compares: NFC, casefolded, NFC again (casefolding can denormalize)."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
+def _ident(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return st.st_dev, st.st_ino
+
+
 def _secret_name(name: str) -> bool:
-    n = name.casefold()
+    n = _fold(name)
     return n in _SECRET_NAMES or any(fnmatch.fnmatchcase(n, g) for g in _SECRET_GLOBS)
 
 
@@ -85,12 +100,16 @@ class Explorer:
         self.root = os.path.realpath(root)
         self.allowed = tuple(allowed_dependencies)
         self.max_bytes = max_bytes
-        self.denied = frozenset(d.replace("\\", "/").strip("/").casefold() for d in denied if d.strip("/"))
+        self._denied_raw = tuple(sorted({d.replace("\\", "/").strip("/") for d in denied if d.strip("/")}))
+        self.denied = frozenset(_fold(d) for d in self._denied_raw)
+        self._ids = self._collect_ids()
 
     # -- public ------------------------------------------------------------
     def run(self, name: str, arguments: dict) -> ToolResult:
         """Never raises: any unexpected failure is a generic tool error (no exception text reaches the model)."""
         try:
+            # Re-read every call: the orchestrator replaces the tree (new inodes) between attempts.
+            self._ids = self._collect_ids()
             return self._dispatch(name, arguments)
         except Exception:
             return self._finish(f"{_safe(str(name))[:64]}: internal error", error=True)
@@ -137,18 +156,48 @@ class Explorer:
     def _rel(self, full: str) -> str:
         return os.path.relpath(full, self.root).replace(os.sep, "/")
 
-    def _blocked(self, rel: str) -> str | None:
-        """Why a tree-relative path is refused, or None. Casefolded throughout."""
+    def _collect_ids(self) -> frozenset[tuple[int, int]]:
+        """(st_dev, st_ino) of every denied path in the tree and, for a denied dir, of every file and dir under it."""
+        ids = set()
+        for d in self._denied_raw:
+            top = os.path.join(self.root, d)
+            ident = _ident(top)
+            if ident is None:
+                continue
+            ids.add(ident)
+            if os.path.isdir(top):
+                for dirpath, dirs, files in os.walk(top, followlinks=False):
+                    ids.update(i for i in (_ident(os.path.join(dirpath, n)) for n in dirs + files) if i)
+        return frozenset(ids)
+
+    def _id_blocked(self, full: str, ancestors: bool) -> bool:
+        """Is `full` (or, with ancestors, any dir between it and the root) a denied file or dir, by identity?"""
+        if not self._ids:
+            return False
+        if _ident(full) in self._ids:
+            return True
+        p = os.path.dirname(full)
+        while ancestors and p != self.root and p.startswith(self.root + os.sep):
+            if _ident(p) in self._ids:
+                return True
+            p = os.path.dirname(p)
+        return False
+
+    def _blocked(self, rel: str, ancestors: bool = True) -> str | None:
+        """Why a tree-relative path is refused, or None. Names are folded (NFC, casefold); denied paths are then
+        matched by identity too. Walks pass ancestors=False: they never descend into a refused dir."""
         parts = [p for p in rel.split("/") if p not in ("", ".")]
         if not parts:
             return None
-        if parts[0].casefold() in _PROTECTED:
+        if _fold(parts[0]) in _PROTECTED:
             return "path refused"
-        low = "/".join(parts).casefold()
+        low = _fold("/".join(parts))
         if any(low == d or low.startswith(d + "/") for d in self.denied):
             return "path refused"
         if any(_secret_name(p) for p in parts):  # a secret-named dir hides everything under it
             return "refused: secret file"
+        if self._id_blocked(os.path.join(self.root, *parts), ancestors):
+            return "path refused"
         return None
 
     def _check(self, rel: str, shown: str) -> None:
@@ -165,7 +214,7 @@ class Explorer:
             keep = []
             for d in sorted(dirs):
                 full = os.path.join(dirpath, d)
-                if d.casefold() in _HIDDEN or os.path.islink(full) or self._blocked(self._rel(full)):
+                if _fold(d) in _HIDDEN or os.path.islink(full) or self._blocked(self._rel(full), False):
                     continue
                 keep.append(d)
             dirs[:] = keep
@@ -175,7 +224,7 @@ class Explorer:
                 if not (real == self.root or real.startswith(self.root + os.sep)):
                     continue
                 rel = self._rel(full)
-                if not os.path.isfile(real) or self._blocked(rel) or self._blocked(self._rel(real)):
+                if not os.path.isfile(real) or self._blocked(rel, False) or self._blocked(self._rel(real), False):
                     continue
                 yield rel, full
 
