@@ -116,3 +116,18 @@ def test_presets(monkeypatch):
 def test_http_non_localhost_still_refused():
     with pytest.raises(ValueError):
         OpenAICompatPort("http://example.com/v1", "m")
+
+
+def test_empty_or_missing_arguments_are_empty_dict():
+    for fn in ({"name": "inspect_manifest", "arguments": ""}, {"name": "inspect_manifest", "arguments": "  \n"},
+               {"name": "inspect_manifest"}, {"name": "inspect_manifest", "arguments": None}):
+        p, _ = make(reply({"tool_calls": [{"id": "c", "function": fn}]}, "tool_calls"))
+        assert p.converse("s", [], TOOLS, "l").tool_calls[0].arguments == {}
+
+
+def test_stop_finish_with_tool_calls_is_tool_use():
+    msg = {"tool_calls": [{"id": "c1", "function": {"name": "read_file", "arguments": '{"path": "a"}'}}]}
+    t = make(reply(msg, "stop"))[0].converse("s", [], TOOLS, "l")
+    assert t.stop == "tool_use" and t.tool_calls[0].arguments == {"path": "a"}
+    t = make(reply(msg, "length"))[0].converse("s", [], TOOLS, "l")
+    assert t.stop == "max_tokens" and t.tool_calls == ()

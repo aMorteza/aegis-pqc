@@ -97,11 +97,11 @@ class OpenAICompatPort(BasePort):
             return AgentTurn(text=text, tool_calls=(), stop="refusal", usage=usage, model_answered=answered,
                              detail="declined")
         finish = choice.get("finish_reason")
-        if finish == "tool_calls":
-            calls = tuple(_parse_call(c) for c in (msg.get("tool_calls") or []))
-            return AgentTurn(text=text, tool_calls=calls, stop="tool_use", usage=usage, model_answered=answered)
         if finish == "length":
             return AgentTurn(text=text, tool_calls=(), stop="max_tokens", usage=usage, model_answered=answered)
+        calls = tuple(_parse_call(c) for c in (msg.get("tool_calls") or []))
+        if calls or finish == "tool_calls":
+            return AgentTurn(text=text, tool_calls=calls, stop="tool_use", usage=usage, model_answered=answered)
         if finish == "stop":
             return AgentTurn(text=text, tool_calls=(), stop="complete", usage=usage, model_answered=answered)
         return AgentTurn(text=text, tool_calls=(), stop="other", usage=usage, model_answered=answered,
@@ -111,6 +111,8 @@ class OpenAICompatPort(BasePort):
 def _parse_call(c: dict) -> ToolCall:
     fn = c.get("function") or {}
     raw = fn.get("arguments")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return ToolCall(id=str(c.get("id") or ""), name=str(fn.get("name") or ""), arguments={})
     try:
         args = json.loads(raw) if isinstance(raw, str) else raw
     except ValueError:
