@@ -71,10 +71,13 @@ def qualify(port_factory, targets: list[tuple[str, str]], out_dir: str, sandbox,
             shipped = it["verdict"] == "SHIP"
             if not shipped:
                 holds[_reason(it["verdict"])] += 1
+            ag = it.get("agent") or {}
             rows.append({"target": name, "item": it["id"], "policy": it["policy"], "shipped": shipped,
                          "verdict": it["verdict"], "patch_attempts": it["attempts"],
                          "test_attempts": it["test_attempts"], "mutants": len(it["mutants"]),
-                         "equivalent": len((it["gate"] or {}).get("equivalent_mutants", [])), **it["usage"]})
+                         "equivalent": len((it["gate"] or {}).get("equivalent_mutants", [])), **it["usage"],
+                         "turns": ag.get("turns", 0), "tool_calls": ag.get("tool_calls", 0),
+                         "retries": ag.get("retries", 0)})
         if not rec["items"]:
             holds["no supported work items"] += 1
             rows.append({"target": name, "item": None, "shipped": False, "verdict": "no supported work items"})
@@ -89,6 +92,9 @@ def qualify(port_factory, targets: list[tuple[str, str]], out_dir: str, sandbox,
         "pass_rate": round(sum(r["shipped"] for r in items) / n, 3) if n else 0.0,
         "mean_patch_attempts": round(sum(r["patch_attempts"] for r in items) / n, 2) if n else 0.0,
         "mean_test_attempts": round(sum(r["test_attempts"] for r in items) / n, 2) if n else 0.0,
+        "mean_turns": round(sum(r["turns"] for r in items) / n, 2) if n else 0.0,
+        "mean_tool_calls": round(sum(r["tool_calls"] for r in items) / n, 2) if n else 0.0,
+        "mean_retries": round(sum(r["retries"] for r in items) / n, 2) if n else 0.0,
         "tokens_per_item": round(sum(r["input_tokens"] + r["output_tokens"] for r in items) / n) if n else 0,
         "hold_reasons": dict(holds.most_common()),
         "fixtures_scored": len(scored), "fixtures_correct": sum(f["correct"] for f in scored),
@@ -176,6 +182,9 @@ def summary(report: dict) -> str:
              f"Pass rate: {report['shipped']}/{report['items']} items shipped ({report['pass_rate']:.0%})",
              (f"Mean attempts: patch {report['mean_patch_attempts']}, tests {report['mean_test_attempts']}"
               f" | tokens per item: {report['tokens_per_item']}")]
+    if report.get("mean_turns"):
+        lines.append(f"Agent loop: mean turns {report['mean_turns']}, tool calls {report['mean_tool_calls']}, "
+                     f"retries {report['mean_retries']}")
     if report.get("score") is not None:
         lines.append(f"Score vs expectations: {report['fixtures_correct']}/{report['fixtures_scored']} fixtures "
                      f"({report['score']:.0%}); SHIP fixtures {report['by_expected']['SHIP']}, "

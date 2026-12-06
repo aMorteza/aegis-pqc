@@ -48,7 +48,7 @@ def main(argv=None):
     if argv and argv[0] in COMMANDS:
         return _resolve(COMMANDS[argv[0]])(argv[1:])
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai-compat] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N]\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai|gemini|ollama|openai-compat] [--agent-loop [--tool-mode native|json] [--max-turns N] [--max-tool-calls N] [--token-ceiling N]] [--agent-transcript FILE] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N]\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -395,7 +395,7 @@ def keygen_show():
     return 0 if found else 1
 
 def _provider_args(ap):
-    ap.add_argument("--provider", default="anthropic", choices=["anthropic","bedrock","vertex","foundry","openai-compat"])
+    ap.add_argument("--provider", default="anthropic", choices=["anthropic","bedrock","vertex","foundry","openai","gemini","ollama","openai-compat"])
     ap.add_argument("--model"); ap.add_argument("--base-url"); ap.add_argument("--region"); ap.add_argument("--project")
     ap.add_argument("--sandbox", default="docker", choices=["docker","none"])
     ap.add_argument("--image", default=None, help="sandbox image (default: $AEGIS_SANDBOX_IMAGE or the signed ghcr.io image for this version)")
@@ -420,6 +420,15 @@ def _provider_args(ap):
                          "passing); they are signed into each bundle (format 1.4), which verifiers reject unless the "
                          "relying party passes --max-baseline-failures too (default 0: any baseline failure HOLDs)")
     ap.add_argument("--no-fallbacks", action="store_true")
+    ap.add_argument("--agent-loop", action="store_true",
+                    help="let the model explore the repository with read-only tools before it submits (the gates are unchanged)")
+    ap.add_argument("--tool-mode", default="native", choices=["native","json"],
+                    help="json: tools called as JSON objects in plain text, for models without native tool calling")
+    ap.add_argument("--max-turns", type=int, default=8, metavar="N")
+    ap.add_argument("--max-tool-calls", type=int, default=8, metavar="N")
+    ap.add_argument("--token-ceiling", type=int, default=None, metavar="N")
+    ap.add_argument("--agent-transcript", metavar="FILE",
+                    help='replay a recorded agent transcript ({"model", "turns"}); implies --agent-loop, ignores --provider/--model')
 
 
 def _non_negative_int(v):
@@ -433,7 +442,37 @@ def _non_negative_int(v):
     return n
 
 
+def _usage_error(msg):
+    print(msg, file=sys.stderr)
+    raise SystemExit(2)
+
+
 def _make_port(a):
+    port=_make_base_port(a)
+    if getattr(a, "agent_loop", False) or getattr(a, "agent_transcript", None):
+        from .remediate.agent_loop import AgentLoopPort, LoopBudgets
+        return AgentLoopPort(port, LoopBudgets(max_turns=a.max_turns, max_tool_calls=a.max_tool_calls,
+                                               token_ceiling=a.token_ceiling), a.tool_mode)
+    return port
+
+
+def _make_base_port(a):
+    if getattr(a, "agent_transcript", None):
+        from .inference.adapters.recorded_agent import RecordedAgentAdapter
+        try:
+            return RecordedAgentAdapter.from_file(a.agent_transcript)
+        except ValueError as e:
+            _usage_error(f"--agent-transcript: {e}")
+    from .inference.adapters.openai_compat import PROVIDER_PRESETS
+    if a.provider in PROVIDER_PRESETS:
+        from .inference.adapters import OpenAICompatPort
+        if not a.model:
+            _usage_error(f"--provider {a.provider} needs --model")
+        preset=PROVIDER_PRESETS[a.provider]
+        try:
+            return OpenAICompatPort(a.base_url or preset["base_url"], a.model, api_key_env=preset["api_key_env"])
+        except ValueError as e:
+            _usage_error(f"--base-url: {e}")
     if a.provider=="openai-compat":
         from .inference.adapters import OpenAICompatPort
         if not (a.base_url and a.model):
@@ -487,6 +526,8 @@ def remediate_cmd(argv):
         print(f"invalid scope: {e}"); return 2
     if a.scope_override is not None and not a.scope_override.strip():
         print("--scope-override needs a non-empty reason"); return 2
+    if a.answers and (a.agent_loop or a.agent_transcript):
+        print("--answers replays single-shot runs; use --agent-transcript for agent-loop replay"); return 2
     if a.answers:
         from .inference.adapters import AnswerBookPort
         if not os.path.isdir(a.answers):
@@ -529,6 +570,8 @@ def qualify_cmd(argv):
     from .qualify import DEFAULT_FIXTURES, discover, qualify, summary
     from .remediate.orchestrator import Budgets
     from .sandbox import SandboxRunner
+    if a.answers and (a.agent_loop or a.agent_transcript):
+        print("--answers replays single-shot runs; use --agent-transcript for agent-loop replay"); return 2
     fx=a.fixtures or DEFAULT_FIXTURES
     targets=(discover(fx) if os.path.isdir(fx) else [])+[(os.path.basename(os.path.abspath(r)), r) for r in a.repo]
     if not targets:

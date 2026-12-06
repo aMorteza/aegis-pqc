@@ -85,7 +85,7 @@ The templates above fit example-shaped services. For everything else, `aegis rem
 
 ```bash
 pip install 'aegis-pqc[agents]'
-aegis remediate path/to/your/repo --out out/run --provider anthropic   # or bedrock, vertex, foundry, openai-compat
+aegis remediate path/to/your/repo --out out/run --provider anthropic   # or bedrock, vertex, foundry, openai, gemini, ollama, openai-compat
 ```
 
 - **Your model, your account.** Claude API, Amazon Bedrock, Google Vertex AI, Microsoft Foundry, or any
@@ -93,6 +93,10 @@ aegis remediate path/to/your/repo --out out/run --provider anthropic   # or bedr
 - **The model proposes; the gate decides.** Every patch goes through the guarded applier (allowed paths only, no
   edits to existing tests or CI, no lost findings), your own tests and the model's new tests in a network-less
   sandbox, and a mutation gate derived from the patch. Anything short of that is HOLD, with a reason.
+- **Agent loop (optional).** `--agent-loop` lets your model explore the repository with read-only tools before it
+  submits; `--tool-mode json` covers models without native tool calling (for example a local model via Ollama). The
+  gates are unchanged, and the model never writes to the tree directly: its submissions go through the same guarded
+  applier. Each turn is a signed `agent_turn` leaf (hashes, not raw text). See [docs/INFERENCE.md](docs/INFERENCE.md#agent-loop-bring-your-own-model).
 - **Deterministic first.** When a template fits, it is tried before the model.
 - **Large files** are sent as excerpts around each finding instead of HOLDing.
 - **Signed provenance.** Each model call is a leaf in the signed bundle: provider, model requested and answered,
