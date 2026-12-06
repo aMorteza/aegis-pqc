@@ -131,3 +131,21 @@ def test_stop_finish_with_tool_calls_is_tool_use():
     assert t.stop == "tool_use" and t.tool_calls[0].arguments == {"path": "a"}
     t = make(reply(msg, "length"))[0].converse("s", [], TOOLS, "l")
     assert t.stop == "max_tokens" and t.tool_calls == ()
+
+
+@pytest.mark.parametrize("url", ["http://localhost.evil.com/v1", "http://localhost@evil.com/v1",
+                                 "http://127.0.0.1.evil.com/v1", "http://127.0.0.1@evil.com/v1",
+                                 "https://user:pw@api.example.com/v1", "https://@api.example.com/v1",
+                                 "https:///v1", "ftp://localhost/v1", "http://example.com/v1",
+                                 "http://localhost:notaport/v1"])
+def test_base_url_rejects_lookalike_and_userinfo_hosts(url):
+    """Ruling 9: the API key goes only to an https host, or to plain http on localhost itself."""
+    with pytest.raises(ValueError):
+        OpenAICompatPort(url, "m")
+
+
+@pytest.mark.parametrize("url", ["https://api.openai.com/v1", "http://localhost:11434/v1", "http://localhost/v1",
+                                 "http://127.0.0.1:8000/v1", "http://[::1]:8000/v1", "HTTPS://Api.Example.com/v1",
+                                 "https://generativelanguage.googleapis.com/v1beta/openai"])
+def test_base_url_accepts_https_and_loopback(url):
+    assert OpenAICompatPort(url, "m").base_url == url.rstrip("/")

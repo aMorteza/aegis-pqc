@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.parse
 import urllib.request
 
 from ..port import AgentTurn, BasePort, ModelDescriptor, RawCompletion, ToolCall, ToolSpec
@@ -25,12 +26,26 @@ def _urllib_transport(url: str, headers: dict, body: dict, timeout: float) -> di
         return json.loads(r.read())
 
 
+def _endpoint_ok(base_url: str) -> bool:
+    """https to a named host, or plain http to loopback itself; never userinfo. Parsed, not prefix-matched:
+    `http://localhost.evil.com` and `http://localhost@evil.com` would otherwise receive the API key."""
+    try:
+        u = urllib.parse.urlsplit(base_url)
+        u.port  # raises ValueError on a malformed port
+    except ValueError:
+        return False
+    if "@" in u.netloc or not u.hostname:
+        return False
+    scheme = u.scheme.lower()
+    return scheme == "https" or (scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
+
+
 class OpenAICompatPort(BasePort):
     supports_tools = True
 
     def __init__(self, base_url: str, model: str, api_key_env: str = "AEGIS_OPENAI_COMPAT_API_KEY",
                  transport=None, timeout: float = 600.0, max_tokens: int = 16000):
-        if not base_url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        if not _endpoint_ok(base_url):
             raise ValueError("base_url must be https, or http on localhost")
         self.base_url = base_url.rstrip("/")
         self.model = model
