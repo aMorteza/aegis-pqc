@@ -148,3 +148,13 @@ def test_base_url_rejects_lookalike_and_userinfo_hosts(url):
                                  "https://generativelanguage.googleapis.com/v1beta/openai"])
 def test_base_url_accepts_https_and_loopback(url):
     assert OpenAICompatPort(url, "m").base_url == url.rstrip("/")
+
+
+@pytest.mark.parametrize("url", ["http://evil.com\\@localhost/v1", "https://evil.com\\@localhost/v1",
+                                 "http://localhost\\.evil.com/v1"])
+def test_base_url_rejects_backslash_in_netloc(url):
+    """urllib's request layer and urlsplit disagree about `\\` in the authority (urlsplit says hostname localhost
+    for `http://evil.com\\@localhost`): any backslash in the netloc is refused."""
+    with pytest.raises(ValueError):
+        OpenAICompatPort(url, "m")
+    assert OpenAICompatPort("https://user:pass@host.example/v1", "m")

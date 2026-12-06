@@ -29,13 +29,15 @@ def _urllib_transport(url: str, headers: dict, body: dict, timeout: float) -> di
 def _endpoint_ok(base_url: str) -> bool:
     """https to a named host, or plain http to loopback itself. Parsed, not prefix-matched: the key goes to the
     parsed hostname, so `http://localhost.evil.com` and `http://localhost@evil.com` (hostname evil.com) are refused.
-    Userinfo is allowed (an existing test pins `https://user:pass@host`; safe_host drops it from records)."""
+    Userinfo is allowed (an existing test pins `https://user:pass@host`; safe_host drops it from records). A
+    backslash anywhere in the authority is refused: urlsplit reads `http://evil.com\\@localhost` as hostname
+    localhost, while other URL parsers treat `\\` as a path separator and connect to evil.com."""
     try:
         u = urllib.parse.urlsplit(base_url)
         u.port  # raises ValueError on a malformed port
     except ValueError:
         return False
-    if not u.hostname:
+    if not u.hostname or "\\" in u.netloc:
         return False
     scheme = u.scheme.lower()
     return scheme == "https" or (scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
