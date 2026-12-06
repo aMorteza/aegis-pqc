@@ -15,6 +15,7 @@ repository's own tests in the sandbox, and decides.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import difflib
 import hashlib
@@ -33,8 +34,8 @@ from . import test_outcome
 from .. import deps as depres
 from .. import rollout_helper
 from .. import scope as scopes
-from ..inference import PatchRequest, PRRequest, TestRequest, call_or_hold
-from ..inference.port import CodeFile
+from ..inference import PatchRequest, PRRequest, TestRequest
+from ..inference.port import CodeFile, call_or_hold_with_leaves
 from ..planner import plan as make_plan
 from ..sandbox import SandboxResult, SandboxRunner
 from ..scanner import scan_path
@@ -100,6 +101,7 @@ class ItemRun:
     wire_contract: dict | None = None  # side-channel hybrid check (Python); see wire_contract.py
     rollout_shape: dict | None = None  # staged items: helper routing check (Python); see rollout_shape.py
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
+    agent: dict | None = None  # agent loop only: port.summary(work item); left out of the run record when None
 
     def to(self, state: str, note: str = ""):
         self.state = state
@@ -148,6 +150,22 @@ def _copy_ignore(repo: str):
             out.add("mcp")
         return out
     return ignore
+
+
+def _repo_symlinks(repo: str) -> frozenset[str]:
+    """Repo-relative paths of every symlink (file or dir) in the repo, found without following any. copytree
+    dereferences them into the run tree, where the agent loop's explorer could no longer tell them from regular
+    files; every path that resolves outside the repo goes through one of them. Names the copy skips are skipped."""
+    ignore = _copy_ignore(repo)
+    out = set()
+    for dirpath, dirs, files in os.walk(repo, followlinks=False):
+        skip = ignore(dirpath, dirs + files)
+        for name in dirs + files:
+            full = os.path.join(dirpath, name)
+            if name not in skip and os.path.islink(full):
+                out.add(os.path.relpath(full, repo).replace(os.sep, "/"))
+        dirs[:] = [d for d in dirs if d not in skip and not os.path.islink(os.path.join(dirpath, d))]
+    return frozenset(out)
 
 
 class Orchestrator:
@@ -284,6 +302,8 @@ class Orchestrator:
         tree = os.path.join(out_dir, "tree")
         if os.path.exists(tree):
             shutil.rmtree(tree)
+        # Agent loop only (a port with bind_tree): the repo's symlinks, refused and hidden by its explorer.
+        self._denied = _repo_symlinks(repo) if getattr(self.port, "bind_tree", None) is not None else frozenset()
         shutil.copytree(repo, tree, ignore=_copy_ignore(repo))
         # The repository's own files, listed before any test runs: subject tree hashes cover only these plus what
         # SHIPped items changed, never files the test suite writes while Aegis runs it (logs, transcripts).
@@ -344,7 +364,7 @@ class Orchestrator:
         if self.deps is not None:
             self.deps.release()  # the cache entry may be evicted again once this run is over
         record["finished_utc"] = _now()
-        record["items"] = [asdict(i) for i in items]
+        record["items"] = [_item_record(i) for i in items]
         if any(i.rollout and i.rollout.get("strategy") == "staged" and i.verdict == "SHIP" for i in items):
             print(rollout_record.NOTICE)
         with open(os.path.join(out_dir, "remediation-run.json"), "w") as f:
@@ -362,7 +382,7 @@ class Orchestrator:
                 self._run_item_in(tree, pre, w, it, cmd, inv)
             finally:
                 if it.state == "HOLD":
-                    shutil.rmtree(tree); shutil.copytree(pre, tree)
+                    shutil.rmtree(tree, ignore_errors=True); shutil.copytree(pre, tree)
             if it.state != "HOLD" and it.bundle:
                 self.source_files |= _item_changed(it)
 
@@ -372,19 +392,59 @@ class Orchestrator:
         guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
         if self._strategy(w) == "staged":
             it.rollout_helper = rollout_helper.install(tree, _helper_dir(now, w))
-        diff = self._patch_phase(tree, w, it, cmd, guard)
-        if diff is None or self._helper_modified(tree, it):
-            return
-        # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
-        left = rescan.uncovered(pre, now, tree, scan_path(tree), w.files)
-        if left:
-            reason = rescan.hold_reason(left)
-            it.findings_left = [asdict(s) for s in left]
-            it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
-            return
-        if self._side_channel_hold(pre, tree, w, it):
-            return
-        if self._rollout_shape_hold(pre, tree, w, it, now):
+        bind = getattr(self.port, "bind_tree", None)
+        if bind is not None:
+            # agent loop: read-only exploration of the run tree, minus the repo's symlinks
+            bind(tree, ALLOWED_DEPS.get(w.language, ()), denied=getattr(self, "_denied", frozenset()))
+        try:
+            self._gated_item(tree, pre, w, it, cmd, inv, base_tree, now, guard)
+        finally:
+            summary = getattr(self.port, "summary", None)
+            if summary is not None:
+                it.agent = summary(w.id)
+
+    def _patch_and_late_checks(self, tree: str, pre: str, w: WorkItem, it: ItemRun, cmd: list[str], guard,
+                               now: dict) -> str | None:
+        """Patch phase, then the late checks (re-scan, side channel, rollout shape). Single-shot ports: the first
+        late-check failure HOLDs. A port with `retries_late_checks` (the agent loop) gets the failure back as
+        feedback while patch attempts remain: the tree is first restored to its state before the patch phase
+        (helper installed, no patch), and the next patch goes through every gate again. Each retry consumes at
+        least one patch attempt (_patch_phase always makes one when attempts remain)."""
+        retry = bool(getattr(self.port, "retries_late_checks", False))
+        with (tempfile.TemporaryDirectory() if retry else contextlib.nullcontext()) as keep:
+            post_helper = None
+            if retry:
+                post_helper = os.path.join(keep, "post_helper")
+                shutil.copytree(tree, post_helper)
+            feedback = ""
+            while True:
+                # The first call keeps today's signature (tests substitute _patch_phase with the old one).
+                diff = (self._patch_phase(tree, w, it, cmd, guard, feedback=feedback) if feedback
+                        else self._patch_phase(tree, w, it, cmd, guard))
+                if diff is None or self._helper_modified(tree, it):
+                    return None
+                late = self._late_check(pre, tree, w, it, now)
+                if late is None:
+                    return diff
+                note, verdict = late
+                if retry and it.attempts < self.budgets.patch_attempts:
+                    it.to("RETRY", verdict)
+                    try:
+                        shutil.rmtree(tree); shutil.copytree(post_helper, tree)
+                    except Exception as e:  # _run_item restores the pre-item tree on HOLD; never a partial tree
+                        it.to("HOLD", f"tree restore between retries failed: {type(e).__name__}")
+                        it.verdict = "HOLD - internal: tree restore between late-check retries failed"
+                        return None
+                    it.applied_diff, it.patch_source, it.dependency_change = "", "model", None
+                    feedback = verdict
+                    continue
+                it.to("HOLD", note); it.verdict = verdict
+                return None
+
+    def _gated_item(self, tree: str, pre: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict, base_tree: str,
+                    now: dict, guard):
+        diff = self._patch_and_late_checks(tree, pre, w, it, cmd, guard, now)
+        if diff is None:
             return
         muts = mutgen.generate(tree, diff)
         it.mutants = [{"id": m.id, "fingerprint": m.fingerprint, "operator": m.operator, "path": m.path,
@@ -440,35 +500,63 @@ class Orchestrator:
             return None
         return {"strategy": "staged", "helper_path": it.rollout_helper, "import_line": _import_line(tree, it.rollout_helper)}
 
-    def _side_channel_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> bool:
-        """HOLD when the patch leaves the original signature field classical-only and adds the PQC signature in a
-        new sibling field or header (qualification finding B). Python only; other languages are recorded unchecked."""
+    def _late_check(self, pre: str, tree: str, w: WorkItem, it: ItemRun, now: dict) -> tuple[str, str] | None:
+        """The checks run after a patch is promoted, in order: re-scan, side channel, rollout shape. Records their
+        ItemRun fields and returns (transition note, "HOLD - …" verdict) of the first failure, or None. Never
+        transitions. The fields are reset first so a retried patch never inherits an earlier attempt's result."""
+        it.findings_left, it.wire_contract, it.rollout_shape = [], None, None
+        # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
+        left = rescan.uncovered(pre, now, tree, scan_path(tree), w.files)
+        if left:
+            reason = rescan.hold_reason(left)
+            it.findings_left = [asdict(s) for s in left]
+            return reason, f"HOLD - {reason}"
+        return self._side_channel_reason(pre, tree, w, it) or self._rollout_shape_reason(pre, tree, w, it, now)
+
+    def _late_check_reason(self, pre: str, tree: str, w: WorkItem, it: ItemRun, now: dict) -> str | None:
+        """The "HOLD - …" verdict of the first failing late check, or None; no state transition."""
+        late = self._late_check(pre, tree, w, it, now)
+        return late[1] if late else None
+
+    def _side_channel_reason(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> tuple[str, str] | None:
         if w.language != "Python":
             it.wire_contract = {"checked": False, "reason": f"not implemented for {w.language}"}
-            return False
+            return None
         found = wire_contract.check(pre, tree)
         it.wire_contract = {"checked": True, "side_channel": [asdict(f) for f in found]}
         if not found:
-            return False
-        it.to("HOLD", f"wire contract: {len(found)} side-channel hybrid site(s)")
-        it.verdict = "HOLD - " + wire_contract.hold_reason(found)
-        return True
+            return None
+        return f"wire contract: {len(found)} side-channel hybrid site(s)", "HOLD - " + wire_contract.hold_reason(found)
+
+    def _rollout_shape_reason(self, pre: str, tree: str, w: WorkItem, it: ItemRun,
+                              inventory: dict | None = None) -> tuple[str, str] | None:
+        if it.rollout_helper is None:
+            return None
+        if w.language != "Python":
+            it.rollout_shape = {"checked": False, "reason": f"not implemented for {w.language}"}
+            return None
+        problems = rollout_shape.check(pre, tree, it.rollout_helper, _migrated(pre, w, inventory))
+        it.rollout_shape = {"checked": True, "problems": [asdict(p) for p in problems]}
+        if not problems:
+            return None
+        return f"rollout shape: {len(problems)} problem(s)", "HOLD - " + rollout_shape.hold_reason(problems)
+
+    def _side_channel_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> bool:
+        """HOLD when the patch leaves the original signature field classical-only and adds the PQC signature in a
+        new sibling field or header (qualification finding B). Python only; other languages are recorded unchecked."""
+        return self._hold_on(self._side_channel_reason(pre, tree, w, it), it)
 
     def _rollout_shape_hold(self, pre: str, tree: str, w: WorkItem, it: ItemRun, inventory: dict | None = None) -> bool:
         """Staged items: HOLD when the patch does not route its signatures through the rollout helper (spec 4).
         Python only; other languages are recorded unchecked. Cutover items are not checked. inventory: the scan of
         the pristine tree that planned the item (rescanned from `pre` when absent)."""
-        if it.rollout_helper is None:
+        return self._hold_on(self._rollout_shape_reason(pre, tree, w, it, inventory), it)
+
+    @staticmethod
+    def _hold_on(late: tuple[str, str] | None, it: ItemRun) -> bool:
+        if late is None:
             return False
-        if w.language != "Python":
-            it.rollout_shape = {"checked": False, "reason": f"not implemented for {w.language}"}
-            return False
-        problems = rollout_shape.check(pre, tree, it.rollout_helper, _migrated(pre, w, inventory))
-        it.rollout_shape = {"checked": True, "problems": [asdict(p) for p in problems]}
-        if not problems:
-            return False
-        it.to("HOLD", f"rollout shape: {len(problems)} problem(s)")
-        it.verdict = "HOLD - " + rollout_shape.hold_reason(problems)
+        it.to("HOLD", late[0]); it.verdict = late[1]
         return True
 
     def _describe(self, tree, w, it, diff, gate):
@@ -476,24 +564,29 @@ class Orchestrator:
         tests_diff = "".join(_new_file_diff(tree, p) for p in gate["new_tests"])
         summary = (f"Mutation gate: {gate['killed']}/{gate['total_mutants'] - len(gate['equivalent_mutants'])} killed, "
                    f"{len(gate['equivalent_mutants'])} marked equivalent. New tests: {', '.join(gate['new_tests'])}.")
-        inferred, hold = call_or_hold(self.port.describe_change, PRRequest(w.id, diff + tests_diff, summary))
+        inferred, hold, held = call_or_hold_with_leaves(self.port.describe_change,
+                                                        PRRequest(w.id, diff + tests_diff, summary))
         section = rollout_record.pr_section(it.rollout)  # generated by Aegis, appended after the model's text
         if self.known:
             section += "\n" + tolerated_note(len(self.known)) + "\n"
         if hold:
+            # The agent loop's describe turns read the repo and went to the provider: bind them to the bundle.
+            it.inference.extend(held)
             it.pr = {"error": hold, "summary": section, "rollout_section": section}
             return
-        it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
+        it.inference.extend(inferred.leaves or [inferred.meta.leaf(w.id)]); _track(it, inferred.meta)
         body = inferred.value
         text = (body.get("summary") or "").rstrip()
         it.pr = {**body, "summary": (text + "\n\n" if text else "") + section, "rollout_section": section}
 
-    def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard=(frozenset(), {})) -> str | None:
-        if self.rule_first:
+    def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard=(frozenset(), {}),
+                     feedback: str = "") -> str | None:
+        """feedback: for the first model attempt (a late-check retry). The rule-first template is then skipped: it
+        already failed that check, or it was tried and fell back before the model patch that did."""
+        if self.rule_first and not feedback:
             diff = self._rule_attempt(tree, w, it, cmd, guard)
             if diff is not None:
                 return diff
-        feedback = ""
         ex_path, ex_src = w.policy.examples[w.language]
         while it.attempts < self.budgets.patch_attempts:
             it.attempts += 1
@@ -506,10 +599,11 @@ class Orchestrator:
                                allowed_paths=w.allowed_paths, allowed_dependencies=ALLOWED_DEPS.get(w.language, ()),
                                feedback=feedback, examples=(CodeFile(ex_path, ex_src),),
                                rollout=self._rollout_info(tree, w, it))
-            inferred, hold = call_or_hold(self.port.propose_patch, req)
+            inferred, hold, held = call_or_hold_with_leaves(self.port.propose_patch, req)
             if hold:
+                it.inference.extend(held)  # agent-loop turns: kept in the run record (a HOLD makes no bundle)
                 it.to("HOLD", hold); it.verdict = hold; return None
-            it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
+            it.inference.extend(inferred.leaves or [inferred.meta.leaf(w.id)]); _track(it, inferred.meta)
             proposal = inferred.value
             it.to("PATCH_PROPOSED")
             diff, feedback, hold = self._try_patch(tree, w, it, cmd, guard, proposal)
@@ -650,10 +744,11 @@ class Orchestrator:
             req = TestRequest(work_item=w.id, task=w.policy.task, diff=diff, files=files,
                               test_command=" ".join(cmd), feedback=feedback,
                               rollout=self._rollout_info(tree, w, it))
-            inferred, hold = call_or_hold(self.port.propose_tests, req)
+            inferred, hold, held = call_or_hold_with_leaves(self.port.propose_tests, req)
             if hold:
+                it.inference.extend(held)  # agent-loop turns: kept in the run record (a HOLD makes no bundle)
                 it.to("HOLD", hold); it.verdict = hold; return None
-            it.inference.append(inferred.meta.leaf(w.id)); _track(it, inferred.meta)
+            it.inference.extend(inferred.leaves or [inferred.meta.leaf(w.id)]); _track(it, inferred.meta)
             tp = inferred.value
             it.to("TESTS_PROPOSED", ", ".join(f["path"] for f in tp["files"]))
             if not all(tp["covers"].values()):
@@ -729,6 +824,15 @@ class Orchestrator:
                       "needs human review" if n else
                       f"HOLD - budget: {self.budgets.test_attempts} test attempts failed")
         return None
+
+
+def _item_record(it: ItemRun) -> dict:
+    """ItemRun for the run record. `agent` is present only when the agent loop ran (the single-shot record is
+    unchanged)."""
+    d = asdict(it)
+    if d["agent"] is None:
+        del d["agent"]
+    return d
 
 
 def _track(it: ItemRun, meta) -> None:

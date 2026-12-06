@@ -224,3 +224,21 @@ def test_in_schema_decline_is_a_refusal(reply, kind):
     assert out is None and hold.startswith(f"HOLD - {kind}"), hold
     if kind == "refusal":
         assert "declined with an empty diff" in hold
+
+
+def test_extended_scrub_is_linear_on_crafted_lines():
+    """The extended patterns stay fast on crafted single-line input (each shape ~200 KB); the default scrub of the
+    same input is unchanged."""
+    import time
+    shapes = ["token." * 34000, "a." * 100000, "a:" * 100000, "token=" + "a_" * 100000 + "A",
+              "x://" + "b" * 200000, "PASSWORD" * 25000 + "=", "a://b:" + "c:" * 100000,
+              "token=a" + "_a" * 100000 + " x", "token=" * 34000, "a://b:c@" * 25000]
+    for s in shapes:
+        t = time.perf_counter()
+        scrub(s, extended=True)
+        assert time.perf_counter() - t < 2.0, s[:16]
+    # Redaction still works on long lines, and long keys up to the bound.
+    out, n = scrub("x " * 50000 + "https://bob:hunter2hunter2@example.com/x\n", extended=True)
+    assert "hunter2hunter2" not in out and n == 1
+    out, n = scrub("APP_" + "X" * 40 + "_DB_PASSWORD=s3cretpw99\n", extended=True)
+    assert "s3cretpw99" not in out and n == 1

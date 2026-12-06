@@ -24,7 +24,8 @@ from .scrub import scrub
 
 T = TypeVar("T")
 
-HOLD_KINDS = ("refusal", "invalid_output", "provider_error", "max_tokens", "budget", "awaiting_answer")
+HOLD_KINDS = ("refusal", "invalid_output", "provider_error", "max_tokens", "budget", "awaiting_answer", "unsupported",
+              "replay_divergence")
 
 
 class PortError(Exception):
@@ -70,6 +71,31 @@ class InferenceMeta:
 class Inferred(Generic[T]):
     value: T
     meta: InferenceMeta
+    leaves: tuple[dict, ...] = ()  # extra inference leaves for one call; empty means use meta.leaf()
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict
+
+
+@dataclass(frozen=True)
+class AgentTurn:
+    text: str
+    tool_calls: tuple[ToolCall, ...]
+    stop: str  # "tool_use" | "complete" | "refusal" | "max_tokens" | "other"
+    usage: dict
+    model_answered: str
+    detail: str = ""
 
 
 # ---------------------------------------------------------------- requests
@@ -231,14 +257,15 @@ def _rollout_text(r: dict) -> str:
             f"strategy {r['strategy']}; path {r['helper_path']}; import line: {r['import_line']}")
 
 
-def render_user(op: str, req) -> tuple[str, int]:
-    """Build the user message. Returns (text, redaction_count). Deterministic except the nonce."""
+def render_user(op: str, req, extended: bool = False) -> tuple[str, int]:
+    """Build the user message. Returns (text, redaction_count). Deterministic except the nonce. extended: the agent
+    loop's wider scrub (single-shot keeps the default, so its prompts are unchanged)."""
     nonce = secrets.token_hex(8)
     redactions = 0
 
     def data(label, text):
         nonlocal redactions
-        clean, n = scrub(text)
+        clean, n = scrub(text, extended=extended)
         redactions += n
         return _block(label, clean, nonce)
 
@@ -298,6 +325,10 @@ class BasePort:
     """Shared request rendering, hashing, validation and error mapping.
     Adapters implement describe() and _complete()."""
     ADAPTER_VERSION = "1"
+    supports_tools: bool = False
+
+    def converse(self, system: str, messages: list[dict], tools: list[ToolSpec] | None, effort: str) -> AgentTurn:
+        raise PortError("unsupported", f"{type(self).__name__} has no tool calling; use --tool-mode json")
 
     def describe(self) -> ModelDescriptor:  # pragma: no cover - abstract
         raise NotImplementedError
@@ -375,3 +406,12 @@ def call_or_hold(fn, *args):
         return fn(*args), None
     except PortError as e:
         return None, f"HOLD - {e.kind}: {e.detail}"
+
+
+def call_or_hold_with_leaves(fn, *args):
+    """As call_or_hold, plus the leaves a HOLD carries: (Inferred, None, ()) or (None, hold_reason, leaves). The
+    agent loop attaches the turns it made to its PortError (`e.leaves`); single-shot ports never do, so () there."""
+    try:
+        return fn(*args), None, ()
+    except PortError as e:
+        return None, f"HOLD - {e.kind}: {e.detail}", tuple(getattr(e, "leaves", None) or ())

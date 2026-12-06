@@ -16,7 +16,7 @@ standard environment / cloud credentials). Aegis ships none.
 """
 from __future__ import annotations
 
-from ..port import BasePort, ModelDescriptor, RawCompletion
+from ..port import AgentTurn, BasePort, ModelDescriptor, RawCompletion, ToolCall, ToolSpec
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -37,6 +37,8 @@ def make_client(platform: str, **kw):
 
 
 class AnthropicPort(BasePort):
+    supports_tools = True
+
     def __init__(self, platform: str = "anthropic", model: str | None = None, client=None,
                  fallbacks: bool = True, max_tokens: int = 16000, **client_kw):
         if platform not in PLATFORMS:
@@ -87,3 +89,67 @@ class AnthropicPort(BasePort):
             return RawCompletion(text=text, model_answered=answered, stop="other", usage=usage,
                                  detail=f"unexpected stop_reason {resp.stop_reason}")
         return RawCompletion(text=text, model_answered=answered, stop="complete", usage=usage)
+
+    def converse(self, system: str, messages: list[dict], tools: list[ToolSpec] | None, effort: str) -> AgentTurn:
+        kwargs = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "system": system,
+            "messages": _to_anthropic_messages(messages),
+            "output_config": {"effort": effort},
+        }
+        if tools is not None:
+            kwargs["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.parameters}
+                               for t in tools]
+        if self.fallbacks:
+            resp = self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **kwargs)
+        else:
+            resp = self.client.messages.create(**kwargs)
+
+        usage = {}
+        u = getattr(resp, "usage", None)
+        if u is not None:
+            usage = {k: getattr(u, k) for k in ("input_tokens", "output_tokens") if isinstance(getattr(u, k, None), int)}
+        answered = getattr(resp, "model", "") or self.model
+        blocks = resp.content or []
+        text = "".join(b.text for b in blocks if getattr(b, "type", "") == "text")
+        calls = tuple(ToolCall(id=b.id, name=b.name, arguments=dict(b.input or {}))
+                      for b in blocks if getattr(b, "type", "") == "tool_use")
+        reason = resp.stop_reason
+        if reason == "refusal":
+            sd = getattr(resp, "stop_details", None)
+            cat = getattr(sd, "category", None) if sd else None
+            return AgentTurn(text=text, tool_calls=(), stop="refusal", usage=usage, model_answered=answered,
+                             detail=f"declined (category={cat})")
+        if reason == "max_tokens":
+            return AgentTurn(text=text, tool_calls=(), stop="max_tokens", usage=usage, model_answered=answered)
+        if reason == "tool_use":
+            return AgentTurn(text=text, tool_calls=calls, stop="tool_use", usage=usage, model_answered=answered)
+        if reason == "end_turn":
+            return AgentTurn(text=text, tool_calls=(), stop="complete", usage=usage, model_answered=answered)
+        return AgentTurn(text=text, tool_calls=(), stop="other", usage=usage, model_answered=answered,
+                         detail=f"unexpected stop_reason {reason}")
+
+
+def _to_anthropic_messages(messages: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for m in messages:
+        role = m["role"]
+        if role == "tool":
+            block = {"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"]}
+            prev = out[-1] if out else None
+            if prev is not None and prev["role"] == "user" and isinstance(prev["content"], list) \
+                    and prev["content"] and prev["content"][0]["type"] == "tool_result":
+                prev["content"].append(block)
+            else:
+                out.append({"role": "user", "content": [block]})
+        elif role == "assistant":
+            blocks = []
+            if m.get("content"):
+                blocks.append({"type": "text", "text": m["content"]})
+            for c in m.get("tool_calls") or []:
+                blocks.append({"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["arguments"]})
+            out.append({"role": "assistant", "content": blocks or [{"type": "text", "text": "(no output)"}]})
+        else:
+            out.append({"role": "user", "content": m["content"]})
+    return out

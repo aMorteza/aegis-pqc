@@ -31,6 +31,7 @@ flowchart LR
 - [Replaying without an API: answer books](#replaying-without-an-api-answer-books)
 - [Staged rollout](#staged-rollout)
 - [Qualifying a model](#qualifying-a-model)
+- [Agent loop (bring your own model)](#agent-loop-bring-your-own-model)
 - [Using your own coding agent (MCP)](#using-your-own-coding-agent-mcp)
 - [Limits](#limits)
 
@@ -62,6 +63,10 @@ Useful options (all in `aegis remediate --help`):
 | `--sandbox docker` / `--image TAG` | docker, signed image | The test sandbox. `--sandbox none` needs `--allow-unsandboxed`. |
 | `--rollout staged\|cutover` | scope's value (staged) | Python Ed25519 signature items only; see [Staged rollout](#staged-rollout). Go, Rust and key-exchange items are always cutover, whatever the flag or scope says. |
 | `--answers DIR` | | Replay a recorded answer book instead of calling a provider ([below](#replaying-without-an-api-answer-books)). |
+| `--agent-loop` | off | Let the model explore with read-only tools before it submits ([below](#agent-loop-bring-your-own-model)). |
+| `--tool-mode native\|json` | native | `json` for models without native tool calling. |
+| `--max-turns N` / `--max-tool-calls N` / `--token-ceiling N` | 8 / 8 / none | Agent-loop budgets. |
+| `--agent-transcript FILE` | | Replay a recorded agent run; implies `--agent-loop`. |
 
 ## Choosing a model provider
 
@@ -272,6 +277,52 @@ and acceptance tests changed. Under v1 a cutover SHIP of `wrapper` now fails the
 book is bound to the old prompts, so it cannot be replayed under v2; the 15 fixtures need fresh answers (one fresh
 model conversation per request, or a live provider run) before a new score exists. The original run also had one
 correct decline written as an empty diff, since recorded as a refusal. Treat 13/14 as historical only.
+
+## Agent loop (bring your own model)
+
+With `--agent-loop` the model may read the repository (read-only tools) over several turns, then finish with one
+submission (patch, tests or PR text). Aegis itself runs entirely on your machine (nothing is installed on a
+vendor or client server), and you choose the code, the model, the endpoint and which changes are kept. With a hosted
+provider (anthropic, bedrock, vertex, foundry, openai, gemini) the prompts, which carry repository excerpts scrubbed
+of detected secrets, go to that provider. With a model served on localhost (ollama's default endpoint, or
+openai-compat with a localhost `--base-url`) the prompts stay on your machine; a remote `--base-url`, or an Ollama
+model that Ollama itself proxies to a cloud service, sends them to that host. Add `--tool-mode json` for models without native tool calling (typically small local models): tools are
+then called as JSON objects in plain text.
+
+| Provider | Flags | Key environment variable |
+|---|---|---|
+| anthropic | `--provider anthropic` | `ANTHROPIC_API_KEY` |
+| bedrock | `--provider bedrock --region R` | AWS credential chain |
+| vertex | `--provider vertex --project P --region R` | Application Default Credentials |
+| foundry | `--provider foundry` | `ANTHROPIC_FOUNDRY_API_KEY` |
+| openai | `--provider openai --model M` | `OPENAI_API_KEY` |
+| gemini | `--provider gemini --model M` | `GEMINI_API_KEY` |
+| ollama | `--provider ollama --model M` (`http://localhost:11434/v1`) | `OLLAMA_API_KEY` (optional) |
+| openai-compat | `--provider openai-compat --base-url U --model M` | `AEGIS_OPENAI_COMPAT_API_KEY` |
+
+The preset providers (openai, gemini, ollama) need `--model`; `--base-url` overrides the preset URL (https, or http
+on localhost / 127.0.0.1 / ::1, matched on the parsed hostname). Keys come only from environment variables, never from a flag.
+
+- **Budgets.** `--max-turns` (default 8), `--max-tool-calls` (default 8) and an optional `--token-ceiling`. Tool
+  results are capped at 64 KiB. A spent budget is a HOLD.
+- **Gates unchanged.** Every submission goes through the same guarded applier, sandbox, tests and mutation gate. The
+  model never writes to the tree: tools only read. A late check (for example the wire contract) failing gives the
+  model the reason and another try within the patch budget.
+- **What the tools can read.** Files in the run tree only. `.git`, `.aegis`, paths that were symlinks in your
+  repository, and well-known secret files (`.env*`, `*.pem`, `*.key`, `id_rsa*` and other SSH keys, `.npmrc`,
+  `.pypirc`, `.netrc`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `credentials*`) are refused and hidden (names compared
+  case-insensitively). Each file is scrubbed whole before it is windowed or searched; in the loop the scrub also
+  covers unquoted `KEY=VALUE` / `KEY: VALUE` secrets and passwords in URLs (`scheme://user:pass@`).
+- **What is signed.** Each turn is an `agent_turn` inference leaf: provider, model, prompt and response hashes, the
+  tool calls (name, argument and result hashes; a tool name the model invented is recorded as `<unknown>` with its
+  hash) and, on a retry, the feedback hash. Hashes, not raw text. For an item that SHIPs, the bundle binds every
+  turn of its patch, tests and PR-description conversations, including a PR-description conversation that ended
+  in a HOLD. An item that HOLDs gets no bundle: the turns made up to the HOLD are kept, unsigned, in the run
+  record's `inference` list. The run record gains an `agent` summary (turns, tool calls, retries, tokens).
+- **Replay and qualify.** `--agent-transcript FILE` replays a recorded run offline (`--answers` is single-shot only
+  and cannot be combined with the loop). `aegis qualify` rows gain `turns`, `tool_calls` and `retries`.
+- `scripts/agent-loop-smoke.sh` runs a live check against your model in the Docker sandbox (run
+  `aegis sandbox build` first; `UNSANDBOXED=1` runs model-written code on the host instead, with a warning).
 
 ## Using your own coding agent (MCP)
 
