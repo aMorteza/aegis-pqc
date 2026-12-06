@@ -24,7 +24,7 @@ from .scrub import scrub
 
 T = TypeVar("T")
 
-HOLD_KINDS = ("refusal", "invalid_output", "provider_error", "max_tokens", "budget", "awaiting_answer")
+HOLD_KINDS = ("refusal", "invalid_output", "provider_error", "max_tokens", "budget", "awaiting_answer", "unsupported")
 
 
 class PortError(Exception):
@@ -70,6 +70,31 @@ class InferenceMeta:
 class Inferred(Generic[T]):
     value: T
     meta: InferenceMeta
+    leaves: tuple[dict, ...] = ()  # extra inference leaves for one call; empty means use meta.leaf()
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict
+
+
+@dataclass(frozen=True)
+class AgentTurn:
+    text: str
+    tool_calls: tuple[ToolCall, ...]
+    stop: str  # "tool_use" | "complete" | "refusal" | "max_tokens" | "other"
+    usage: dict
+    model_answered: str
+    detail: str = ""
 
 
 # ---------------------------------------------------------------- requests
@@ -298,6 +323,10 @@ class BasePort:
     """Shared request rendering, hashing, validation and error mapping.
     Adapters implement describe() and _complete()."""
     ADAPTER_VERSION = "1"
+    supports_tools: bool = False
+
+    def converse(self, system: str, messages: list[dict], tools: list[ToolSpec] | None, effort: str) -> AgentTurn:
+        raise PortError("unsupported", f"{type(self).__name__} has no tool calling; use --tool-mode json")
 
     def describe(self) -> ModelDescriptor:  # pragma: no cover - abstract
         raise NotImplementedError
