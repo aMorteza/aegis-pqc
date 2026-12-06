@@ -78,6 +78,8 @@ Format 1.1 is format 1.0 plus two body fields and one leaf type. It is produced 
 
 - **`repo`** is the remote URL with any embedded credentials removed, or the directory name. `git_commit` is null unless the target is itself a git repository root.
 - **`tree_sha3`** is SHA3-256 over the sorted `(path, SHA3-256(content))` pairs of the tree, excluding `.aegis/`, `.git/` and caches.
+  - Only the repository's own files count: those present before Aegis ran any test, plus the files a SHIPped change wrote (patched files, new tests, the rollout helper). Files the repository's test suite creates during the run, such as logs or transcripts, are left out, so `base` recomputes from a clean checkout of `git_commit`, and `head` from that checkout with the change applied.
+  - Bundles made before this rule may include such files in both hashes.
 - **`dependencies`** is present only when the repository declared dependencies and they were resolved before the tests ran: `{mode, manifest_sha3, resolved_sha3, package_count}`.
   - `resolved_sha3` is SHA3-256 of `canonical_json(packages)`, where `packages` is the sorted list of `{name, version, hash}` in the run record.
   - `mode` says how much that hash pins:

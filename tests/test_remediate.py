@@ -600,3 +600,27 @@ def test_rescan_companion_may_sit_in_a_direct_caller(tmp_path):
     assert rescan.uncovered(str(tmp_path / "pre"), ip, str(tmp_path / "post"), iq, ["s.py"]) == []
     # Unchanged code is still flagged.
     assert [s.symbol for s in rescan.uncovered(str(tmp_path / "pre"), ip, str(tmp_path / "pre"), ip, ["s.py"])] == ["S._ed"]
+
+
+def test_tree_hashes_ignore_files_the_test_suite_writes(tmp_path, aegis_home):
+    """subject tree hashes are recomputable from a checkout: files the repository's own tests write while Aegis
+    runs them (logs, transcripts) are not part of the base or head tree."""
+    from aegis.remediate.orchestrator import tree_sha3
+    src = tmp_path / "before"
+    shutil.copytree(os.path.join(FIX, "wrapper", "before"), src)
+    (src / "tests" / "test_writes_log.py").write_text(
+        "import os\n\ndef test_writes_a_log():\n    os.makedirs('.runlog', exist_ok=True)\n"
+        "    open(os.path.join('.runlog', 'out.txt'), 'w').write('log')\n")
+    w, p = good_script("wrapper")
+    port = RecordedPort([p, make_test_proposal(w.id, WRAPPER_STRONG)])
+    o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=4, test_attempts=3),
+                     allow_unsandboxed=True, rollout="cutover")
+    rec = o.run(str(src), str(tmp_path / "out"))
+    (it,) = rec["items"]
+    assert it["verdict"] == "SHIP", it["transitions"]
+    tree = tmp_path / "out" / "tree"
+    assert (tree / ".runlog" / "out.txt").exists()  # the suite really wrote it during the run
+    subj = it["bundle"]["subject"]
+    assert subj["base"]["tree_sha3"] == tree_sha3(str(src))
+    shutil.rmtree(tree / ".runlog")
+    assert subj["head"]["tree_sha3"] == tree_sha3(str(tree))

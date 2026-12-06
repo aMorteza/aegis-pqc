@@ -285,6 +285,9 @@ class Orchestrator:
         if os.path.exists(tree):
             shutil.rmtree(tree)
         shutil.copytree(repo, tree, ignore=_copy_ignore(repo))
+        # The repository's own files, listed before any test runs: subject tree hashes cover only these plus what
+        # SHIPped items changed, never files the test suite writes while Aegis runs it (logs, transcripts).
+        self.source_files = tree_files(tree)
         self.repo_ref, self.base_commit = _repo_ref(repo)
         inv = scan_path(tree)
         planned, unplanned = plan_items(inv)
@@ -360,9 +363,11 @@ class Orchestrator:
             finally:
                 if it.state == "HOLD":
                     shutil.rmtree(tree); shutil.copytree(pre, tree)
+            if it.state != "HOLD" and it.bundle:
+                self.source_files |= _item_changed(it)
 
     def _run_item_in(self, tree: str, pre: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict):
-        base_tree = tree_sha3(pre)
+        base_tree = tree_sha3(pre, self.source_files)
         now = scan_path(tree)
         guard = (elig.protected_ids(now, w), {f["id"]: f for f in now["findings"]})
         if self._strategy(w) == "staged":
@@ -399,7 +404,7 @@ class Orchestrator:
         item_plan = make_plan(item_inv)
         subject = {"repo": self.repo_ref, "work_item": w.id, "policy": w.policy.id,
                    "base": {"git_commit": self.base_commit, "tree_sha3": base_tree},
-                   "head": {"tree_sha3": tree_sha3(tree)}}
+                   "head": {"tree_sha3": tree_sha3(tree, self.source_files | _item_changed(it))}}
         eligibility = {"findings": it.eligibility["findings"], "policy": it.eligibility["policy"],
                        "scope": self.scope.ref(it.eligibility["scope_overridden"], self.scope_override)}
         if self.deps is not None:
@@ -777,19 +782,43 @@ def tolerated_note(k: int) -> str:
             f"verifiers need --max-baseline-failures {k})")
 
 
-def tree_sha3(root: str) -> str:
-    """Content hash of a tree: SHA3-256 over sorted (path, SHA3-256(content)), excluding .aegis/, caches and
-    Cargo build output (`target/` next to a Cargo.toml), so a verifier can recompute it from a checkout."""
-    h = hashlib.sha3_256()
+def _tree_walk(root: str):
+    """(tree-relative path, absolute path) in hash order, excluding .aegis/, caches and Cargo build output
+    (`target/` next to a Cargo.toml)."""
     for d, dirs, files in os.walk(root):
         build = {"target"} if "Cargo.toml" in files else set()
         dirs[:] = sorted(x for x in dirs if x not in (".aegis", ".git", "__pycache__", ".pytest_cache") and x not in build)
         for f in sorted(files):
             p = os.path.join(d, f)
-            rel = os.path.relpath(p, root).replace("\\", "/")
-            with open(p, "rb") as fh:
-                h.update(rel.encode() + b"\0" + hashlib.sha3_256(fh.read()).digest())
+            yield os.path.relpath(p, root).replace("\\", "/"), p
+
+
+def tree_files(root: str) -> set[str]:
+    """The tree-relative paths tree_sha3 would hash."""
+    return {rel for rel, _ in _tree_walk(root)}
+
+
+def tree_sha3(root: str, files: set[str] | None = None) -> str:
+    """Content hash of a tree: SHA3-256 over sorted (path, SHA3-256(content)), so a verifier can recompute it from a
+    checkout. files: hash only these tree-relative paths (the run passes the repository's own files plus what the
+    patch and its tests changed, so files the test suite wrote during the run are left out)."""
+    h = hashlib.sha3_256()
+    for rel, p in _tree_walk(root):
+        if files is not None and rel not in files:
+            continue
+        with open(p, "rb") as fh:
+            h.update(rel.encode() + b"\0" + hashlib.sha3_256(fh.read()).digest())
     return h.hexdigest()
+
+
+def _item_changed(it) -> set[str]:
+    """Tree-relative paths an item's change consists of: files its diff writes, its new tests, the rollout helper."""
+    pairs, _ = patcher.diff_paths(it.applied_diff or "")
+    out = {patcher._strip(new) for _, new in pairs if new != "/dev/null"}
+    out |= set((it.gate or {}).get("new_tests", []))
+    if it.rollout_helper:
+        out.add(it.rollout_helper)
+    return out
 
 
 def _repo_ref(repo: str) -> tuple[str, str | None]:
