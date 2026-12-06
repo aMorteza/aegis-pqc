@@ -275,3 +275,17 @@ def test_tool_body_exception_is_a_tool_error(tree):
     ex._list_files = boom
     r = ex.run("list_files", {})
     assert r.error and "secret detail" not in r.content
+
+
+def test_secret_named_directory_refused_by_direct_path(tmp_path):
+    """A secret-named directory is hidden from listings and refused by direct path too (every part is checked)."""
+    (tmp_path / "credentials").mkdir()
+    (tmp_path / "credentials" / "prod.json").write_text('{"k": "v"}\n')
+    (tmp_path / "certs.pem").mkdir()
+    (tmp_path / "certs.pem" / "README").write_text("inner\n")
+    ex = Explorer(str(tmp_path))
+    for p in ("credentials/prod.json", "./credentials/prod.json", "certs.pem/README"):
+        assert ex.run("read_file_range", {"path": p}).error, p
+    assert ex.run("find_references", {"name": "k", "path": "credentials"}).error
+    assert ex.run("list_files", {}).content == ""
+

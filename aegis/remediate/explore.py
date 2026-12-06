@@ -147,7 +147,7 @@ class Explorer:
         low = "/".join(parts).casefold()
         if any(low == d or low.startswith(d + "/") for d in self.denied):
             return "path refused"
-        if _secret_name(parts[-1]):
+        if any(_secret_name(p) for p in parts):  # a secret-named dir hides everything under it
             return "refused: secret file"
         return None
 
