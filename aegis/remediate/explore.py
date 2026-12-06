@@ -1,6 +1,9 @@
 """Read-only exploration tools for the agent loop. Never writes to the tree.
 
-Every result is scrubbed, then truncated on a UTF-8 boundary."""
+Every file is scrubbed whole (extended patterns) before it is windowed or searched, so a partial read never cuts a
+secret out of its pattern; every result is scrubbed again, then truncated on a UTF-8 boundary. Name checks
+(protected and hidden dirs, secret files, denied paths) compare casefolded names: darwin's default filesystem is
+case-insensitive and `os.path.normcase` is a no-op there."""
 from __future__ import annotations
 
 import ast
@@ -15,7 +18,13 @@ import jsonschema
 from aegis.inference.port import ToolSpec
 from aegis.inference.scrub import scrub
 
-_HIDDEN = {".git", ".aegis", "__pycache__", ".pytest_cache", "node_modules", ".venv"}
+_PROTECTED = frozenset({".git", ".aegis"})
+_HIDDEN = frozenset({".git", ".aegis", "__pycache__", ".pytest_cache", "node_modules", ".venv"})
+# Well-known secret files, matched on the casefolded basename: refused and hidden.
+_SECRET_NAMES = frozenset({".env", ".npmrc", ".pypirc", ".netrc", "credentials"})
+_SECRET_GLOBS = (".env.*", "*.pem", "*.key", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*.p12", "*.pfx",
+                 "*.jks", "*.keystore", "credentials.*")
+_PLACEHOLDER = re.compile(r"<REDACTED:[a-z-]+:[0-9a-f]{8}>")
 _MAX_READ_LINES = 400
 _MAX_REF_HITS = 200
 _MAX_SEARCH_BYTES = 1 << 20
@@ -58,18 +67,38 @@ class _Refused(Exception):
     pass
 
 
+def _secret_name(name: str) -> bool:
+    n = name.casefold()
+    return n in _SECRET_NAMES or any(fnmatch.fnmatchcase(n, g) for g in _SECRET_GLOBS)
+
+
+def _safe(text: str) -> str:
+    """Lone surrogates (valid in a Python str, not in UTF-8) become '?', so encoding never raises."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 class Explorer:
     def __init__(self, root: str, allowed_dependencies: tuple[str, ...] = (),
-                 max_bytes: int = 65536):
+                 max_bytes: int = 65536, denied: frozenset[str] = frozenset()):
+        """denied: tree-relative paths refused and hidden, with everything under them (the orchestrator passes the
+        repo's symlinks, which the run-tree copy dereferenced into regular files and dirs)."""
         self.root = os.path.realpath(root)
         self.allowed = tuple(allowed_dependencies)
         self.max_bytes = max_bytes
+        self.denied = frozenset(d.replace("\\", "/").strip("/").casefold() for d in denied if d.strip("/"))
 
     # -- public ------------------------------------------------------------
     def run(self, name: str, arguments: dict) -> ToolResult:
+        """Never raises: any unexpected failure is a generic tool error (no exception text reaches the model)."""
+        try:
+            return self._dispatch(name, arguments)
+        except Exception:
+            return self._finish(f"{_safe(str(name))[:64]}: internal error", error=True)
+
+    def _dispatch(self, name: str, arguments: dict) -> ToolResult:
         schema = _SCHEMAS.get(name)
         if schema is None:
-            return self._finish(f"unknown tool: {name}", error=True)
+            return self._finish(f"unknown tool: {_safe(str(name))[:64]}", error=True)
         try:
             jsonschema.validate(arguments, schema)
         except jsonschema.ValidationError as e:
@@ -83,7 +112,10 @@ class Explorer:
 
     # -- helpers -----------------------------------------------------------
     def _finish(self, text: str, error: bool = False) -> ToolResult:
-        text, n = scrub(text)
+        # Tools already scrubbed the files they read; this pass catches the rest (paths, names) and adds nothing
+        # for placeholders. The count is the placeholders in the result, so nothing is counted twice.
+        text, _ = scrub(_safe(text), extended=True)
+        n = len(_PLACEHOLDER.findall(text))
         raw = text.encode("utf-8")
         truncated = len(raw) > self.max_bytes
         if truncated:
@@ -95,35 +127,63 @@ class Explorer:
         norm = rel.replace("\\", "/")
         if os.path.isabs(rel) or ".." in norm.split("/"):
             raise _Refused(f"path refused: {rel}")
-        if self._protected(os.path.join(self.root, os.path.normpath(norm))):
-            raise _Refused(f"path refused: {rel}")
+        self._check(os.path.normpath(norm).replace(os.sep, "/"), rel)
         full = os.path.realpath(os.path.join(self.root, rel))
         if full != self.root and not full.startswith(self.root + os.sep):
             raise _Refused(f"path refused (outside tree): {rel}")
-        if self._protected(full):
-            raise _Refused(f"path refused: {rel}")
+        self._check(self._rel(full), rel)
         return full
 
-    def _protected(self, full: str) -> bool:
-        first = os.path.relpath(full, self.root).replace(os.sep, "/").split("/")[0]
-        return first in (".git", ".aegis")
+    def _rel(self, full: str) -> str:
+        return os.path.relpath(full, self.root).replace(os.sep, "/")
+
+    def _blocked(self, rel: str) -> str | None:
+        """Why a tree-relative path is refused, or None. Casefolded throughout."""
+        parts = [p for p in rel.split("/") if p not in ("", ".")]
+        if not parts:
+            return None
+        if parts[0].casefold() in _PROTECTED:
+            return "path refused"
+        low = "/".join(parts).casefold()
+        if any(low == d or low.startswith(d + "/") for d in self.denied):
+            return "path refused"
+        if _secret_name(parts[-1]):
+            return "refused: secret file"
+        return None
+
+    def _check(self, rel: str, shown: str) -> None:
+        why = self._blocked(rel)
+        if why:
+            raise _Refused(f"{why}: {shown}")
 
     def _walk(self, start: str | None = None):
         """Yield (relpath, fullpath) for regular files inside the tree, sorted."""
         base = start or self.root
-        if self._protected(base):
+        if self._blocked(self._rel(base)):
             return
         for dirpath, dirs, files in os.walk(base, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d not in _HIDDEN
-                             and not os.path.islink(os.path.join(dirpath, d)))
+            keep = []
+            for d in sorted(dirs):
+                full = os.path.join(dirpath, d)
+                if d.casefold() in _HIDDEN or os.path.islink(full) or self._blocked(self._rel(full)):
+                    continue
+                keep.append(d)
+            dirs[:] = keep
             for f in sorted(files):
                 full = os.path.join(dirpath, f)
                 real = os.path.realpath(full)
                 if not (real == self.root or real.startswith(self.root + os.sep)):
                     continue
-                if not os.path.isfile(real) or self._protected(real):
+                rel = self._rel(full)
+                if not os.path.isfile(real) or self._blocked(rel) or self._blocked(self._rel(real)):
                     continue
-                yield os.path.relpath(full, self.root).replace(os.sep, "/"), full
+                yield rel, full
+
+    @staticmethod
+    def _scrubbed(full: str) -> str | None:
+        """The whole file, scrubbed once, before any window or search sees it."""
+        text = Explorer._text(full)
+        return None if text is None else scrub(text, extended=True)[0]
 
     @staticmethod
     def _text(full: str) -> str | None:
@@ -156,7 +216,7 @@ class Explorer:
         with open(full, "rb") as fh:
             if b"\0" in fh.read(8192):
                 raise _Refused(f"binary file: {path}")
-        text = self._text(full)
+        text = self._scrubbed(full)
         if text is None:
             raise _Refused(f"file too large: {path}")
         if end is None:
@@ -170,7 +230,7 @@ class Explorer:
             r"\b(def|func|fn|function|class|struct|interface|type)\s+" + re.escape(name) + r"\b")
         hits = []
         for rel, full in self._walk():
-            text = self._text(full)
+            text = self._scrubbed(full)
             if text is None:
                 continue
             if rel.endswith(".py"):
@@ -195,12 +255,12 @@ class Explorer:
             if os.path.isdir(full):
                 files = self._walk(full)
             elif os.path.isfile(full):
-                files = [(os.path.relpath(full, self.root).replace(os.sep, "/"), full)]
+                files = [(self._rel(full), full)]
             else:
                 raise _Refused(f"not found: {path}")
         hits = []
         for rel, full in files:
-            text = self._text(full)
+            text = self._scrubbed(full)
             if text is None:
                 continue
             for i, line in enumerate(text.splitlines(), 1):
@@ -217,9 +277,10 @@ class Explorer:
         for n in names:
             full = os.path.join(self.root, n)
             real = os.path.realpath(full)
-            if not os.path.isfile(real) or not real.startswith(self.root + os.sep):
+            if (not os.path.isfile(real) or not real.startswith(self.root + os.sep)
+                    or self._blocked(n) or self._blocked(self._rel(real))):
                 continue
-            text = self._text(real) or ""
+            text = self._scrubbed(real) or ""
             out.append(f"== {n}")
             out += _dependency_lines(n, text)
         out.append("== allowed_dependencies")
