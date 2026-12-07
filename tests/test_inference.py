@@ -242,3 +242,29 @@ def test_extended_scrub_is_linear_on_crafted_lines():
     assert "hunter2hunter2" not in out and n == 1
     out, n = scrub("APP_" + "X" * 40 + "_DB_PASSWORD=s3cretpw99\n", extended=True)
     assert "s3cretpw99" not in out and n == 1
+    t = time.perf_counter()
+    scrub("token: A" + "1Ab" * 70000 + "1\n", extended=True)  # near-miss for the type-name lookahead
+    assert time.perf_counter() - t < 2.0
+
+
+@pytest.mark.parametrize("line", [
+    "    room_auth_sk: Ed25519PrivateKey",     # agent-link link/crypto.py: hid a field from the agent
+    "    private_key: X25519PrivateKey",
+    "secret_hash: Sha256Hash",
+    "auth_cls = Ed448PublicKey",
+])
+def test_extended_scrub_keeps_type_names(line):
+    """A CamelCase type name with digits after a secret-sounding key is a type annotation or class reference, not a
+    secret value: the agent must see it to patch the code around it."""
+    assert scrub(line + "\n", extended=True) == (line + "\n", 0)
+
+
+@pytest.mark.parametrize("line, secret", [
+    ("password: SuperSecret2024", "SuperSecret2024"),   # ends in digits: a human password, still redacted
+    ("API_TOKEN=Xk3Jd9Qp2mZr7", "Xk3Jd9Qp2mZr7"),
+    ("auth: aB3dE5fG7hJ9", "aB3dE5fG7hJ9"),
+    ("secret: s3cretpw99", "s3cretpw99"),
+])
+def test_extended_scrub_still_redacts_bare_secrets(line, secret):
+    out, n = scrub(line + "\n", extended=True)
+    assert secret not in out and n == 1
