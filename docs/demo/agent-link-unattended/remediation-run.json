@@ -1,0 +1,1045 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "remediation-run",
+  "started_utc": "2026-12-06T14:27:12.067489+00:00",
+  "model": {
+    "provider": "mcp-agent",
+    "model_requested": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+    "adapter_version": "mcp-agent-1"
+  },
+  "sandbox": "docker",
+  "items": [
+    {
+      "id": "wi-7d4a5d2e",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "language": "Python",
+      "directory": "link",
+      "files": [
+        "link/crypto.py"
+      ],
+      "state": "ATTESTED",
+      "attempts": 1,
+      "verdict": "SHIP",
+      "baseline_tolerated": 0,
+      "transitions": [
+        {
+          "state": "CONTEXT_BUILT",
+          "attempt": 1,
+          "note": "8 files"
+        },
+        {
+          "state": "PATCH_PROPOSED",
+          "attempt": 1,
+          "note": ""
+        },
+        {
+          "state": "PATCH_APPLIED",
+          "attempt": 1,
+          "note": "link/crypto.py, link/identity.py"
+        },
+        {
+          "state": "TESTS_PASS",
+          "attempt": 1,
+          "note": ""
+        },
+        {
+          "state": "PATCHED",
+          "attempt": 1,
+          "note": ""
+        },
+        {
+          "state": "MUTANTS_GENERATED",
+          "attempt": 1,
+          "note": "12 mutants"
+        },
+        {
+          "state": "TESTS_PROPOSED",
+          "attempt": 1,
+          "note": "tests/test_crypto_pqc_rollout.py"
+        },
+        {
+          "state": "DIFF_TESTS_PASS",
+          "attempt": 1,
+          "note": ""
+        },
+        {
+          "state": "MUTANTS_KILLED",
+          "attempt": 1,
+          "note": "12/12 killed, 0 marked equivalent"
+        },
+        {
+          "state": "ATTESTED",
+          "attempt": 1,
+          "note": "SHIP"
+        }
+      ],
+      "inference": [
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "propose_patch",
+          "provider": "mcp-agent",
+          "model_requested": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+          "model_answered": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+          "schema_id": "aegis.patch_proposal.v1",
+          "prompt_sha3": "b01c7b8f90ad72411bc594a71f658008f76ceafeb62b5288b49db02fe1c5f647",
+          "response_sha3": "e92786b3210522318174ec4811f5f6f1fe9caba712a4b071321c2f2d2308d5e2",
+          "redactions": 0
+        },
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "propose_tests",
+          "provider": "mcp-agent",
+          "model_requested": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+          "model_answered": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+          "schema_id": "aegis.test_proposal.v1",
+          "prompt_sha3": "ad0ce34d9c36efff7b62102a7f7c5acae5b8587a0a71e5931e04a10ee6a2a88d",
+          "response_sha3": "b6b93c72035fefe8593f519c5c217e897df0fb8bf50e0fd6c314aedf976a4cfb",
+          "redactions": 0
+        },
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "describe_change",
+          "provider": "mcp-agent",
+          "model_requested": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+          "model_answered": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+          "schema_id": "aegis.pr_description.v1",
+          "prompt_sha3": "ea1e45cc35b6f50683fc2346a689f17bacf6682beb02cf235c3f27c95729f923",
+          "response_sha3": "00fd63fd0aff4fdd964075f73ae84c3ba9e0306c8af5bb86c923a65f6360a81b",
+          "redactions": 0
+        }
+      ],
+      "applied_diff": "diff --git a/link/crypto.py b/link/crypto.py\nindex 6c82026..38dce05 100644\n--- a/link/crypto.py\n+++ b/link/crypto.py\n@@ -21,6 +21,10 @@ Confidentiality comes from AES-256-GCM under the room key. Authenticity does\n not: every member holds that key, so any member could encrypt a message claiming\n to be another. Ed25519 signatures over the sealed payload close that, which is\n what makes a room with more than two members mean anything.\n+\n+Frame signatures are in a staged move to hybrid Ed25519 + ML-DSA-65 (FIPS 204),\n+driven by `aegis_pqc_rollout` and the AEGIS_PQC_SIGNATURE_MODE setting. In the\n+default accept-both mode the bytes on the wire are unchanged.\n \"\"\"\n \n from __future__ import annotations\n@@ -35,7 +39,7 @@ import secrets\n import struct\n import unicodedata\n from dataclasses import dataclass\n-from typing import Any\n+from typing import Any, Callable\n \n try:\n     from cryptography.exceptions import InvalidSignature, InvalidTag\n@@ -51,6 +55,8 @@ except ImportError as exc:  # pragma: no cover - the installer checks for this\n         \"Install it with:  python3 -m pip install --user 'cryptography>=42'\"\n     ) from exc\n \n+from . import aegis_pqc_rollout as rollout\n+\n \n # --------------------------------------------------------------------------- #\n # parameters\n@@ -67,6 +73,11 @@ SCRYPT_MAXMEM = 256 * 1024 * 1024\n KEY_LEN = 32\n NONCE_LEN = 12\n SIG_LEN = 64\n+# A hybrid frame signature, as the rollout helper lays it out: prefix, two-byte\n+# Ed25519 length, the Ed25519 signature, then a fixed-size ML-DSA-65 signature.\n+# unseal() needs the total to split it from the plaintext it is sealed with.\n+ML_DSA_65_SIG_LEN = 3309\n+HYBRID_SIG_LEN = len(rollout.PREFIX) + 2 + SIG_LEN + ML_DSA_65_SIG_LEN\n INVITE_BYTES = 16          # 128 bits, base32 -> 26 characters\n \n DERIVATION_SALT = b\"claude-link/v2/room|\"\n@@ -339,7 +350,13 @@ def seal(room_key: bytes, signing_key: Ed25519PrivateKey, envelope: dict[str, An\n     \"\"\"Sign an envelope, then encrypt it. Returns (nonce_b64, ciphertext_b64).\"\"\"\n     plaintext = canonical_json(envelope)\n     binding = binding_for(room_id, device_id, seq, kind)\n-    signature = signing_key.sign(SIGNING_CONTEXT + binding + plaintext)\n+    # The signature slot carries whatever the rollout mode asks for: the bare\n+    # Ed25519 signature (classical, accept-both) or the hybrid encoding. The\n+    # ML-DSA-65 key is only looked up when a hybrid mode actually signs.\n+    signature = rollout.sign(\n+        rollout.mode(), SIGNING_CONTEXT + binding + plaintext, signing_key.sign,\n+        lambda data: bytes(_ml_dsa_65().sign(_pqc_keypair(signing_key)[1], data)),\n+    )\n \n     nonce = os.urandom(NONCE_LEN)\n     ct = AESGCM(room_key).encrypt(nonce, signature + plaintext, binding)\n@@ -380,7 +397,8 @@ def unseal(room_key: bytes, nonce_b64: str, ct_b64: str, room_id: str,\n \n     if len(opened) <= SIG_LEN:\n         raise CryptoError(\"payload too short to contain a signature\")\n-    signature, plaintext = opened[:SIG_LEN], opened[SIG_LEN:]\n+    sig_len = HYBRID_SIG_LEN if opened.startswith(rollout.PREFIX) else SIG_LEN\n+    signature, plaintext = opened[:sig_len], opened[sig_len:]\n \n     try:\n         envelope = json.loads(plaintext.decode(\"utf-8\"))\n@@ -439,10 +457,19 @@ def verify_signature(verify_key: Ed25519PublicKey, signature: bytes,\n \n def _verify(verify_key: Ed25519PublicKey, signature: bytes, binding: bytes,\n             plaintext: bytes) -> None:\n-    try:\n-        verify_key.verify(signature, SIGNING_CONTEXT + binding + plaintext)\n-    except InvalidSignature as exc:\n-        raise CryptoError(\"signature does not match the sending device\") from exc\n+    # The sender's ML-DSA-65 key comes from the operator-distributed peer key\n+    # file (AEGIS_PQC_PEER_KEYS); without one, the rollout helper decides what a\n+    # hybrid signature is worth in the current mode. Both callables return True\n+    # only when their half verifies: the Ed25519 and pqcrypto verifiers return\n+    # None on success and raise otherwise.\n+    pqc_key = rollout.peer_pqc_key(_raw_public(verify_key))\n+    if not rollout.verify(\n+        rollout.mode(), SIGNING_CONTEXT + binding + plaintext, signature,\n+        lambda part, data: verify_key.verify(part, data) is None,\n+        None if pqc_key is None else\n+        (lambda part, data: _ml_dsa_65().verify(pqc_key, data, part) is None),\n+    ):\n+        raise CryptoError(\"signature does not match the sending device\")\n \n \n # --------------------------------------------------------------------------- #\n@@ -454,6 +481,70 @@ def generate_device_key() -> Ed25519PrivateKey:\n     return Ed25519PrivateKey.generate()\n \n \n+# --------------------------------------------------------------------------- #\n+# ML-DSA-65 half of a device key\n+# --------------------------------------------------------------------------- #\n+# The ML-DSA-65 key pair lives in the same store as the Ed25519 key it belongs\n+# to. That store is not this module's business, so whoever owns it (identity.py\n+# for this installation's device key) attaches a load-or-create callable here.\n+# Nothing is read or written until a hybrid mode signs or an operator exports\n+# the public key, so classical and accept-both deployments touch no new state.\n+\n+_pqc_stores: dict[bytes, Callable[[], tuple[bytes, bytes]]] = {}\n+\n+\n+def _ml_dsa_65():\n+    \"\"\"pqcrypto's ML-DSA-65, imported on first use: accept-both needs nothing new.\"\"\"\n+    try:\n+        from pqcrypto.sign import ml_dsa_65\n+    except ImportError as exc:\n+        raise CryptoError(\n+            \"hybrid signatures need the 'pqcrypto' package.\\n\"\n+            \"Install it with:  python3 -m pip install --user 'pqcrypto>=1.0'\"\n+        ) from exc\n+    return ml_dsa_65\n+\n+\n+def _raw_public(key: Ed25519PrivateKey | Ed25519PublicKey) -> bytes:\n+    pub = key.public_key() if isinstance(key, Ed25519PrivateKey) else key\n+    return pub.public_bytes(\n+        encoding=serialization.Encoding.Raw,\n+        format=serialization.PublicFormat.Raw,\n+    )\n+\n+\n+def generate_pqc_keypair() -> tuple[bytes, bytes]:\n+    \"\"\"A fresh ML-DSA-65 (public, secret) pair. Persist it beside the Ed25519 key.\"\"\"\n+    public, secret = _ml_dsa_65().keygen()\n+    return bytes(public), bytes(secret)\n+\n+\n+def attach_pqc_store(key: Ed25519PrivateKey,\n+                     load_or_create: Callable[[], tuple[bytes, bytes]]) -> None:\n+    \"\"\"Register where the ML-DSA-65 half of `key` is kept.\n+\n+    `load_or_create()` returns (public, secret), creating and persisting the\n+    pair on first call and loading it on every later one.\n+    \"\"\"\n+    _pqc_stores[_raw_public(key)] = load_or_create\n+\n+\n+def _pqc_keypair(key: Ed25519PrivateKey) -> tuple[bytes, bytes]:\n+    store = _pqc_stores.get(_raw_public(key))\n+    if store is None:\n+        raise CryptoError(\"no ML-DSA-65 key store is attached to this device key\")\n+    return store()\n+\n+\n+def pqc_public_key_bytes(key: Ed25519PrivateKey) -> bytes:\n+    \"\"\"The raw ML-DSA-65 public key of `key`, for operators to hand to peers.\n+\n+    Creates the key pair if it does not exist yet. `public_bytes()` keeps\n+    returning the Ed25519 half.\n+    \"\"\"\n+    return _pqc_keypair(key)[0]\n+\n+\n def private_bytes(key: Ed25519PrivateKey) -> str:\n     return b64(key.private_bytes(\n         encoding=serialization.Encoding.Raw,\ndiff --git a/link/identity.py b/link/identity.py\nindex 769bed2..298b5cd 100644\n--- a/link/identity.py\n+++ b/link/identity.py\n@@ -51,6 +51,13 @@ class Identity:\n     def fingerprint(self) -> str:\n         return crypto.fingerprint(self.public_key)\n \n+    def pqc_public_key_bytes(self) -> bytes:\n+        \"\"\"Raw ML-DSA-65 public key for peers' AEGIS_PQC_PEER_KEYS files.\n+\n+        Creates and persists the key pair on first call.\n+        \"\"\"\n+        return crypto.pqc_public_key_bytes(self._private)\n+\n \n def identity_path() -> str:\n     return os.path.join(root_dir(), \"identity.json\")\n@@ -92,6 +99,10 @@ def load(refresh: bool = False) -> Identity:\n             data[\"public_key\"] = public\n             _write(path, data)\n \n+        # The ML-DSA-65 half is attached, not loaded: identity.json is only\n+        # read for it when a hybrid mode signs or the public key is exported.\n+        crypto.attach_pqc_store(private, _pqc_store(path))\n+\n         _cached = Identity(\n             device_id=device_id,\n             public_key=public,\n@@ -124,6 +135,30 @@ def _generate(path: str) -> dict[str, Any]:\n     return data\n \n \n+def _pqc_store(path: str):\n+    \"\"\"Load-or-create for this device's ML-DSA-65 key pair, kept in identity.json.\n+\n+    Created once, on first need, beside the Ed25519 key and with the same file\n+    permissions; loaded from there on every later start, never regenerated.\n+    \"\"\"\n+    loaded: list[tuple[bytes, bytes]] = []\n+\n+    def load_or_create() -> tuple[bytes, bytes]:\n+        with _lock:\n+            if not loaded:\n+                data = read_json(path, None) or {}\n+                if \"pqc_private_key\" not in data:\n+                    public, secret = crypto.generate_pqc_keypair()\n+                    data[\"pqc_public_key\"] = crypto.b64(public)\n+                    data[\"pqc_private_key\"] = crypto.b64(secret)\n+                    _write(path, data)\n+                loaded.append((crypto.unb64(data[\"pqc_public_key\"]),\n+                               crypto.unb64(data[\"pqc_private_key\"])))\n+            return loaded[0]\n+\n+    return load_or_create\n+\n+\n def _write(path: str, data: dict[str, Any]) -> None:\n     write_json(path, data)\n     _restrict(path)\n",
+      "test_attempts": 1,
+      "patch_source": "model",
+      "mutants": [
+        {
+          "id": "m01-accept-all",
+          "fingerprint": "b7940360dcf8",
+          "operator": "accept-all",
+          "path": "link/crypto.py",
+          "line": 458,
+          "description": "`_verify` returns True unconditionally"
+        },
+        {
+          "id": "m02-skip-length-check",
+          "fingerprint": "401296aac6da",
+          "operator": "skip-length-check",
+          "path": "link/crypto.py",
+          "line": 466,
+          "description": "guard `if not rollout.verify(rollout.mode(), SIGNING_CONTEXT + binding` never fires"
+        },
+        {
+          "id": "m03-pin-mode",
+          "fingerprint": "484df163b96c",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 357,
+          "description": "pin `mode()` to \"classical\""
+        },
+        {
+          "id": "m04-pin-mode",
+          "fingerprint": "803e37d59ff1",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 357,
+          "description": "pin `mode()` to \"accept-both\""
+        },
+        {
+          "id": "m05-pin-mode",
+          "fingerprint": "616102b144f3",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 357,
+          "description": "pin `mode()` to \"sign-hybrid\""
+        },
+        {
+          "id": "m06-pin-mode",
+          "fingerprint": "cd209d848e20",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 357,
+          "description": "pin `mode()` to \"hybrid-only\""
+        },
+        {
+          "id": "m07-pin-mode",
+          "fingerprint": "b3bdeff8ba92",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 467,
+          "description": "pin `mode()` to \"classical\""
+        },
+        {
+          "id": "m08-pin-mode",
+          "fingerprint": "4f61492586a2",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 467,
+          "description": "pin `mode()` to \"accept-both\""
+        },
+        {
+          "id": "m09-pin-mode",
+          "fingerprint": "4c70f41adcd0",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 467,
+          "description": "pin `mode()` to \"sign-hybrid\""
+        },
+        {
+          "id": "m10-pin-mode",
+          "fingerprint": "6518b7d30da2",
+          "operator": "pin-mode",
+          "path": "link/crypto.py",
+          "line": 467,
+          "description": "pin `mode()` to \"hybrid-only\""
+        },
+        {
+          "id": "m11-drop-pqc-sign",
+          "fingerprint": "3a5fc6d7fd66",
+          "operator": "drop-pqc-sign",
+          "path": "link/crypto.py",
+          "line": 358,
+          "description": "replace `_ml_dsa_65().sign(...)` with b\"\""
+        },
+        {
+          "id": "m12-strip-pqc-verify",
+          "fingerprint": "9f2bb5198cbc",
+          "operator": "strip-pqc-verify",
+          "path": "link/crypto.py",
+          "line": 470,
+          "description": "replace `_ml_dsa_65().verify(...)` with True"
+        }
+      ],
+      "survivors": [],
+      "gate": {
+        "work_item": "wi-7d4a5d2e",
+        "total_mutants": 12,
+        "killed": 12,
+        "kill_rate": 1.0,
+        "required_kill_rate": 1.0,
+        "passed": true,
+        "operators": {
+          "accept-all": 1,
+          "skip-length-check": 1,
+          "pin-mode": 8,
+          "drop-pqc-sign": 1,
+          "strip-pqc-verify": 1
+        },
+        "mutants": [
+          "b7940360dcf8",
+          "401296aac6da",
+          "484df163b96c",
+          "803e37d59ff1",
+          "616102b144f3",
+          "cd209d848e20",
+          "b3bdeff8ba92",
+          "4f61492586a2",
+          "4c70f41adcd0",
+          "6518b7d30da2",
+          "3a5fc6d7fd66",
+          "9f2bb5198cbc"
+        ],
+        "equivalent_mutants": [],
+        "new_tests": [
+          "tests/test_crypto_pqc_rollout.py"
+        ]
+      },
+      "bundle": {
+        "bundle_version": "1.3",
+        "tool": "aegis-pqc",
+        "tool_version": "0.10.0",
+        "created_at_utc": "2026-12-06T15:34:57.043336+00:00",
+        "merkle_tree": "RFC6962-SHA3-256",
+        "merkle_root": "7936e5be863e4047921ff0bda8327485db9667a613f34ad8c7ed6ea7542f790e",
+        "leaf_count": 24,
+        "plan_hash": "b44d9c4a57d1d52151e8b764be88437dff71650943ad040a76c47ddb9391ef2e",
+        "inventory_hash": "04fced510389165e7de935025026238c9ffcae5259cd8e1561af06bc5da109f3",
+        "standards_coverage": {
+          "FIPS 203": "ML-KEM-768 key establishment",
+          "FIPS 204": "ML-DSA-65 signatures + bundle signing",
+          "FIPS 205": "SLH-DSA-SHA2-128f long-lived anchors (see aegis reanchor)"
+        },
+        "mutation_gate": {
+          "work_item": "wi-7d4a5d2e",
+          "total_mutants": 12,
+          "killed": 12,
+          "kill_rate": 1.0,
+          "required_kill_rate": 1.0,
+          "passed": true,
+          "operators": {
+            "accept-all": 1,
+            "skip-length-check": 1,
+            "pin-mode": 8,
+            "drop-pqc-sign": 1,
+            "strip-pqc-verify": 1
+          },
+          "mutants": [
+            "b7940360dcf8",
+            "401296aac6da",
+            "484df163b96c",
+            "803e37d59ff1",
+            "616102b144f3",
+            "cd209d848e20",
+            "b3bdeff8ba92",
+            "4f61492586a2",
+            "4c70f41adcd0",
+            "6518b7d30da2",
+            "3a5fc6d7fd66",
+            "9f2bb5198cbc"
+          ],
+          "equivalent_mutants": [],
+          "new_tests": [
+            "tests/test_crypto_pqc_rollout.py"
+          ]
+        },
+        "verdict": "SHIP",
+        "inference_leaf_count": 3,
+        "subject": {
+          "repo": "https://github.com/Riccardo8888/agent-link",
+          "work_item": "wi-7d4a5d2e",
+          "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+          "base": {
+            "git_commit": "1a5f69cd361f49d251c8340c5d2046a0221d9de2",
+            "tree_sha3": "9f58e5323c1c91a3c923dc135da6a6846d99cb300b526c7457bcf6c8b0185588"
+          },
+          "head": {
+            "tree_sha3": "6048b872e669752e60368081c02bd6aa22088313d70f0d4e3e0f387273d6c01b"
+          },
+          "dependencies": {
+            "mode": "unpinned-resolved",
+            "manifest_sha3": "1702eaa68fba74363b574563ec3886102193425b7f2390c1f13a7f595e99e8b5",
+            "resolved_sha3": "d83aecb4eec3063818def25b36a5be172a0a599a5bd63e032dfe5bcd6aa08246",
+            "package_count": 3
+          }
+        },
+        "eligibility": {
+          "findings": [
+            {
+              "id": "F1-04ccf6cd5d41725201adb54b4332c913",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-12575baba48780e812ea9b6167340432",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-29f5fa6deac380920d14d6fda8068164",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-42737d29a6d83728683e5dc48a91a90e",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-4427db63a1a0555462715bd3b3382cc1",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-63921b9fc18c3ae829d0c6e255f59539",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-66d483666616d4446066729e9c91e8f4",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-9e7864987f5e5ae69e78519374a89015",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-a10cdb398ebb453e14eda48dd604285a",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-b326fe02362798b8505ed3ddb2f4260f",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-b63be35d5b720ae15cf7c972621b8281",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-b8a305f84e42609f9d76d265d40dd42f",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-ceb249737315de698af109f5b1f3869b",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            },
+            {
+              "id": "F1-f7c95ffe67dd40617bf5c48527d5ba97",
+              "rule": "ED25519",
+              "pattern": "PY-ED25519-001",
+              "role": "anchor"
+            }
+          ],
+          "policy": {
+            "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+            "language": "Python",
+            "sha3": "be45f4554b5b9a674f62043f07a984a901362e0f36d7ed5798de01f6df91a2aa"
+          },
+          "scope": {
+            "id": "aegis-pilot",
+            "version": "3",
+            "sha3": "08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd",
+            "override": false,
+            "override_reason": ""
+          }
+        },
+        "rollout": {
+          "strategy": "staged",
+          "setting": "AEGIS_PQC_SIGNATURE_MODE",
+          "modes": [
+            "classical",
+            "accept-both",
+            "sign-hybrid",
+            "hybrid-only"
+          ],
+          "default": "accept-both",
+          "protection_at_default": "none",
+          "helper": {
+            "file": "link/aegis_pqc_rollout.py",
+            "version": "1",
+            "sha3": "1dd90cf3d073a53d3dcf62e5937ba783c79f3df8a0d27d316d758069d9b2bdd1"
+          },
+          "steps": [
+            "Deploy this change to every signer and verifier (default accept-both: no behaviour change for classical).",
+            "Publish each signer's ML-DSA-65 public key (pqc_public_key_bytes()) to every verifier of its signatures, via AEGIS_PQC_PEER_KEYS or the constructor argument.",
+            "When every verifier runs accept-both and holds the key: set sign-hybrid on signers.",
+            "When no classical signature still in circulation can be valid (longest token/signature lifetime has passed): set hybrid-only everywhere.",
+            "Later: run the cleanup patch to remove the classical paths (phase 2)."
+          ],
+          "risks": [
+            "Signature size grows from 64 B to about 3.4 KB; check header, cookie and message size limits before sign-hybrid.",
+            "In classical, accept-both and sign-hybrid, a classical-only signature is accepted (downgrade window)."
+          ]
+        },
+        "signature": {
+          "algorithm": "ML-DSA-65 (FIPS 204)",
+          "status": "SIGNED",
+          "backend": "local-key-file",
+          "key_id": "3ef25ff308eda85725c86093460a608f16a9ef1fbdde594598e1f6db603f883d",
+          "public_key_b64": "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",
+          "signature_b64": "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",
+          "signed_message": "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))"
+        }
+      },
+      "pr": {
+        "title": "Staged hybrid Ed25519 + ML-DSA-65 frame signatures in link/crypto.py",
+        "summary": "Routes room frame signatures (crypto.seal / unseal / verify_signature) through the Aegis staged-rollout helper so they can move from Ed25519 to hybrid Ed25519 + ML-DSA-65 (FIPS 204) by configuration (AEGIS_PQC_SIGNATURE_MODE: classical, accept-both [default], sign-hybrid, hybrid-only).\n\n- Default accept-both: identical wire bytes (bare deterministic Ed25519 signature); hybrid frames are accepted when the sender's ML-DSA-65 key is published, else rejected.\n- sign-hybrid / hybrid-only: the existing signature slot inside the sealed payload carries the helper's hybrid encoding (3389 bytes); both halves must verify.\n- The ML-DSA-65 key pair is stored in identity.json beside the Ed25519 key, created only on first hybrid signature or on export (`Identity.pqc_public_key_bytes()` / `crypto.pqc_public_key_bytes()`), then loaded on every start.\n- Peers' ML-DSA-65 public keys come from the JSON file named by AEGIS_PQC_PEER_KEYS (Ed25519 hex -> ML-DSA-65 hex); distributing it is a manual operator step. In sign-hybrid/hybrid-only a missing key raises rollout.RolloutConfigError, which is not a CryptoError and is deliberately not caught, so it will escape the frame-receive path loudly; that includes this device's own frames unless its own key is in the file.\n\nStill classical-only (not migrated by this change):\n- Relay membership proof (sign_challenge / verify_challenge): room_auth_sk is derived deterministically from the room secret and verified by the relay, which stores only the Ed25519 public key; it needs a protocol change on the relay.\n- Device-key signatures outside crypto.py: governance records (gov.py), door entries, knocks and grants (door.py), and the direct transport's dev_sig (transport_direct.py).\n- X25519 key agreement in door.py (separate work item, out of pilot scope).\n\nOperational notes:\n- pqcrypto (>=1.0) is imported lazily and only required for hybrid modes or export. pyproject.toml and the installer have not been changed to require it; add it before enabling sign-hybrid.\n- A hybrid signature adds about 3.3 KB per frame. envelope.MAX_CT_B64 leaves 4096 bytes of base64 headroom, so messages near MAX_MESSAGE_BYTES may exceed the frame limit in hybrid modes.\n- There is no key rotation for the ML-DSA-65 key, and nothing binds it to the Ed25519 key inside identity.json beyond living in the same file.\n\n## Rollout\n\nStaged rollout, controlled by `AEGIS_PQC_SIGNATURE_MODE` (default `accept-both`; protection at the default: **none**).\n\n| Mode | Meaning |\n|---|---|\n| `classical` | classical signatures only |\n| `accept-both` | sign classical, accept classical or hybrid (default) |\n| `sign-hybrid` | sign hybrid, accept classical or hybrid |\n| `hybrid-only` | sign and accept hybrid only |\n\nSteps:\n\n1. Deploy this change to every signer and verifier (default accept-both: no behaviour change for classical).\n2. Publish each signer's ML-DSA-65 public key (pqc_public_key_bytes()) to every verifier of its signatures, via AEGIS_PQC_PEER_KEYS or the constructor argument.\n3. When every verifier runs accept-both and holds the key: set sign-hybrid on signers.\n4. When no classical signature still in circulation can be valid (longest token/signature lifetime has passed): set hybrid-only everywhere.\n5. Later: run the cleanup patch to remove the classical paths (phase 2).\n\nRisks:\n\n- Signature size grows from 64 B to about 3.4 KB; check header, cookie and message size limits before sign-hybrid.\n- In classical, accept-both and sign-hybrid, a classical-only signature is accepted (downgrade window).\n\nHelper: `link/aegis_pqc_rollout.py` (version 1, sha3 `1dd90cf3d073a53d3dcf62e5937ba783c79f3df8a0d27d316d758069d9b2bdd1`)\n\nKnown limit: the shape check does not see a slot-passed public method called directly from outside the module; review direct calls to PQC sign/verify wrappers.\n",
+        "risk_notes": [],
+        "touched_files": [
+          "link/crypto.py",
+          "link/identity.py"
+        ],
+        "new_dependencies": [
+          {
+            "ecosystem": "pypi",
+            "name": "pqcrypto",
+            "version": "1.0.0"
+          }
+        ],
+        "rollout_section": "## Rollout\n\nStaged rollout, controlled by `AEGIS_PQC_SIGNATURE_MODE` (default `accept-both`; protection at the default: **none**).\n\n| Mode | Meaning |\n|---|---|\n| `classical` | classical signatures only |\n| `accept-both` | sign classical, accept classical or hybrid (default) |\n| `sign-hybrid` | sign hybrid, accept classical or hybrid |\n| `hybrid-only` | sign and accept hybrid only |\n\nSteps:\n\n1. Deploy this change to every signer and verifier (default accept-both: no behaviour change for classical).\n2. Publish each signer's ML-DSA-65 public key (pqc_public_key_bytes()) to every verifier of its signatures, via AEGIS_PQC_PEER_KEYS or the constructor argument.\n3. When every verifier runs accept-both and holds the key: set sign-hybrid on signers.\n4. When no classical signature still in circulation can be valid (longest token/signature lifetime has passed): set hybrid-only everywhere.\n5. Later: run the cleanup patch to remove the classical paths (phase 2).\n\nRisks:\n\n- Signature size grows from 64 B to about 3.4 KB; check header, cookie and message size limits before sign-hybrid.\n- In classical, accept-both and sign-hybrid, a classical-only signature is accepted (downgrade window).\n\nHelper: `link/aegis_pqc_rollout.py` (version 1, sha3 `1dd90cf3d073a53d3dcf62e5937ba783c79f3df8a0d27d316d758069d9b2bdd1`)\n\nKnown limit: the shape check does not see a slot-passed public method called directly from outside the module; review direct calls to PQC sign/verify wrappers.\n"
+      },
+      "rollout": {
+        "strategy": "staged",
+        "setting": "AEGIS_PQC_SIGNATURE_MODE",
+        "modes": [
+          "classical",
+          "accept-both",
+          "sign-hybrid",
+          "hybrid-only"
+        ],
+        "default": "accept-both",
+        "protection_at_default": "none",
+        "helper": {
+          "file": "link/aegis_pqc_rollout.py",
+          "version": "1",
+          "sha3": "1dd90cf3d073a53d3dcf62e5937ba783c79f3df8a0d27d316d758069d9b2bdd1"
+        },
+        "steps": [
+          "Deploy this change to every signer and verifier (default accept-both: no behaviour change for classical).",
+          "Publish each signer's ML-DSA-65 public key (pqc_public_key_bytes()) to every verifier of its signatures, via AEGIS_PQC_PEER_KEYS or the constructor argument.",
+          "When every verifier runs accept-both and holds the key: set sign-hybrid on signers.",
+          "When no classical signature still in circulation can be valid (longest token/signature lifetime has passed): set hybrid-only everywhere.",
+          "Later: run the cleanup patch to remove the classical paths (phase 2)."
+        ],
+        "risks": [
+          "Signature size grows from 64 B to about 3.4 KB; check header, cookie and message size limits before sign-hybrid.",
+          "In classical, accept-both and sign-hybrid, a classical-only signature is accepted (downgrade window)."
+        ]
+      },
+      "findings": [
+        "F1-04ccf6cd5d41725201adb54b4332c913",
+        "F1-12575baba48780e812ea9b6167340432",
+        "F1-29f5fa6deac380920d14d6fda8068164",
+        "F1-42737d29a6d83728683e5dc48a91a90e",
+        "F1-4427db63a1a0555462715bd3b3382cc1",
+        "F1-63921b9fc18c3ae829d0c6e255f59539",
+        "F1-66d483666616d4446066729e9c91e8f4",
+        "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+        "F1-9e7864987f5e5ae69e78519374a89015",
+        "F1-a10cdb398ebb453e14eda48dd604285a",
+        "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+        "F1-b326fe02362798b8505ed3ddb2f4260f",
+        "F1-b63be35d5b720ae15cf7c972621b8281",
+        "F1-b8a305f84e42609f9d76d265d40dd42f",
+        "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+        "F1-ceb249737315de698af109f5b1f3869b",
+        "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+        "F1-f7c95ffe67dd40617bf5c48527d5ba97"
+      ],
+      "eligibility": {
+        "eligible": true,
+        "preconditions_passed": true,
+        "in_scope": true,
+        "scope_overridden": false,
+        "failures": [],
+        "scope_failures": [],
+        "findings": [
+          {
+            "id": "F1-04ccf6cd5d41725201adb54b4332c913",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-12575baba48780e812ea9b6167340432",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-29f5fa6deac380920d14d6fda8068164",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-42737d29a6d83728683e5dc48a91a90e",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-4427db63a1a0555462715bd3b3382cc1",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-63921b9fc18c3ae829d0c6e255f59539",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-66d483666616d4446066729e9c91e8f4",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-9e7864987f5e5ae69e78519374a89015",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-a10cdb398ebb453e14eda48dd604285a",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b326fe02362798b8505ed3ddb2f4260f",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b63be35d5b720ae15cf7c972621b8281",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b8a305f84e42609f9d76d265d40dd42f",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-ceb249737315de698af109f5b1f3869b",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-f7c95ffe67dd40617bf5c48527d5ba97",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          }
+        ],
+        "policy": {
+          "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+          "language": "Python",
+          "sha3": "be45f4554b5b9a674f62043f07a984a901362e0f36d7ed5798de01f6df91a2aa"
+        },
+        "verdict": ""
+      },
+      "dependency_change": null,
+      "findings_left": [],
+      "rollout_helper": "link/aegis_pqc_rollout.py",
+      "wire_contract": {
+        "checked": true,
+        "side_channel": []
+      },
+      "rollout_shape": {
+        "checked": true,
+        "problems": []
+      },
+      "usage": {
+        "calls": 3,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "latency_ms": 0
+      }
+    },
+    {
+      "id": "wi-d48f73f8",
+      "policy": "X25519 -> HYBRID-X25519-MLKEM768",
+      "language": "Python",
+      "directory": "link",
+      "files": [
+        "link/door.py"
+      ],
+      "state": "HOLD",
+      "attempts": 0,
+      "verdict": "HOLD - out of pilot scope aegis-pilot@3: policy X25519 -> HYBRID-X25519-MLKEM768 not in scope",
+      "baseline_tolerated": 0,
+      "transitions": [
+        {
+          "state": "HOLD",
+          "attempt": 0,
+          "note": "HOLD - out of pilot scope aegis-pilot@3: policy X25519 -> HYBRID-X25519-MLKEM768 not in scope"
+        }
+      ],
+      "inference": [],
+      "applied_diff": "",
+      "test_attempts": 0,
+      "patch_source": "model",
+      "mutants": [],
+      "survivors": [],
+      "gate": null,
+      "bundle": null,
+      "pr": null,
+      "rollout": null,
+      "findings": [
+        "F1-03094de38458651f99092a927498f3c1",
+        "F1-318dd22471d84fe06a0c0ed028f96057",
+        "F1-31a4e63e1287ba528dd33b74ee6843e5",
+        "F1-ae1423c71859e4d3f1b2b1b6a4e32954",
+        "F1-b1bf54e23cdc5929b457c51de5976115",
+        "F1-f35a76d018c498cc745ea6b98a98777b"
+      ],
+      "eligibility": {
+        "eligible": false,
+        "preconditions_passed": true,
+        "in_scope": false,
+        "scope_overridden": false,
+        "failures": [],
+        "scope_failures": [
+          "policy X25519 -> HYBRID-X25519-MLKEM768 not in scope"
+        ],
+        "findings": [
+          {
+            "id": "F1-03094de38458651f99092a927498f3c1",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-318dd22471d84fe06a0c0ed028f96057",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-31a4e63e1287ba528dd33b74ee6843e5",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-ae1423c71859e4d3f1b2b1b6a4e32954",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b1bf54e23cdc5929b457c51de5976115",
+            "rule": "ECDH_X25519",
+            "pattern": null,
+            "role": "companion"
+          },
+          {
+            "id": "F1-f35a76d018c498cc745ea6b98a98777b",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          }
+        ],
+        "policy": {
+          "id": "X25519 -> HYBRID-X25519-MLKEM768",
+          "language": "Python",
+          "sha3": "27a7358d528d401c49cd6239a5d8e87999a66ff5ff0b954a5a346f2c84b2b69d"
+        },
+        "verdict": "HOLD - out of pilot scope aegis-pilot@3: policy X25519 -> HYBRID-X25519-MLKEM768 not in scope"
+      },
+      "dependency_change": null,
+      "findings_left": [],
+      "rollout_helper": null,
+      "wire_contract": null,
+      "rollout_shape": null,
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "latency_ms": 0
+      }
+    }
+  ],
+  "scope": {
+    "id": "aegis-pilot",
+    "version": "3",
+    "sha3": "08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd",
+    "override": false,
+    "override_reason": ""
+  },
+  "finding_ids": [
+    "F1-0226802bc4bd19af971da32df7a4420a",
+    "F1-03094de38458651f99092a927498f3c1",
+    "F1-04ccf6cd5d41725201adb54b4332c913",
+    "F1-12575baba48780e812ea9b6167340432",
+    "F1-196482dc7aff1c911a4d889b56526d19",
+    "F1-29f5fa6deac380920d14d6fda8068164",
+    "F1-2a107f8119abcdb94dc41ac8efa7e959",
+    "F1-318dd22471d84fe06a0c0ed028f96057",
+    "F1-31a4e63e1287ba528dd33b74ee6843e5",
+    "F1-3397ac5a8c81a8ad0d1d89f970db2fa4",
+    "F1-42737d29a6d83728683e5dc48a91a90e",
+    "F1-4427db63a1a0555462715bd3b3382cc1",
+    "F1-4a77ae700d0de2d2e1177ab5dbaa8129",
+    "F1-63921b9fc18c3ae829d0c6e255f59539",
+    "F1-66d483666616d4446066729e9c91e8f4",
+    "F1-69b3c59aa399ba9823c3a50586a7a1e7",
+    "F1-6b9737afe09f12e3645588631e54fd40",
+    "F1-86ab784132c9756cd4a2fa3eaf3512da",
+    "F1-8c35533fa1906ce0efbb342d1971cfe4",
+    "F1-8f054b329f8aeb6b30ebd918eca5e565",
+    "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+    "F1-96d64336731f75cabc194a3c19bd93f6",
+    "F1-9e7864987f5e5ae69e78519374a89015",
+    "F1-9fa463b88336d55f075098a517521662",
+    "F1-a1009036c3667b5cb83abdf105e2133c",
+    "F1-a10cdb398ebb453e14eda48dd604285a",
+    "F1-a1f1ad8a89a5c1ba86cc75fba1582eef",
+    "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+    "F1-ae1423c71859e4d3f1b2b1b6a4e32954",
+    "F1-b1bf54e23cdc5929b457c51de5976115",
+    "F1-b326fe02362798b8505ed3ddb2f4260f",
+    "F1-b4512987485b2c26d37d2c27fe561e19",
+    "F1-b63be35d5b720ae15cf7c972621b8281",
+    "F1-b66540de7e1ec564b4a9dc554fa830af",
+    "F1-b8a305f84e42609f9d76d265d40dd42f",
+    "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+    "F1-ceb249737315de698af109f5b1f3869b",
+    "F1-d4764ac13d8e24c69e99213175ef936c",
+    "F1-da264b74411656be53ce12a73745e435",
+    "F1-de3946b21ee84d568a21e18183210265",
+    "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+    "F1-eae6b87324f881ae556ad23b1777bf3d",
+    "F1-f35a76d018c498cc745ea6b98a98777b",
+    "F1-f7c95ffe67dd40617bf5c48527d5ba97",
+    "F1-fcb1d867c5395a415508a550aca8faa2"
+  ],
+  "unplanned": [
+    {
+      "id": "F1-4a77ae700d0de2d2e1177ab5dbaa8129",
+      "rule": "ECDH_X25519",
+      "file": "link/door.py",
+      "line": 94,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-0226802bc4bd19af971da32df7a4420a",
+      "rule": "ECDH_X25519",
+      "file": "tests/test_door.py",
+      "line": 1,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-eae6b87324f881ae556ad23b1777bf3d",
+      "rule": "ED25519",
+      "file": "link/crypto.py",
+      "line": 7,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-8c35533fa1906ce0efbb342d1971cfe4",
+      "rule": "ED25519",
+      "file": "link/crypto.py",
+      "line": 22,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-3397ac5a8c81a8ad0d1d89f970db2fa4",
+      "rule": "ED25519",
+      "file": "link/door.py",
+      "line": 60,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-6b9737afe09f12e3645588631e54fd40",
+      "rule": "ED25519",
+      "file": "link/door.py",
+      "line": 62,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-8f054b329f8aeb6b30ebd918eca5e565",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/store.py",
+      "line": 92,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-196482dc7aff1c911a4d889b56526d19",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 52,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-96d64336731f75cabc194a3c19bd93f6",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 53,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-d4764ac13d8e24c69e99213175ef936c",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 58,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-b66540de7e1ec564b4a9dc554fa830af",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 65,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-de3946b21ee84d568a21e18183210265",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 68,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-9fa463b88336d55f075098a517521662",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 70,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-a1f1ad8a89a5c1ba86cc75fba1582eef",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 143,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-da264b74411656be53ce12a73745e435",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 144,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-fcb1d867c5395a415508a550aca8faa2",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 146,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-a1009036c3667b5cb83abdf105e2133c",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 180,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-69b3c59aa399ba9823c3a50586a7a1e7",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 183,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-86ab784132c9756cd4a2fa3eaf3512da",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 184,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-b4512987485b2c26d37d2c27fe561e19",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/wsproto.py",
+      "line": 367,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-2a107f8119abcdb94dc41ac8efa7e959",
+      "rule": "SHA1_MD5",
+      "file": "link/wsproto.py",
+      "line": 42,
+      "reason": "no remediation policy for rule SHA1_MD5"
+    }
+  ],
+  "dependencies": {
+    "status": "resolved",
+    "cached": false,
+    "mode": "unpinned-resolved",
+    "sources": [
+      "pyproject.toml"
+    ],
+    "skipped_sources": [],
+    "skipped_lines": [],
+    "manifest_sha3": "1702eaa68fba74363b574563ec3886102193425b7f2390c1f13a7f595e99e8b5",
+    "index_url": "https://pypi.org/simple",
+    "image_id": "sha256:c5e589b6ad83c107e78c42c7da51ccf28f26081bd17b482f91a35870c13b46c5",
+    "cache_key": "1654d1175d5659a8f45967358014362ac12ac4a795df9f909a6080131b88a73b",
+    "resolved_sha3": "d83aecb4eec3063818def25b36a5be172a0a599a5bd63e032dfe5bcd6aa08246",
+    "site_tree_sha3": "0bec3c428e672a891ed01759188481d9de832eb1fa151117d0295f7406452d79",
+    "packages": [
+      {
+        "name": "cffi",
+        "version": "2.1.1",
+        "hash": "sha256:68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890"
+      },
+      {
+        "name": "cryptography",
+        "version": "51.0.1",
+        "hash": "sha256:5aab91224c3816f77309554a2ffa0d00df12c335fee028e17d448678a2bd71c3"
+      },
+      {
+        "name": "pycparser",
+        "version": "3.12",
+        "hash": "sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+      }
+    ]
+  },
+  "test_command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "-rfE",
+    "--continue-on-collection-errors"
+  ],
+  "baseline_tests_pass": true,
+  "baseline": {
+    "returncode": 0,
+    "timed_out": false,
+    "passed": 510,
+    "failing": [],
+    "failing_total": 0,
+    "collection_errors": [],
+    "output_tail": "........................................................................ [ 13%]\n........................................................................ [ 27%]\n........................................................................ [ 40%]\n..................................................................... [ 53%]\n........ssssssssssssssssssss............................................ [ 67%]\n..s...s................................................................. [ 80%]\n................................................................... [ 93%]\n....................................                               [100%]\n=============================== warnings summary ===============================\ntests/test_transport_git.py:1188\n  /work/tests/test_transport_git.py:1188: SyntaxWarning: invalid escape sequence '\\s'\n    \"\\\\attacker.example\\share\\repo\"):\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n510 passed, 22 skipped, 1 warning, 14 subtests passed in 181.27s (0:03:01)\n",
+    "known_failures_tolerated": false
+  },
+  "finished_utc": "2026-12-06T15:34:57.057900+00:00"
+}

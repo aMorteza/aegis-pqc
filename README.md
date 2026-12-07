@@ -156,6 +156,9 @@ flowchart LR
 any MCP client can scan, plan, submit a patch and tests, and get a signed SHIP only when the sandboxed mutation gate
 passes. See [docs/MCP.md](docs/MCP.md).
 
+Worked example: an unattended agent run on a real open-source repository, with a signed SHIP bundle you can verify and
+the steps to reproduce it, is in [docs/demo/agent-link-unattended/](docs/demo/agent-link-unattended/README.md).
+
 ## GitHub Action
 
 ```yaml

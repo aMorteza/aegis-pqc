@@ -1,0 +1,1164 @@
+{
+  "inventory": {
+    "tool": "aegis-pqc",
+    "version": "0.10.0",
+    "root": "/Users/rickglenn/Developer/aegis-pqc/evidence/unattended-2026-12-06/ws/.aegis/mcp/runs/wi-7d4a5d2e-01/tree",
+    "files_scanned": 55,
+    "lines_scanned": 21868,
+    "finding_count": 20,
+    "confirmed_count": 35,
+    "needs_review_count": 10,
+    "ranked_count": 35,
+    "confidence_threshold": 0.8,
+    "ast_pass": {
+      "status": "ok",
+      "languages": [
+        "Python"
+      ],
+      "findings": 0
+    },
+    "tree_sitter_pass": {
+      "status": "ok",
+      "languages": [
+        "C",
+        "C#",
+        "C++",
+        "Go",
+        "Java",
+        "JavaScript",
+        "Python",
+        "Rust",
+        "TypeScript"
+      ],
+      "findings": 5
+    },
+    "suppressions": {
+      "file": null,
+      "sha3": null,
+      "applied": [],
+      "expired": [],
+      "unused": []
+    },
+    "baseline": {
+      "file": null,
+      "known": 0,
+      "new": 45,
+      "resolved": []
+    },
+    "hndl_exposures": 16,
+    "tnfl_exposures": 18,
+    "tnfl_long_lived": 0,
+    "by_algorithm": {
+      "Ed25519": 20
+    },
+    "nist_ir_8547": {
+      "deprecate_quantum_vulnerable_after": "2030",
+      "disallow_after": "2035"
+    },
+    "findings": [
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 7,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "room_auth_sk  Ed25519 key proving membership to the relay",
+        "id": "F1-eae6b87324f881ae556ad23b1777bf3d",
+        "symbol": "<module>",
+        "matched_text": "room_auth_sk Ed25519 key proving membership to the relay",
+        "evidence": [
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [
+          "comment"
+        ],
+        "confidence": 0.0
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 22,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "to be another. Ed25519 signatures over the sealed payload close that, which is",
+        "id": "F1-8c35533fa1906ce0efbb342d1971cfe4",
+        "symbol": "<module>",
+        "matched_text": "to be another. Ed25519 signatures over the sealed payload close that, which is",
+        "evidence": [
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [
+          "comment"
+        ],
+        "confidence": 0.0
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 43,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "from cryptography.hazmat.primitives.asymmetric.ed25519 import (",
+        "id": "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+        "symbol": "<module>",
+        "matched_text": "from cryptography.hazmat.primitives.asymmetric.ed25519 import (",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 44,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "Ed25519PrivateKey,",
+        "id": "F1-04ccf6cd5d41725201adb54b4332c913",
+        "symbol": "<module>",
+        "matched_text": "Ed25519PrivateKey,",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 45,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "Ed25519PublicKey,",
+        "id": "F1-66d483666616d4446066729e9c91e8f4",
+        "symbol": "<module>",
+        "matched_text": "Ed25519PublicKey,",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 204,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "room_auth_sk: Ed25519PrivateKey",
+        "id": "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+        "symbol": "RoomKeys",
+        "matched_text": "room_auth_sk: Ed25519PrivateKey",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "RoomKeys",
+          "same_file_callers": [
+            "derive_room"
+          ],
+          "same_module_callers": [],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 240,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "room_auth_sk=Ed25519PrivateKey.from_private_bytes(_hkdf(master, b\"relay-auth\")),",
+        "ts_resolved": "cryptography.hazmat.primitives.asymmetric.ed25519.Ed25519PrivateKey.from_private_bytes",
+        "id": "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+        "symbol": "derive_room",
+        "matched_text": "room_auth_sk=Ed25519PrivateKey.from_private_bytes(_hkdf(master, b\"relay-auth\")),",
+        "evidence": [
+          "ast_call_resolved",
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 1.0,
+        "call_context": {
+          "function": "derive_room",
+          "same_file_callers": [
+            "derive_room_from_invite"
+          ],
+          "same_module_callers": [
+            "link/door.py::grant_matches_room"
+          ],
+          "fan_in": 2
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 337,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def seal(room_key: bytes, signing_key: Ed25519PrivateKey, envelope: dict[str, Any],",
+        "id": "F1-12575baba48780e812ea9b6167340432",
+        "symbol": "seal",
+        "matched_text": "def seal(room_key: bytes, signing_key: Ed25519PrivateKey, envelope: dict[str, Any],",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "seal",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/envelope.py::seal_frame"
+          ],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 351,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "verify_key: Ed25519PublicKey | None = None",
+        "id": "F1-42737d29a6d83728683e5dc48a91a90e",
+        "symbol": "unseal",
+        "matched_text": "verify_key: Ed25519PublicKey | None = None",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "unseal",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/envelope.py::open_frame"
+          ],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 425,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def verify_signature(verify_key: Ed25519PublicKey, signature: bytes,",
+        "id": "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+        "symbol": "verify_signature",
+        "matched_text": "def verify_signature(verify_key: Ed25519PublicKey, signature: bytes,",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "verify_signature",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/envelope.py::open_and_verify"
+          ],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 440,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def _verify(verify_key: Ed25519PublicKey, signature: bytes, binding: bytes,",
+        "id": "F1-4427db63a1a0555462715bd3b3382cc1",
+        "symbol": "_verify",
+        "matched_text": "def _verify(verify_key: Ed25519PublicKey, signature: bytes, binding: bytes,",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "_verify",
+          "same_file_callers": [
+            "unseal",
+            "verify_signature"
+          ],
+          "same_module_callers": [],
+          "fan_in": 2
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 453,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def generate_device_key() -> Ed25519PrivateKey:",
+        "id": "F1-ceb249737315de698af109f5b1f3869b",
+        "symbol": "generate_device_key",
+        "matched_text": "def generate_device_key() -> Ed25519PrivateKey:",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "generate_device_key",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/identity.py::_generate"
+          ],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 454,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "return Ed25519PrivateKey.generate()",
+        "ts_resolved": "cryptography.hazmat.primitives.asymmetric.ed25519.Ed25519PrivateKey.generate",
+        "id": "F1-29f5fa6deac380920d14d6fda8068164",
+        "symbol": "generate_device_key",
+        "matched_text": "return Ed25519PrivateKey.generate()",
+        "evidence": [
+          "ast_call_resolved",
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 1.0,
+        "call_context": {
+          "function": "generate_device_key",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/identity.py::_generate"
+          ],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 457,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def private_bytes(key: Ed25519PrivateKey) -> str:",
+        "id": "F1-b326fe02362798b8505ed3ddb2f4260f",
+        "symbol": "private_bytes",
+        "matched_text": "def private_bytes(key: Ed25519PrivateKey) -> str:",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "private_bytes",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/door.py::_door_secret",
+            "link/identity.py::_generate"
+          ],
+          "fan_in": 2
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 465,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def public_bytes(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:",
+        "id": "F1-9e7864987f5e5ae69e78519374a89015",
+        "symbol": "public_bytes",
+        "matched_text": "def public_bytes(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "public_bytes",
+          "same_file_callers": [
+            "RoomKeys.room_auth_pk"
+          ],
+          "same_module_callers": [
+            "link/door.py::door_box_key_b64",
+            "link/door.py::seal_box",
+            "link/identity.py::_generate",
+            "link/identity.py::load"
+          ],
+          "fan_in": 5
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 466,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "pub = key.public_key() if isinstance(key, Ed25519PrivateKey) else key",
+        "id": "F1-f7c95ffe67dd40617bf5c48527d5ba97",
+        "symbol": "public_bytes",
+        "matched_text": "pub = key.public_key() if isinstance(key, Ed25519PrivateKey) else key",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "public_bytes",
+          "same_file_callers": [
+            "RoomKeys.room_auth_pk"
+          ],
+          "same_module_callers": [
+            "link/door.py::door_box_key_b64",
+            "link/door.py::seal_box",
+            "link/identity.py::_generate",
+            "link/identity.py::load"
+          ],
+          "fan_in": 5
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 473,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def load_private(raw_b64: str) -> Ed25519PrivateKey:",
+        "id": "F1-63921b9fc18c3ae829d0c6e255f59539",
+        "symbol": "load_private",
+        "matched_text": "def load_private(raw_b64: str) -> Ed25519PrivateKey:",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "load_private",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/identity.py::load"
+          ],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 475,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "return Ed25519PrivateKey.from_private_bytes(unb64(raw_b64))",
+        "ts_resolved": "cryptography.hazmat.primitives.asymmetric.ed25519.Ed25519PrivateKey.from_private_bytes",
+        "id": "F1-b8a305f84e42609f9d76d265d40dd42f",
+        "symbol": "load_private",
+        "matched_text": "return Ed25519PrivateKey.from_private_bytes(unb64(raw_b64))",
+        "evidence": [
+          "ast_call_resolved",
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 1.0,
+        "call_context": {
+          "function": "load_private",
+          "same_file_callers": [],
+          "same_module_callers": [
+            "link/identity.py::load"
+          ],
+          "fan_in": 1
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 480,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "def load_public(raw_b64: str) -> Ed25519PublicKey:",
+        "id": "F1-a10cdb398ebb453e14eda48dd604285a",
+        "symbol": "load_public",
+        "matched_text": "def load_public(raw_b64: str) -> Ed25519PublicKey:",
+        "evidence": [
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 0.8,
+        "call_context": {
+          "function": "load_public",
+          "same_file_callers": [
+            "verify_challenge"
+          ],
+          "same_module_callers": [
+            "link/door.py::_verify_signed",
+            "link/envelope.py::open_and_verify",
+            "link/transport_direct.py::DirectServer._on_connection"
+          ],
+          "fan_in": 4
+        }
+      },
+      {
+        "rule": "ED25519",
+        "file": "link/crypto.py",
+        "line": 482,
+        "trust_now_forge_later": true,
+        "tnfl_horizon": "standard",
+        "tnfl_reason": "Classical signature: forgeable after CRQC for any verifier still accepting it.",
+        "language": "Python",
+        "algorithm": "Ed25519",
+        "category": "signature",
+        "severity": 8,
+        "harvest_now_decrypt_later": false,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "FIPS 204",
+        "snippet": "return Ed25519PublicKey.from_public_bytes(unb64(raw_b64))",
+        "ts_resolved": "cryptography.hazmat.primitives.asymmetric.ed25519.Ed25519PublicKey.from_public_bytes",
+        "id": "F1-b63be35d5b720ae15cf7c972621b8281",
+        "symbol": "load_public",
+        "matched_text": "return Ed25519PublicKey.from_public_bytes(unb64(raw_b64))",
+        "evidence": [
+          "ast_call_resolved",
+          "code",
+          "import_resolved",
+          "syntactic_match"
+        ],
+        "context_flags": [],
+        "confidence": 1.0,
+        "call_context": {
+          "function": "load_public",
+          "same_file_callers": [
+            "verify_challenge"
+          ],
+          "same_module_callers": [
+            "link/door.py::_verify_signed",
+            "link/envelope.py::open_and_verify",
+            "link/transport_direct.py::DirectServer._on_connection"
+          ],
+          "fan_in": 4
+        }
+      }
+    ]
+  },
+  "plan": {
+    "phases": [
+      "1. Inventory (done by scanner)",
+      "2. Hybrid migration per algorithm, smallest blast radius first",
+      "3. Mutation-gated verification",
+      "4. Attestation bundle + PR",
+      "5. Pure PQC cutover after interop window"
+    ],
+    "steps": [
+      {
+        "algorithm": "Ed25519",
+        "sites": 20,
+        "replacement": "ML-DSA-65 (hybrid Ed25519+ML-DSA during transition)",
+        "standard": "ML-DSA-65 (FIPS 204)",
+        "risk_axes": [
+          "TNFL"
+        ],
+        "priority": "P1",
+        "tnfl_action": "Hybrid-sign new artifacts; inventory what already-signed evidence must still verify after 2035 and re-anchor that subset.",
+        "approach": "hybrid first (classical + PQC in parallel), differential-test, then pure PQC cutover",
+        "verification": [
+          "differential fuzz vs classical implementation",
+          "mutation gate: tests must fail when PQC fix is reverted",
+          "byte-for-byte behavioral equivalence on non-crypto outputs"
+        ]
+      }
+    ]
+  },
+  "inference": [
+    {
+      "work_item": "wi-7d4a5d2e",
+      "op": "propose_patch",
+      "provider": "mcp-agent",
+      "model_requested": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+      "model_answered": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+      "schema_id": "aegis.patch_proposal.v1",
+      "prompt_sha3": "b01c7b8f90ad72411bc594a71f658008f76ceafeb62b5288b49db02fe1c5f647",
+      "response_sha3": "e92786b3210522318174ec4811f5f6f1fe9caba712a4b071321c2f2d2308d5e2",
+      "redactions": 0
+    },
+    {
+      "work_item": "wi-7d4a5d2e",
+      "op": "propose_tests",
+      "provider": "mcp-agent",
+      "model_requested": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+      "model_answered": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+      "schema_id": "aegis.test_proposal.v1",
+      "prompt_sha3": "ad0ce34d9c36efff7b62102a7f7c5acae5b8587a0a71e5931e04a10ee6a2a88d",
+      "response_sha3": "b6b93c72035fefe8593f519c5c217e897df0fb8bf50e0fd6c314aedf976a4cfb",
+      "redactions": 0
+    },
+    {
+      "work_item": "wi-7d4a5d2e",
+      "op": "describe_change",
+      "provider": "mcp-agent",
+      "model_requested": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+      "model_answered": "claude-opus-5-5 (fresh Claude Code subagent via Aegis MCP tool layer, unattended harness)",
+      "schema_id": "aegis.pr_description.v1",
+      "prompt_sha3": "ea1e45cc35b6f50683fc2346a689f17bacf6682beb02cf235c3f27c95729f923",
+      "response_sha3": "00fd63fd0aff4fdd964075f73ae84c3ba9e0306c8af5bb86c923a65f6360a81b",
+      "redactions": 0
+    }
+  ],
+  "policy_definition": {
+    "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+    "language": "Python",
+    "accepted_rules": [
+      "ED25519"
+    ],
+    "languages": [
+      "Go",
+      "Python",
+      "Rust"
+    ],
+    "required_evidence": [
+      "code"
+    ],
+    "anchor_evidence": [
+      "code",
+      "import_resolved"
+    ],
+    "min_confidence": 0.8,
+    "forbidden_flags": [
+      "test",
+      "comment",
+      "unlexed",
+      "already_hybrid",
+      "wire_identifier"
+    ],
+    "companion_flags": [
+      "string_literal"
+    ],
+    "patterns": [
+      {
+        "id": "PY-ED25519-001",
+        "language": "Python",
+        "description": "pyca/cryptography Ed25519: import of the ed25519 module or use of Ed25519PrivateKey / Ed25519PublicKey",
+        "match": "\\bcryptography\\.hazmat\\.primitives\\.asymmetric(?:\\.ed25519\\b|\\s+import\\s+.*\\bed25519\\b)|\\b(?:ed25519\\.)?Ed25519(?:PrivateKey|PublicKey)\\b"
+      }
+    ],
+    "task": "Migrate Ed25519 signing and verification to hybrid Ed25519 + ML-DSA-65 (FIPS 204): sign with both, accept only if both verify, preserve the public API, and persist the ML-DSA-65 key the same way the Ed25519 key is persisted.",
+    "example": {
+      "path": "example/hybrid_signer.py",
+      "sha3": "18f6eecdb5544277aae5c6fbf88232e93b527706e0fcdce277cb77b0457f57f7"
+    },
+    "allowed_dependencies": [
+      "pqcrypto",
+      "cryptography"
+    ],
+    "rollout": "staged"
+  },
+  "scope_document": {
+    "scope": "aegis-pilot",
+    "version": "3",
+    "title": "Aegis-PQC design-partner pilot scope, version 3 (4-week pilot)",
+    "summary": "Aegis migrates only the exact code patterns listed here, only when every finding in a work item carries the listed evidence, and only through the full gate (existing tests, differential tests, 100% kill of patch-derived mutants, signed bundle). Everything else is inventoried and reported, never patched.",
+    "policies": [
+      {
+        "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+        "languages": [
+          "Python"
+        ],
+        "patterns": [
+          "PY-ED25519-001"
+        ],
+        "rollout": "staged"
+      }
+    ],
+    "eligibility_evidence": [
+      "code"
+    ],
+    "exclude_paths": [
+      "vendor/*",
+      "*/vendor/*",
+      "third_party/*",
+      "*/third_party/*",
+      "_vendor/*",
+      "*/_vendor/*",
+      "node_modules/*",
+      "*/node_modules/*",
+      "*_pb2.py",
+      "*_pb2_grpc.py",
+      "*/generated/*",
+      "generated/*",
+      "*/migrations/*",
+      "migrations/*",
+      "setup.py",
+      "conftest.py",
+      "*/conftest.py"
+    ],
+    "max_files_per_item": 8,
+    "verification": [
+      "Run `aegis remediate <repo> --out <dir>` with the partner's model: the run record lists every finding by stable ID, the scope hash, and per item either a HOLD reason or a signed SHIP bundle.",
+      "For each SHIP item, verify the run record shipped in the PR (`.aegis/attestations/<work_item>.json`) with `python3 tools/aegis-verify.py bundle <record> --trust <signer fingerprint> --require-scope <scope hash printed in this document>`: signature, signer pin, inventory/plan hashes, Merkle root, policy hash and scope hash must all match, the bundle must be format 1.2 under exactly this scope (`aegis-pilot@2`), and the scope must not be overridden.",
+      "Re-run the repository's own test suite on the PR branch; a human reviews and opens every PR."
+    ],
+    "out_of_scope": [
+      "Any language other than Python, including Go and Rust Ed25519: not in this pilot version.",
+      "X25519 -> X25519+ML-KEM-768 key agreement: not in this pilot version.",
+      "RSA, ECDSA, DSA/DH, JWT RS256/ES256, TLS configuration, X.509 certificates, SHA-1/MD5 and AES-ECB: inventoried and ranked only.",
+      "Ed25519 used through any library or wrapper other than pyca/cryptography (PyNaCl, ed25519 package, home-grown wrappers): the item HOLDs on an unrecognised construct.",
+      "A work item with no anchor (only string literals or code that matches no pattern), with a string literal that is a protocol or algorithm identifier (`wire_identifier`: SSH key types and KEX names, JOSE crv/alg values), or with a file that cannot be parsed: the item HOLDs before any model call.",
+      "Test files, vendored (including `_vendor/`), generated and migration code, and code that is already hybrid (`already_hybrid`): inventoried, never targeted.",
+      "Protocol or wire-format negotiation, key rotation and data re-encryption across deployed systems.",
+      "Deploying, merging or opening PRs without human review."
+    ],
+    "companions": true
+  },
+  "bundle": {
+    "bundle_version": "1.3",
+    "tool": "aegis-pqc",
+    "tool_version": "0.10.0",
+    "created_at_utc": "2026-12-06T15:34:57.043336+00:00",
+    "merkle_tree": "RFC6962-SHA3-256",
+    "merkle_root": "7936e5be863e4047921ff0bda8327485db9667a613f34ad8c7ed6ea7542f790e",
+    "leaf_count": 24,
+    "plan_hash": "b44d9c4a57d1d52151e8b764be88437dff71650943ad040a76c47ddb9391ef2e",
+    "inventory_hash": "04fced510389165e7de935025026238c9ffcae5259cd8e1561af06bc5da109f3",
+    "standards_coverage": {
+      "FIPS 203": "ML-KEM-768 key establishment",
+      "FIPS 204": "ML-DSA-65 signatures + bundle signing",
+      "FIPS 205": "SLH-DSA-SHA2-128f long-lived anchors (see aegis reanchor)"
+    },
+    "mutation_gate": {
+      "work_item": "wi-7d4a5d2e",
+      "total_mutants": 12,
+      "killed": 12,
+      "kill_rate": 1.0,
+      "required_kill_rate": 1.0,
+      "passed": true,
+      "operators": {
+        "accept-all": 1,
+        "skip-length-check": 1,
+        "pin-mode": 8,
+        "drop-pqc-sign": 1,
+        "strip-pqc-verify": 1
+      },
+      "mutants": [
+        "b7940360dcf8",
+        "401296aac6da",
+        "484df163b96c",
+        "803e37d59ff1",
+        "616102b144f3",
+        "cd209d848e20",
+        "b3bdeff8ba92",
+        "4f61492586a2",
+        "4c70f41adcd0",
+        "6518b7d30da2",
+        "3a5fc6d7fd66",
+        "9f2bb5198cbc"
+      ],
+      "equivalent_mutants": [],
+      "new_tests": [
+        "tests/test_crypto_pqc_rollout.py"
+      ]
+    },
+    "verdict": "SHIP",
+    "inference_leaf_count": 3,
+    "subject": {
+      "repo": "https://github.com/Riccardo8888/agent-link",
+      "work_item": "wi-7d4a5d2e",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "base": {
+        "git_commit": "1a5f69cd361f49d251c8340c5d2046a0221d9de2",
+        "tree_sha3": "9f58e5323c1c91a3c923dc135da6a6846d99cb300b526c7457bcf6c8b0185588"
+      },
+      "head": {
+        "tree_sha3": "6048b872e669752e60368081c02bd6aa22088313d70f0d4e3e0f387273d6c01b"
+      },
+      "dependencies": {
+        "mode": "unpinned-resolved",
+        "manifest_sha3": "1702eaa68fba74363b574563ec3886102193425b7f2390c1f13a7f595e99e8b5",
+        "resolved_sha3": "d83aecb4eec3063818def25b36a5be172a0a599a5bd63e032dfe5bcd6aa08246",
+        "package_count": 3
+      }
+    },
+    "eligibility": {
+      "findings": [
+        {
+          "id": "F1-04ccf6cd5d41725201adb54b4332c913",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-12575baba48780e812ea9b6167340432",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-29f5fa6deac380920d14d6fda8068164",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-42737d29a6d83728683e5dc48a91a90e",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-4427db63a1a0555462715bd3b3382cc1",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-63921b9fc18c3ae829d0c6e255f59539",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-66d483666616d4446066729e9c91e8f4",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-9e7864987f5e5ae69e78519374a89015",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-a10cdb398ebb453e14eda48dd604285a",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-b326fe02362798b8505ed3ddb2f4260f",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-b63be35d5b720ae15cf7c972621b8281",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-b8a305f84e42609f9d76d265d40dd42f",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-ceb249737315de698af109f5b1f3869b",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        },
+        {
+          "id": "F1-f7c95ffe67dd40617bf5c48527d5ba97",
+          "rule": "ED25519",
+          "pattern": "PY-ED25519-001",
+          "role": "anchor"
+        }
+      ],
+      "policy": {
+        "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+        "language": "Python",
+        "sha3": "be45f4554b5b9a674f62043f07a984a901362e0f36d7ed5798de01f6df91a2aa"
+      },
+      "scope": {
+        "id": "aegis-pilot",
+        "version": "3",
+        "sha3": "08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd",
+        "override": false,
+        "override_reason": ""
+      }
+    },
+    "rollout": {
+      "strategy": "staged",
+      "setting": "AEGIS_PQC_SIGNATURE_MODE",
+      "modes": [
+        "classical",
+        "accept-both",
+        "sign-hybrid",
+        "hybrid-only"
+      ],
+      "default": "accept-both",
+      "protection_at_default": "none",
+      "helper": {
+        "file": "link/aegis_pqc_rollout.py",
+        "version": "1",
+        "sha3": "1dd90cf3d073a53d3dcf62e5937ba783c79f3df8a0d27d316d758069d9b2bdd1"
+      },
+      "steps": [
+        "Deploy this change to every signer and verifier (default accept-both: no behaviour change for classical).",
+        "Publish each signer's ML-DSA-65 public key (pqc_public_key_bytes()) to every verifier of its signatures, via AEGIS_PQC_PEER_KEYS or the constructor argument.",
+        "When every verifier runs accept-both and holds the key: set sign-hybrid on signers.",
+        "When no classical signature still in circulation can be valid (longest token/signature lifetime has passed): set hybrid-only everywhere.",
+        "Later: run the cleanup patch to remove the classical paths (phase 2)."
+      ],
+      "risks": [
+        "Signature size grows from 64 B to about 3.4 KB; check header, cookie and message size limits before sign-hybrid.",
+        "In classical, accept-both and sign-hybrid, a classical-only signature is accepted (downgrade window)."
+      ]
+    },
+    "signature": {
+      "algorithm": "ML-DSA-65 (FIPS 204)",
+      "status": "SIGNED",
+      "backend": "local-key-file",
+      "key_id": "3ef25ff308eda85725c86093460a608f16a9ef1fbdde594598e1f6db603f883d",
+      "public_key_b64": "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",
+      "signature_b64": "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",
+      "signed_message": "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))"
+    }
+  },
+  "dependencies": {
+    "status": "resolved",
+    "cached": false,
+    "mode": "unpinned-resolved",
+    "sources": [
+      "pyproject.toml"
+    ],
+    "skipped_sources": [],
+    "skipped_lines": [],
+    "manifest_sha3": "1702eaa68fba74363b574563ec3886102193425b7f2390c1f13a7f595e99e8b5",
+    "index_url": "https://pypi.org/simple",
+    "image_id": "sha256:c5e589b6ad83c107e78c42c7da51ccf28f26081bd17b482f91a35870c13b46c5",
+    "cache_key": "1654d1175d5659a8f45967358014362ac12ac4a795df9f909a6080131b88a73b",
+    "resolved_sha3": "d83aecb4eec3063818def25b36a5be172a0a599a5bd63e032dfe5bcd6aa08246",
+    "site_tree_sha3": "0bec3c428e672a891ed01759188481d9de832eb1fa151117d0295f7406452d79",
+    "packages": [
+      {
+        "name": "cffi",
+        "version": "2.1.1",
+        "hash": "sha256:68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890"
+      },
+      {
+        "name": "cryptography",
+        "version": "51.0.1",
+        "hash": "sha256:5aab91224c3816f77309554a2ffa0d00df12c335fee028e17d448678a2bd71c3"
+      },
+      {
+        "name": "pycparser",
+        "version": "3.12",
+        "hash": "sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+      }
+    ]
+  }
+}
