@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from ..scanner import scan_path
 from ..scope import Scope
+from ..suppress import silenced
 from .workitems import WorkItem, policy_sha3
 
 
@@ -116,6 +117,24 @@ def protected_ids(inventory: dict, item: WorkItem) -> frozenset:
             continue  # the item may update tests of the code it migrates
         out.add(f["id"])
     return frozenset(out)
+
+
+def item_sites(inventory: dict, item: WorkItem) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]]:
+    """(the item's findings, findings of the item's own rules in its files that it does not migrate, with why) as
+    `path:line symbol (RULE)`. The second list is what a human kept out (a suppression or the baseline); it is
+    protected (see protected_ids), and the brief names it so a model does not take the whole file as its task."""
+    def site(f):
+        return f"{f['file']}:{f['line']} {f.get('symbol', '<module>')} ({f['rule']})"
+    in_item, kept = [], []
+    for f in sorted(inventory["findings"], key=lambda f: (f["file"], f["line"], f["rule"])):
+        if f.get("id") in item.findings:
+            in_item.append(site(f))
+            continue
+        flags = set(f.get("context_flags", ()))
+        if (f["file"] in item.files and f["rule"] in item.policy.accepted_rules and f.get("id")
+                and not flags & {"comment", "test"}):
+            kept.append((site(f), silenced(f) or "not in this work item"))
+    return tuple(in_item), tuple(kept)
 
 
 def lost_findings(tree: str, protected: frozenset, before: dict) -> list[dict]:

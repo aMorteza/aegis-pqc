@@ -117,6 +117,8 @@ class PatchRequest:
     feedback: str = ""             # deterministic output only: compiler errors, failing tests, survivors
     examples: tuple[CodeFile, ...] = ()
     rollout: dict | None = None    # staged rollout (Python): {"strategy", "helper_path", "import_line"}
+    in_item: tuple[str, ...] = ()  # the item's findings, "path:line symbol (RULE)" (eligibility.item_sites)
+    kept: tuple[tuple[str, str], ...] = ()  # (site, reason): same-rule findings in its files it does not migrate
 
 
 @dataclass(frozen=True)
@@ -276,6 +278,15 @@ def render_user(op: str, req, extended: bool = False) -> tuple[str, int]:
                   "Allowed dependencies: " + json.dumps(list(req.allowed_dependencies))]
         if req.rollout:
             parts.append(_rollout_text(req.rollout))
+        if req.kept:  # only then: prompts of items that keep nothing out stay byte-identical
+            parts.append("Findings in this item (migrate these): " + json.dumps(list(req.in_item)))
+            parts.append("Some findings in these files are kept out of this item by a human decision (sites and "
+                         "reasons in the data block below). Leave them, and the code paths that use them, exactly as "
+                         "they are: classical, with no PQC field or header added beside them. They are recorded and "
+                         "protected; a patch that changes them is refused. Their constraints (an externally fixed wire "
+                         "format, for example) are not a reason to decline this item.")
+            parts.append(data("findings kept out of this item",
+                              "\n".join(f"{site}: {why}" for site, why in req.kept)))
         parts += [data(f"example:{f.path}", f.content) for f in req.examples]
         parts += [data(f"file:{f.path}", f.content) for f in req.files]
         if req.feedback: parts.append(data("feedback from previous attempt", req.feedback))

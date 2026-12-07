@@ -471,3 +471,37 @@ def test_formats_10_and_11_still_produced_and_verified(aegis_home):
     ok, c = v.verify_bundle({"bundle": b11, "inventory": inv, "plan": pl, "inference": [{"op": "x"}]},
                             {aegis_home["bundle"]}, require_scope=scopes.load().sha3)
     assert not ok and c["required_scope_matches"] is False
+
+
+# ------------------------------------------------------------ findings kept out of an item
+
+TWO_PATHS = ("from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey\n\n\n"
+             "def frame_key():\n    return Ed25519PrivateKey.generate()\n\n\n"
+             "def relay_key():\n    return Ed25519PrivateKey.generate()\n")
+
+
+def test_item_sites_lists_suppressed_findings_of_the_items_files(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "svc.py").write_text(TWO_PATHS)
+    relay = [f for f in scan_path(str(tmp_path))["findings"] if f.get("symbol") == "relay_key"]
+    assert relay
+    (tmp_path / ".aegis").mkdir()
+    (tmp_path / ".aegis" / "suppressions.json").write_text(json.dumps({"version": 1, "suppressions": [
+        {"id": f["id"], "reason": "verified by an external relay", "expires": "2099-01-01", "author": "ops"}
+        for f in relay]}))
+    inv = scan_path(str(tmp_path))
+    (w,) = plan(inv)[0]
+    assert not {f["id"] for f in relay} & set(w.findings)
+    in_item, kept = elig.item_sites(inv, w)
+    assert in_item and all("frame_key" in s or "<module>" in s for s in in_item)
+    assert [s for s, _ in kept] == [f"a/svc.py:{f['line']} relay_key ({f['rule']})" for f in relay]
+    assert all(r == "suppressed: verified by an external relay" for _, r in kept)
+    assert {f["id"] for f in relay} <= elig.protected_ids(inv, w)  # the patch must leave them in place
+
+
+def test_item_sites_empty_when_nothing_is_kept_out(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "svc.py").write_text(TWO_PATHS)
+    inv = scan_path(str(tmp_path))
+    (w,) = plan(inv)[0]
+    assert elig.item_sites(inv, w)[1] == ()
