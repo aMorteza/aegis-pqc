@@ -96,13 +96,16 @@ def scan_path(root, suppressions=None, baseline=None):
     attach_call_context(findings, cache)  # containing function + same-file / same-module callers (confirmed only)
     sup_path=suppressions or (os.path.join(root, suppress.DEFAULT_FILE) if os.path.isfile(os.path.join(root, suppress.DEFAULT_FILE)) else None)
     sup_rec=suppress.apply_suppressions(findings, suppress.load(sup_path) if sup_path else None,
-                                        (os.path.relpath(sup_path, root) if sup_path and not suppressions else sup_path))
-    base_rec=suppress.apply_baseline(findings, suppress.load_baseline(baseline) if baseline else None, baseline)
+                                        _source_label(sup_path, root))
+    base_rec=suppress.apply_baseline(findings, suppress.load_baseline(baseline) if baseline else None,
+                                     _source_label(baseline, root))
     findings.sort(key=lambda f:(-f["severity"],f["file"],f["line"]))
     # Exposure counts and the algorithm breakdown rank, so they count only ranked findings (confirmed, not tests);
     # finding_count is the whole inventory.
     rk=ranked(findings); confirmed=sum(1 for f in findings if f["confidence"]>=CONFIDENCE_THRESHOLD)
-    return {"tool":"aegis-pqc","version":__version__,"root":os.path.abspath(root),
+    # "root" is "." on purpose: the inventory is hashed into the signed bundle, so it must not record the local
+    # directory the scan ran in (usernames, internal folder names). Callers that need the real path already have it.
+    return {"tool":"aegis-pqc","version":__version__,"root":".",
       "files_scanned":files_scanned,"lines_scanned":loc,"finding_count":len(findings),
       "confirmed_count":confirmed,"needs_review_count":len(findings)-confirmed,"ranked_count":len(rk),
       "confidence_threshold":CONFIDENCE_THRESHOLD,"ast_pass":ast_status,"tree_sitter_pass":ts_status,
@@ -113,6 +116,17 @@ def scan_path(root, suppressions=None, baseline=None):
       "by_algorithm":{a:sum(1 for f in rk if f["algorithm"]==a) for a in sorted({f["algorithm"] for f in rk})},
       "nist_ir_8547":{"deprecate_quantum_vulnerable_after":"2030","disallow_after":"2035"},
       "findings":findings}
+
+
+def _source_label(path, root):
+    """How the inventory names a suppression or baseline file: tree-relative when it is inside the scanned tree,
+    else its file name alone, never an absolute local path (the inventory is signed)."""
+    if not path:
+        return None
+    full, top = os.path.realpath(path), os.path.realpath(root)
+    if os.path.commonpath([full, top]) == top:
+        return os.path.relpath(full, top).replace(os.sep, "/")
+    return os.path.basename(full)
 
 
 def scan_confirmed(root):

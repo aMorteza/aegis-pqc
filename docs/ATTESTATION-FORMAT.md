@@ -30,6 +30,12 @@ A bundle is a JSON object. Every field except `signature` is the **body**.
 
 A run record (`aegis-run.json`) wraps the bundle together with the full `inventory` and `plan`, so a verifier can recompute every hash.
 
+The inventory's `root` field is `"."`: the inventory is hashed into `inventory_hash`, so it never records the local
+directory the scan ran in. Its `suppressions.file` and `baseline.file` name a file relative to the scanned tree, or by
+file name alone when the file is outside it. Bundles from earlier versions may carry an absolute local path in these
+fields; they verify unchanged. This is not a format change: no bundle version was bumped, and a verifier must not
+interpret `root` or these file names, only hash the inventory as it is.
+
 ### Canonical JSON
 
 `canonical_json(x)` is UTF-8 JSON with keys sorted, separators `,` and `:`, and no ASCII escaping

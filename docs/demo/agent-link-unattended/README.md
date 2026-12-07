@@ -101,7 +101,8 @@ copy of the repository.
 **Edited:** `agent-brief.resolved.md`, `harness/agent-brief.md` and `keygen.txt` had the operator's local paths
 replaced with `{RUN}`, `{HARNESS}` and `{AEGIS_REPO}`. None of these files is signed. The signed bundle is unedited.
 Its `inventory.root` field records the absolute local directory the scan ran in, and that field is covered by the
-signature.
+signature. Aegis no longer records it: newer bundles carry `"root": "."` (see
+[ATTESTATION-FORMAT.md](../../ATTESTATION-FORMAT.md)), and this bundle still verifies as published.
 
 Code excerpts from agent-link in `submission.json` and `remediation-run.json` are under agent-link's MIT licence:
 Copyright (c) 2026 Riccardo Bertamini and Niccolò Maria Pagano.
