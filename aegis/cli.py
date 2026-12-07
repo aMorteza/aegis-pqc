@@ -66,7 +66,7 @@ def main(argv=None):
     from .sarif import to_sarif
     for name,data in [("inventory.json",inv),("migration-plan.json",pl),("attestation-bundle.json",b),("aegis.sarif",to_sarif(inv))]:
         open(os.path.join(out,name),"w").write(json.dumps(data,indent=2))
-    md=["# Aegis-PQC Migration Report","",f"Repo: `{inv['root']}`  |  Files scanned: {inv['files_scanned']}  |  Lines: {inv['lines_scanned']}",
+    md=["# Aegis-PQC Migration Report","",f"Repo: `{os.path.abspath(root)}`  |  Files scanned: {inv['files_scanned']}  |  Lines: {inv['lines_scanned']}",
         f"**Findings: {inv['finding_count']}** ({inv['confirmed_count']} confirmed at confidence >= {inv['confidence_threshold']}, {inv['needs_review_count']} need review; exposures and the breakdown below count confirmed non-test findings)  |  Harvest-now-decrypt-later exposures: **{inv['hndl_exposures']}**  |  Trust-now-forge-later exposures: **{inv.get('tnfl_exposures',0)}** (long-lived: **{inv.get('tnfl_long_lived',0)}**)","",
         f"Suppressed: {len(inv['suppressions']['applied'])} (file sha3 `{(inv['suppressions']['sha3'] or 'none')[:16]}`, {len(inv['suppressions']['expired'])} expired entries not applied)  |  Baseline: {inv['baseline']['known']} known, {inv['baseline']['new']} new, {len(inv['baseline']['resolved'])} resolved","",
         "NIST IR 8547 (final): quantum-vulnerable public-key crypto deprecated after 2030, disallowed after 2035.",
