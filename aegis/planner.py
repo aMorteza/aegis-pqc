@@ -1,5 +1,16 @@
 from .findings import ranked
 from .standards import select
+
+# Execution order by quantum risk: long-lived trust-now-forge-later evidence first (its window closes for good at
+# CRQC: it must be re-anchored while the classical signature still proves the original), then harvest-now-decrypt-
+# later (recorded traffic is exposed today), then other TNFL, then the rest. Same order as the dashboard.
+RISK_ORDER = ("TNFL-long-lived", "HNDL", "TNFL")
+
+
+def risk_rank(axes) -> int:
+    return next((i for i, a in enumerate(RISK_ORDER) if a in axes), len(RISK_ORDER))
+
+
 def plan(inventory):
     steps=[]
     for alg,count in inventory["by_algorithm"].items():
@@ -18,5 +29,5 @@ def plan(inventory):
           "tnfl_action":("RE-ANCHOR NOW: countersign the existing long-lived evidence NOW with ML-DSA-65 (FIPS 204) plus an SLH-DSA anchor (FIPS 205, hash-based, for the longest-lived records) while the classical signature is still unforgeable, so its provenance survives the day the classical scheme falls. Hybrid-sign all new evidence. Waiting is the loss: after CRQC, nobody can tell the original from a forgery." if "TNFL-long-lived" in axes else ("Hybrid-sign new artifacts; inventory what already-signed evidence must still verify after 2035 and re-anchor that subset." if "TNFL" in axes else None)),
           "approach":"hybrid first (classical + PQC in parallel), differential-test, then pure PQC cutover",
           "verification":["differential fuzz vs classical implementation","mutation gate: tests must fail when PQC fix is reverted","byte-for-byte behavioral equivalence on non-crypto outputs"]})
-    steps.sort(key=lambda s:(s["priority"],-s["sites"]))
+    steps.sort(key=lambda s:(risk_rank(s["risk_axes"]),-s["sites"],s["algorithm"]))
     return {"phases":["1. Inventory (done by scanner)","2. Hybrid migration per algorithm, smallest blast radius first","3. Mutation-gated verification","4. Attestation bundle + PR","5. Pure PQC cutover after interop window"],"steps":steps}
