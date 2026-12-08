@@ -2,6 +2,8 @@
 
 `inventory.root` feeds `inventory_hash`, which the bundle signs, so a leaked path cannot be redacted after signing.
 """
+import base64
+import binascii
 import json
 import os
 import re
@@ -19,6 +21,18 @@ from aegis.scanner import scan_path
 from _qualify_helpers import reference_script  # noqa: E402
 
 DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+B64 = re.compile(r"^[A-Za-z0-9+/]{42,}={0,2}$")
+
+
+def _is_base64_blob(s):
+    """Keys and signatures are base64, whose alphabet includes '/', so about 1 in 64 starts with one."""
+    if not B64.match(s) or len(s) % 4:
+        return False
+    try:
+        base64.b64decode(s, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return True
 
 
 def _strings(x):
@@ -45,9 +59,20 @@ def assert_no_local_path(doc, *dirs):
     for m in _local_markers(*dirs):
         assert m not in text, f"local path {m!r} recorded"
     for s in _strings(doc):
+        if _is_base64_blob(s):
+            continue
         # A leading backslash alone is a regex escape (policy patterns), so only UNC paths count.
         assert not s.startswith(("/", "\\\\", "~/")), f"absolute path recorded: {s[:120]!r}"
         assert not DRIVE.match(s), f"drive-letter path recorded: {s[:120]!r}"
+
+
+def test_base64_blobs_starting_with_a_slash_are_not_paths():
+    blob = base64.b64encode(b"\xfc" + bytes(range(64))).decode()
+    assert blob.startswith("/")
+    assert_no_local_path({"signature": blob})
+    for path in ("/home/alice/repo", "/tmp/build/out", "/Users/someone/Developer/aegis-pqc/evidence/run/home"):
+        with pytest.raises(AssertionError):
+            assert_no_local_path({"root": path})
 
 
 def test_inventory_root_is_not_a_local_path(tmp_path):
