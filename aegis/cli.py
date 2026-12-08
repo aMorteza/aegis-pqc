@@ -48,7 +48,7 @@ def main(argv=None):
     if argv and argv[0] in COMMANDS:
         return _resolve(COMMANDS[argv[0]])(argv[1:])
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis remediate <repo> --out <dir> [--provider anthropic|bedrock|vertex|foundry|openai|gemini|ollama|openai-compat] [--agent-loop [--tool-mode native|json] [--max-turns N] [--max-tool-calls N] [--token-ceiling N]] [--agent-transcript FILE] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N]\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis remediate <repo> --out <dir> [--provider NAME (docs/INFERENCE.md) [--base-url URL] [--api-key-env VAR]] [--agent-loop [--tool-mode native|json] [--max-turns N] [--max-tool-calls N] [--token-ceiling N]] [--agent-transcript FILE] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N]\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
@@ -394,9 +394,21 @@ def keygen_show():
     if not found: print(f"no keys under {keystore.home()}; run `python -m aegis keygen`")
     return 0 if found else 1
 
+def _provider_choices():
+    from .inference.adapters.openai_compat import PROVIDER_PRESETS
+    return ["anthropic","bedrock","vertex","foundry","anthropic-compat","openai-compat",*PROVIDER_PRESETS]
+
+
 def _provider_args(ap):
-    ap.add_argument("--provider", default="anthropic", choices=["anthropic","bedrock","vertex","foundry","openai","gemini","ollama","openai-compat"])
-    ap.add_argument("--model"); ap.add_argument("--base-url"); ap.add_argument("--region"); ap.add_argument("--project")
+    ap.add_argument("--provider", default="anthropic", choices=_provider_choices(),
+                    help="a Claude platform, a named endpoint (hosted or local), or any endpoint speaking the "
+                         "OpenAI Chat Completions (openai-compat) or Anthropic Messages (anthropic-compat) protocol")
+    ap.add_argument("--model"); ap.add_argument("--region"); ap.add_argument("--project")
+    ap.add_argument("--base-url", help="endpoint URL: https, or http on localhost. Required for openai-compat and "
+                    "anthropic-compat; overrides a named endpoint's URL; a gateway in front of the Claude API for anthropic")
+    ap.add_argument("--api-key-env", metavar="VAR", help="environment variable holding the endpoint's key (default: "
+                    "the named endpoint's, AEGIS_OPENAI_COMPAT_API_KEY or AEGIS_ANTHROPIC_COMPAT_API_KEY). Keys are "
+                    "never passed as flags")
     ap.add_argument("--sandbox", default="docker", choices=["docker","none"])
     ap.add_argument("--image", default=None, help="sandbox image (default: $AEGIS_SANDBOX_IMAGE or the signed ghcr.io image for this version)")
     ap.add_argument("--allow-unsandboxed", action="store_true")
@@ -464,20 +476,31 @@ def _make_base_port(a):
         except ValueError as e:
             _usage_error(f"--agent-transcript: {e}")
     from .inference.adapters.openai_compat import PROVIDER_PRESETS
+    key_env=getattr(a, "api_key_env", None)
     if a.provider in PROVIDER_PRESETS:
         from .inference.adapters import OpenAICompatPort
         if not a.model:
             _usage_error(f"--provider {a.provider} needs --model")
         preset=PROVIDER_PRESETS[a.provider]
         try:
-            return OpenAICompatPort(a.base_url or preset["base_url"], a.model, api_key_env=preset["api_key_env"])
+            return OpenAICompatPort(a.base_url or preset["base_url"], a.model,
+                                    api_key_env=key_env or preset["api_key_env"])
         except ValueError as e:
             _usage_error(f"--base-url: {e}")
     if a.provider=="openai-compat":
         from .inference.adapters import OpenAICompatPort
         if not (a.base_url and a.model):
             raise SystemExit("--provider openai-compat needs --base-url and --model")
-        return OpenAICompatPort(a.base_url, a.model)
+        try:
+            return OpenAICompatPort(a.base_url, a.model, **({"api_key_env": key_env} if key_env else {}))
+        except ValueError as e:
+            _usage_error(f"--base-url: {e}")
+    if a.provider=="anthropic-compat" and not (a.base_url and a.model):
+        raise SystemExit("--provider anthropic-compat needs --base-url and --model")
+    if a.base_url and a.provider not in ("anthropic","anthropic-compat"):
+        _usage_error(f"--base-url does not apply to --provider {a.provider}")
+    if key_env and a.provider!="anthropic-compat":
+        _usage_error(f"--api-key-env does not apply to --provider {a.provider}; it reads its own SDK's credentials")
     try:
         import anthropic  # noqa: F401
     except ImportError:
@@ -486,7 +509,12 @@ def _make_base_port(a):
     kw={}
     if a.provider=="bedrock" and a.region: kw["aws_region"]=a.region
     if a.provider=="vertex": kw.update({k:v for k,v in (("project_id",a.project),("region",a.region)) if v})
-    return AnthropicPort(platform=a.provider, model=a.model, fallbacks=not a.no_fallbacks, **kw)
+    if a.base_url: kw["base_url"]=a.base_url
+    if a.provider=="anthropic-compat" and key_env: kw["api_key_env"]=key_env
+    try:
+        return AnthropicPort(platform=a.provider, model=a.model, fallbacks=not a.no_fallbacks, **kw)
+    except ValueError as e:
+        _usage_error(f"--base-url: {e}")
 
 
 def _deps_opts(a):
