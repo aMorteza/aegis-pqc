@@ -1,0 +1,1 @@
+- Agent loop: the extended secret scrub no longer redacts CamelCase type names after a secret-sounding key, such as `room_auth_sk: Ed25519PrivateKey`. The agent saw `<REDACTED>` in place of the annotation and could not patch the code around it. Bare values ending in digits (`password: SuperSecret2024`) are still redacted.
