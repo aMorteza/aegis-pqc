@@ -1,0 +1,12 @@
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+<unknown>:1188: SyntaxWarning: invalid escape sequence '\s'
+Scope: aegis-pilot@3 sha3=08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd
+wi-7d4a5d2e  ED25519 -> HYBRID-ED25519-MLDSA65  link  attempts=1  patch=model  HOLD - refusal: declined: This migration cannot be done safely as a single staged patch inside link/, for these reasons:  1) The relay membership proof has an externally fixed wire format. sign_challenge/verify_challenge produ
+wi-d48f73f8  X25519 -> HYBRID-X25519-MLKEM768  link  attempts=0  patch=model  HOLD - out of pilot scope aegis-pilot@3: policy X25519 -> HYBRID-X25519-MLKEM768 not in scope
+Run record: out/remediation-run.json  |  patched tree: out/tree

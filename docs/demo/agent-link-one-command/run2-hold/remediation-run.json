@@ -1,0 +1,689 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "remediation-run",
+  "started_utc": "2026-12-07T09:12:17.905734+00:00",
+  "model": {
+    "provider": "openai-compatible",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "openai-compat-1+agent-loop-1"
+  },
+  "sandbox": "docker",
+  "items": [
+    {
+      "id": "wi-7d4a5d2e",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "language": "Python",
+      "directory": "link",
+      "files": [
+        "link/crypto.py"
+      ],
+      "state": "HOLD",
+      "attempts": 1,
+      "verdict": "HOLD - refusal: declined: Declining because one of the signatures in scope has an externally fixed wire format.  The relay membership proof (crypto.sign_challenge, used by transport_relay to join) is checked by the relay serve",
+      "baseline_tolerated": 0,
+      "transitions": [
+        {
+          "state": "CONTEXT_BUILT",
+          "attempt": 1,
+          "note": "8 files"
+        },
+        {
+          "state": "HOLD",
+          "attempt": 1,
+          "note": "HOLD - refusal: declined: Declining because one of the signatures in scope has an externally fixed wire format.  The relay membership proof (crypto.sign_challenge, used by transport_relay to join) is checked by the relay serve"
+        }
+      ],
+      "inference": [
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "agent_turn",
+          "phase": "patch",
+          "turn": 1,
+          "provider": "openai-compatible",
+          "model_requested": "claude-opus-5-5",
+          "model_answered": "claude-opus-5-5",
+          "schema_id": "aegis.agent_turn.v1",
+          "prompt_sha3": "9dd31070dabea2fe42470173e986c18a8a2b67f0ef04946eef83ef63297fb5de",
+          "response_sha3": "04ed2aa690dcb317a5bb33c6d0bc8b7f70311638d2ae1805bd6304333c3ee3c6",
+          "redactions": 1,
+          "tool_calls": [
+            {
+              "name": "list_files",
+              "arguments_sha3": "eca72c03403d19acd2d326f9f22c880b3f4535bf04abe1f089e6654a30b1ccae",
+              "result_sha3": "5d70008080e24c4ecbdc58bd3f186add031527e5148666565dd4068a9e53c0d7",
+              "truncated": false
+            }
+          ],
+          "feedback_sha3": null,
+          "endpoint_host": "127.0.0.1"
+        },
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "agent_turn",
+          "phase": "patch",
+          "turn": 2,
+          "provider": "openai-compatible",
+          "model_requested": "claude-opus-5-5",
+          "model_answered": "claude-opus-5-5",
+          "schema_id": "aegis.agent_turn.v1",
+          "prompt_sha3": "50f302d2c07270610616c5e3478df11738238c2c8ec3ff1b3051b8735c1fdd0b",
+          "response_sha3": "feed385dee4d049a3595dce63df551a2e5ee47a856e9855e2e59a0874ddd10c2",
+          "redactions": 0,
+          "tool_calls": [
+            {
+              "name": "find_references",
+              "arguments_sha3": "d8fc7195162d64d4ed1717389c90166648df485624a1061da6c0439d6667f775",
+              "result_sha3": "0f45c5d697c37c80366a56d78b38ca91ab1a5cdce6cdc119153f5d00d76fbdf6",
+              "truncated": false
+            }
+          ],
+          "feedback_sha3": null,
+          "endpoint_host": "127.0.0.1"
+        },
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "agent_turn",
+          "phase": "patch",
+          "turn": 3,
+          "provider": "openai-compatible",
+          "model_requested": "claude-opus-5-5",
+          "model_answered": "claude-opus-5-5",
+          "schema_id": "aegis.agent_turn.v1",
+          "prompt_sha3": "9811834e9444af589d61e25757fc68533d173c0e50fcb9cc74dfabf0f9973cb1",
+          "response_sha3": "d34b8c1d589f82975739aae1088c46956f332e59afcf67ecf7c437ab5da5134f",
+          "redactions": 0,
+          "tool_calls": [
+            {
+              "name": "find_references",
+              "arguments_sha3": "a23bffadfb660cf598cfdb006a5f3df3aa991ffebae139e831f6e1822f07e099",
+              "result_sha3": "3e5ab3a962daf750aa79cd9bbce0c9946db3ec905371b6fb5ded196141d6192a",
+              "truncated": false
+            }
+          ],
+          "feedback_sha3": null,
+          "endpoint_host": "127.0.0.1"
+        },
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "agent_turn",
+          "phase": "patch",
+          "turn": 4,
+          "provider": "openai-compatible",
+          "model_requested": "claude-opus-5-5",
+          "model_answered": "claude-opus-5-5",
+          "schema_id": "aegis.agent_turn.v1",
+          "prompt_sha3": "8abb104253afdb067116b2305f47acf09b9ec5d48bd3661eee712b90541df9ed",
+          "response_sha3": "d694016eff9f4abe27fec73495526516dee8f5986e773a2b674017614ca58d58",
+          "redactions": 0,
+          "tool_calls": [
+            {
+              "name": "read_file_range",
+              "arguments_sha3": "4ca92bba7817ade20e3360cde64d84b0a7a62737e6896a9533d313330223f2fd",
+              "result_sha3": "46258e89ef536bd918cc6f4e7ddd76abf698d1b03ce4d7d418d99f885f97a13a",
+              "truncated": false
+            }
+          ],
+          "feedback_sha3": null,
+          "endpoint_host": "127.0.0.1"
+        },
+        {
+          "work_item": "wi-7d4a5d2e",
+          "op": "agent_turn",
+          "phase": "patch",
+          "turn": 5,
+          "provider": "openai-compatible",
+          "model_requested": "claude-opus-5-5",
+          "model_answered": "claude-opus-5-5",
+          "schema_id": "aegis.agent_turn.v1",
+          "prompt_sha3": "0b4e4dc13aaafe86d6a177abc8cad6684dfa201966cf1d4b36a0a0bcbff07ab7",
+          "response_sha3": "e01d5288f32781765ea84d1f3db5291c6640bcd2386e3a808e6bd0563e7e668e",
+          "redactions": 0,
+          "tool_calls": [
+            {
+              "name": "decline",
+              "arguments_sha3": "c6599e9a8620d4caf3fa8d3aad0aad1d9026c653d3a8de6cbce9757cdb222efc",
+              "result_sha3": "bd19c50a0d9c0044ba00c1681b132954e195ce2e99f419dbb06921d0be0f8721",
+              "truncated": false
+            }
+          ],
+          "feedback_sha3": null,
+          "endpoint_host": "127.0.0.1"
+        }
+      ],
+      "applied_diff": "",
+      "test_attempts": 0,
+      "patch_source": "model",
+      "mutants": [],
+      "survivors": [],
+      "gate": null,
+      "bundle": null,
+      "pr": null,
+      "rollout": null,
+      "findings": [
+        "F1-04ccf6cd5d41725201adb54b4332c913",
+        "F1-12575baba48780e812ea9b6167340432",
+        "F1-29f5fa6deac380920d14d6fda8068164",
+        "F1-42737d29a6d83728683e5dc48a91a90e",
+        "F1-4427db63a1a0555462715bd3b3382cc1",
+        "F1-63921b9fc18c3ae829d0c6e255f59539",
+        "F1-66d483666616d4446066729e9c91e8f4",
+        "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+        "F1-9e7864987f5e5ae69e78519374a89015",
+        "F1-a10cdb398ebb453e14eda48dd604285a",
+        "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+        "F1-b326fe02362798b8505ed3ddb2f4260f",
+        "F1-b63be35d5b720ae15cf7c972621b8281",
+        "F1-b8a305f84e42609f9d76d265d40dd42f",
+        "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+        "F1-ceb249737315de698af109f5b1f3869b",
+        "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+        "F1-f7c95ffe67dd40617bf5c48527d5ba97"
+      ],
+      "eligibility": {
+        "eligible": true,
+        "preconditions_passed": true,
+        "in_scope": true,
+        "scope_overridden": false,
+        "failures": [],
+        "scope_failures": [],
+        "findings": [
+          {
+            "id": "F1-04ccf6cd5d41725201adb54b4332c913",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-12575baba48780e812ea9b6167340432",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-29f5fa6deac380920d14d6fda8068164",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-42737d29a6d83728683e5dc48a91a90e",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-4427db63a1a0555462715bd3b3382cc1",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-63921b9fc18c3ae829d0c6e255f59539",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-66d483666616d4446066729e9c91e8f4",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-9e7864987f5e5ae69e78519374a89015",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-a10cdb398ebb453e14eda48dd604285a",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b326fe02362798b8505ed3ddb2f4260f",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b63be35d5b720ae15cf7c972621b8281",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b8a305f84e42609f9d76d265d40dd42f",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-ceb249737315de698af109f5b1f3869b",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-f7c95ffe67dd40617bf5c48527d5ba97",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          }
+        ],
+        "policy": {
+          "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+          "language": "Python",
+          "sha3": "be45f4554b5b9a674f62043f07a984a901362e0f36d7ed5798de01f6df91a2aa"
+        },
+        "verdict": ""
+      },
+      "dependency_change": null,
+      "findings_left": [],
+      "rollout_helper": "link/aegis_pqc_rollout.py",
+      "wire_contract": null,
+      "rollout_shape": null,
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "latency_ms": 0
+      },
+      "agent": {
+        "turns": 5,
+        "tool_calls": 5,
+        "submits": 0,
+        "retries": 0,
+        "retry_reasons": {},
+        "input_tokens": 247268,
+        "output_tokens": 5817
+      }
+    },
+    {
+      "id": "wi-d48f73f8",
+      "policy": "X25519 -> HYBRID-X25519-MLKEM768",
+      "language": "Python",
+      "directory": "link",
+      "files": [
+        "link/door.py"
+      ],
+      "state": "HOLD",
+      "attempts": 0,
+      "verdict": "HOLD - out of pilot scope aegis-pilot@3: policy X25519 -> HYBRID-X25519-MLKEM768 not in scope",
+      "baseline_tolerated": 0,
+      "transitions": [
+        {
+          "state": "HOLD",
+          "attempt": 0,
+          "note": "HOLD - out of pilot scope aegis-pilot@3: policy X25519 -> HYBRID-X25519-MLKEM768 not in scope"
+        }
+      ],
+      "inference": [],
+      "applied_diff": "",
+      "test_attempts": 0,
+      "patch_source": "model",
+      "mutants": [],
+      "survivors": [],
+      "gate": null,
+      "bundle": null,
+      "pr": null,
+      "rollout": null,
+      "findings": [
+        "F1-03094de38458651f99092a927498f3c1",
+        "F1-318dd22471d84fe06a0c0ed028f96057",
+        "F1-31a4e63e1287ba528dd33b74ee6843e5",
+        "F1-ae1423c71859e4d3f1b2b1b6a4e32954",
+        "F1-b1bf54e23cdc5929b457c51de5976115",
+        "F1-f35a76d018c498cc745ea6b98a98777b"
+      ],
+      "eligibility": {
+        "eligible": false,
+        "preconditions_passed": true,
+        "in_scope": false,
+        "scope_overridden": false,
+        "failures": [],
+        "scope_failures": [
+          "policy X25519 -> HYBRID-X25519-MLKEM768 not in scope"
+        ],
+        "findings": [
+          {
+            "id": "F1-03094de38458651f99092a927498f3c1",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-318dd22471d84fe06a0c0ed028f96057",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-31a4e63e1287ba528dd33b74ee6843e5",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-ae1423c71859e4d3f1b2b1b6a4e32954",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-b1bf54e23cdc5929b457c51de5976115",
+            "rule": "ECDH_X25519",
+            "pattern": null,
+            "role": "companion"
+          },
+          {
+            "id": "F1-f35a76d018c498cc745ea6b98a98777b",
+            "rule": "ECDH_X25519",
+            "pattern": "PY-X25519-001",
+            "role": "anchor"
+          }
+        ],
+        "policy": {
+          "id": "X25519 -> HYBRID-X25519-MLKEM768",
+          "language": "Python",
+          "sha3": "27a7358d528d401c49cd6239a5d8e87999a66ff5ff0b954a5a346f2c84b2b69d"
+        },
+        "verdict": "HOLD - out of pilot scope aegis-pilot@3: policy X25519 -> HYBRID-X25519-MLKEM768 not in scope"
+      },
+      "dependency_change": null,
+      "findings_left": [],
+      "rollout_helper": null,
+      "wire_contract": null,
+      "rollout_shape": null,
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "latency_ms": 0
+      }
+    }
+  ],
+  "scope": {
+    "id": "aegis-pilot",
+    "version": "3",
+    "sha3": "08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd",
+    "override": false,
+    "override_reason": ""
+  },
+  "finding_ids": [
+    "F1-0226802bc4bd19af971da32df7a4420a",
+    "F1-03094de38458651f99092a927498f3c1",
+    "F1-04ccf6cd5d41725201adb54b4332c913",
+    "F1-12575baba48780e812ea9b6167340432",
+    "F1-196482dc7aff1c911a4d889b56526d19",
+    "F1-29f5fa6deac380920d14d6fda8068164",
+    "F1-2a107f8119abcdb94dc41ac8efa7e959",
+    "F1-318dd22471d84fe06a0c0ed028f96057",
+    "F1-31a4e63e1287ba528dd33b74ee6843e5",
+    "F1-3397ac5a8c81a8ad0d1d89f970db2fa4",
+    "F1-42737d29a6d83728683e5dc48a91a90e",
+    "F1-4427db63a1a0555462715bd3b3382cc1",
+    "F1-4a77ae700d0de2d2e1177ab5dbaa8129",
+    "F1-63921b9fc18c3ae829d0c6e255f59539",
+    "F1-66d483666616d4446066729e9c91e8f4",
+    "F1-69b3c59aa399ba9823c3a50586a7a1e7",
+    "F1-6b9737afe09f12e3645588631e54fd40",
+    "F1-86ab784132c9756cd4a2fa3eaf3512da",
+    "F1-8c35533fa1906ce0efbb342d1971cfe4",
+    "F1-8f054b329f8aeb6b30ebd918eca5e565",
+    "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+    "F1-96d64336731f75cabc194a3c19bd93f6",
+    "F1-9e7864987f5e5ae69e78519374a89015",
+    "F1-9fa463b88336d55f075098a517521662",
+    "F1-a1009036c3667b5cb83abdf105e2133c",
+    "F1-a10cdb398ebb453e14eda48dd604285a",
+    "F1-a1f1ad8a89a5c1ba86cc75fba1582eef",
+    "F1-a6790b4c5fd610e6a1fcc740428ba5e6",
+    "F1-ae1423c71859e4d3f1b2b1b6a4e32954",
+    "F1-b1bf54e23cdc5929b457c51de5976115",
+    "F1-b326fe02362798b8505ed3ddb2f4260f",
+    "F1-b4512987485b2c26d37d2c27fe561e19",
+    "F1-b63be35d5b720ae15cf7c972621b8281",
+    "F1-b66540de7e1ec564b4a9dc554fa830af",
+    "F1-b8a305f84e42609f9d76d265d40dd42f",
+    "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+    "F1-ceb249737315de698af109f5b1f3869b",
+    "F1-d4764ac13d8e24c69e99213175ef936c",
+    "F1-da264b74411656be53ce12a73745e435",
+    "F1-de3946b21ee84d568a21e18183210265",
+    "F1-e0eb8a2155960bc5efe5f4d23e2c78a0",
+    "F1-eae6b87324f881ae556ad23b1777bf3d",
+    "F1-f35a76d018c498cc745ea6b98a98777b",
+    "F1-f7c95ffe67dd40617bf5c48527d5ba97",
+    "F1-fcb1d867c5395a415508a550aca8faa2"
+  ],
+  "unplanned": [
+    {
+      "id": "F1-4a77ae700d0de2d2e1177ab5dbaa8129",
+      "rule": "ECDH_X25519",
+      "file": "link/door.py",
+      "line": 94,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-0226802bc4bd19af971da32df7a4420a",
+      "rule": "ECDH_X25519",
+      "file": "tests/test_door.py",
+      "line": 1,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-eae6b87324f881ae556ad23b1777bf3d",
+      "rule": "ED25519",
+      "file": "link/crypto.py",
+      "line": 7,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-8c35533fa1906ce0efbb342d1971cfe4",
+      "rule": "ED25519",
+      "file": "link/crypto.py",
+      "line": 22,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-3397ac5a8c81a8ad0d1d89f970db2fa4",
+      "rule": "ED25519",
+      "file": "link/door.py",
+      "line": 60,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-6b9737afe09f12e3645588631e54fd40",
+      "rule": "ED25519",
+      "file": "link/door.py",
+      "line": 62,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-8f054b329f8aeb6b30ebd918eca5e565",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/store.py",
+      "line": 92,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-196482dc7aff1c911a4d889b56526d19",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 52,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-96d64336731f75cabc194a3c19bd93f6",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 53,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-d4764ac13d8e24c69e99213175ef936c",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 58,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-b66540de7e1ec564b4a9dc554fa830af",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 65,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-de3946b21ee84d568a21e18183210265",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 68,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-9fa463b88336d55f075098a517521662",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 70,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-a1f1ad8a89a5c1ba86cc75fba1582eef",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 143,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-da264b74411656be53ce12a73745e435",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 144,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-fcb1d867c5395a415508a550aca8faa2",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 146,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-a1009036c3667b5cb83abdf105e2133c",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 180,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-69b3c59aa399ba9823c3a50586a7a1e7",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 183,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-86ab784132c9756cd4a2fa3eaf3512da",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/transport_relay.py",
+      "line": 184,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-b4512987485b2c26d37d2c27fe561e19",
+      "rule": "TLS_CLASSICAL",
+      "file": "link/wsproto.py",
+      "line": 367,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    },
+    {
+      "id": "F1-2a107f8119abcdb94dc41ac8efa7e959",
+      "rule": "SHA1_MD5",
+      "file": "link/wsproto.py",
+      "line": 42,
+      "reason": "no remediation policy for rule SHA1_MD5"
+    }
+  ],
+  "dependencies": {
+    "status": "resolved",
+    "cached": true,
+    "mode": "unpinned-resolved",
+    "sources": [
+      "pyproject.toml"
+    ],
+    "skipped_sources": [],
+    "skipped_lines": [],
+    "manifest_sha3": "1702eaa68fba74363b574563ec3886102193425b7f2390c1f13a7f595e99e8b5",
+    "index_url": "https://pypi.org/simple",
+    "image_id": "sha256:6a2d0f785d9f31e6497539347cb659dd39df428e84c91cdc2a8610440d29eb6c",
+    "cache_key": "66d960cf11f2c90a16b0b1ed9abe9bc0aca108f733b65cb9d84caffe77140d9f",
+    "resolved_sha3": "d83aecb4eec3063818def25b36a5be172a0a599a5bd63e032dfe5bcd6aa08246",
+    "site_tree_sha3": "229c4d6a0e229bd1dc54ee87ae6365dd19fbdedb9cc9d1a81c0458fb55bec872",
+    "packages": [
+      {
+        "name": "cffi",
+        "version": "2.1.1",
+        "hash": "sha256:68e62fe11f30d5ca8289242866f0a5291402d8529ca2178ab8afc5c9694ae890"
+      },
+      {
+        "name": "cryptography",
+        "version": "51.0.1",
+        "hash": "sha256:5aab91224c3816f77309554a2ffa0d00df12c335fee028e17d448678a2bd71c3"
+      },
+      {
+        "name": "pycparser",
+        "version": "3.12",
+        "hash": "sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+      }
+    ]
+  },
+  "test_command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "-rfE",
+    "--continue-on-collection-errors"
+  ],
+  "baseline_tests_pass": true,
+  "baseline": {
+    "returncode": 0,
+    "timed_out": false,
+    "passed": 510,
+    "failing": [],
+    "failing_total": 0,
+    "collection_errors": [],
+    "output_tail": "........................................................................ [ 13%]\n........................................................................ [ 27%]\n........................................................................ [ 40%]\n..................................................................... [ 53%]\n........ssssssssssssssssssss............................................ [ 67%]\n..s...s................................................................. [ 80%]\n................................................................... [ 93%]\n....................................                               [100%]\n=============================== warnings summary ===============================\ntests/test_transport_git.py:1188\n  /work/tests/test_transport_git.py:1188: SyntaxWarning: invalid escape sequence '\\s'\n    \"\\\\attacker.example\\share\\repo\"):\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n510 passed, 22 skipped, 1 warning, 14 subtests passed in 181.76s (0:03:01)\n",
+    "known_failures_tolerated": false
+  },
+  "finished_utc": "2026-12-07T09:16:48.923238+00:00"
+}

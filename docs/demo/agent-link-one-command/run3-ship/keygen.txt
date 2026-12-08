@@ -1,0 +1,4 @@
+bundle key (ML-DSA-65) fingerprint: ba5ff965a1a6629647122d0bf8972dcf01f8399078f065ac76919b0448932081
+anchor key ML-DSA-65 fingerprint:  a2cbcd88ce9b015af570c40ddc983972ceeda33bfa80b0113ead99b0f2b49820
+anchor key SLH-DSA fingerprint:    577fc4dd66f4b371bd5336d3010d6706aed1da4c8fe928fae5dd32befe642d02
+keys stored under <run>/home (mode 0600). Publish the fingerprints; verifiers pin them with --trust.

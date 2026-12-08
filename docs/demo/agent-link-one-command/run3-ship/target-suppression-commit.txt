@@ -1,0 +1,2 @@
+02d2c3316251899f9eed59725ebf5ffbc2fbe661 Aegis demo operator <operator@example.invalid>
+chore(aegis): keep the relay join proof out of the Ed25519 migration
