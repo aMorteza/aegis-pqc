@@ -34,6 +34,8 @@ class ForgeClient(Protocol):
                     expected_remote_sha: str | None) -> str: ...
     def create_pr(self, repo: str, branch: str, base: str, title: str, body: str) -> str: ...
     def pr_state(self, url: str) -> str: ...
+    def find_issue(self, repo: str, key: str) -> str | None: ...
+    def create_issue(self, repo: str, title: str, body: str) -> str: ...
 
 
 def validate_branch(branch: str) -> str:
@@ -155,6 +157,28 @@ class GhCliForge:
         out = _run(["gh", "pr", "view", "--json", "state", "--", url])
         return str(json.loads(out)["state"]).lower()
 
+    def find_issue(self, repo: str, key: str) -> str | None:
+        """URL of an open issue whose title carries key. Matched here, not by GitHub search (its index lags, so
+        back-to-back runs would open duplicates)."""
+        repo = _gh_repo(repo)
+        out = _run(["gh", "issue", "list", "--repo", repo, "--state", "open", "--limit", "500",
+                    "--json", "url,title"])
+        return next((i["url"] for i in json.loads(out or "[]") if key in str(i.get("title", ""))), None)
+
+    def create_issue(self, repo: str, title: str, body: str) -> str:
+        repo = _gh_repo(repo)
+        fd, tmp = tempfile.mkstemp(prefix="aegis-issue-", suffix=".md")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+            out = _run(["gh", "issue", "create", "--repo", repo, "--title", title[:TITLE_MAX], "--body-file", tmp])
+        finally:
+            os.unlink(tmp)
+        lines = out.strip().splitlines()
+        if not lines or not lines[-1].strip().startswith("https://"):
+            raise ForgeError("gh issue create returned no issue URL")
+        return lines[-1].strip()
+
 
 class FakeForge:
     def __init__(self, root: str):
@@ -199,6 +223,25 @@ class FakeForge:
             if p["url"] == url:
                 return p["state"]
         raise ForgeError(f"unknown pull request: {url}")
+
+    def _issues(self) -> list[dict]:
+        p = os.path.join(self.root, "issues.json")
+        if not os.path.exists(p):
+            return []
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+
+    def find_issue(self, repo: str, key: str) -> str | None:
+        return next((i["url"] for i in self._issues()
+                     if i["repo"] == repo and i["state"] == "open" and key in i["title"]), None)
+
+    def create_issue(self, repo: str, title: str, body: str) -> str:
+        issues = self._issues()
+        url = f"fake://{repo}/issues/{len(issues) + 1}"
+        issues.append({"url": url, "repo": repo, "title": title[:TITLE_MAX], "body": body, "state": "open"})
+        with open(os.path.join(self.root, "issues.json"), "w", encoding="utf-8") as f:
+            json.dump(issues, f, indent=2)
+        return url
 
     def merge(self, url: str) -> None:
         prs = self._load()

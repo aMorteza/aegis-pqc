@@ -32,6 +32,7 @@ COMMANDS = {
     "sandbox": "_sandbox_cmd",
     "verify-bundle": "_verify_bundle_cmd",
     "verify-dsse": "_verify_dsse_cmd",
+    "verify-run": "_verify_run_cmd",
 }
 
 
@@ -497,6 +498,26 @@ def _deps_opts(a):
             "deps_cache_max_bytes": int(a.deps_cache_max_gib * 1024 ** 3), "egress_hosts": a.egress_host}
 
 
+def _verify_run_cmd(argv):
+    """aegis verify-run <remediation-run.json> [--trust <fingerprint>...]"""
+    import json as _json
+
+    from . import runrecord
+    try: opts, pos = _value_flags(argv, ("--trust",))
+    except ValueError as e: print(e); return 2
+    if len(pos)!=1: print("Usage: python -m aegis verify-run <remediation-run.json> [--trust <fingerprint>...]"); return 2
+    try:
+        with open(pos[0], encoding="utf-8") as f: rec=_json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"cannot read run record: {type(e).__name__}"); return 2
+    ok, msg = runrecord.verify(rec, [t.lower() for t in opts["--trust"]] or None)
+    print(("VALID: " if ok else "INVALID: ") + msg)
+    if ok:
+        for it in rec.get("items", []):
+            print(f"  {it.get('id')}  {it.get('verdict')}")
+    return 0 if ok else 1
+
+
 def remediate_cmd(argv):
     """aegis remediate <repo> --out <dir> [provider options]"""
     import argparse
@@ -516,6 +537,10 @@ def remediate_cmd(argv):
                     "DIR/NN-<op>.json (no API calls; a missing answer writes its request file there and the item "
                     "HOLDs; see inference/adapters/answer_book.py). Overrides --provider")
     ap.add_argument("--answers-model", default="unknown-model", help="model name recorded for --answers runs")
+    ap.add_argument("--escalate-issues", metavar="OWNER/REPO",
+                    help="opt-in: open one GitHub issue (via gh) per HOLD work item and kind on OWNER/REPO, never "
+                         "duplicated across runs. Off by default; every HOLD is always written to "
+                         "<out>/escalations.jsonl")
     a=ap.parse_args(argv)
     from . import scope as scopes
     from .remediate.orchestrator import Budgets, Orchestrator
@@ -540,6 +565,9 @@ def remediate_cmd(argv):
                    allow_unsandboxed=a.allow_unsandboxed, scope=sc, scope_override=a.scope_override, rollout=a.rollout,
                    rule_first=not a.no_rule_first and not getattr(a, "answers", None),
                    max_baseline_failures=a.max_baseline_failures, **_deps_opts(a))
+    if a.escalate_issues:
+        from .fleet.forge import GhCliForge
+        o.escalation_forge, o.escalation_repo = GhCliForge(), a.escalate_issues
     print(f"Scope: {sc.id}@{sc.version} sha3={sc.sha3}" + (f"  OVERRIDE: {a.scope_override}" if a.scope_override else ""))
     rec=o.run(a.repo, a.out)
     for it in rec["items"]:
@@ -548,7 +576,14 @@ def remediate_cmd(argv):
         if it.get("baseline_tolerated"):
             from .remediate.orchestrator import tolerated_note
             print("  " + tolerated_note(it["baseline_tolerated"]))
-    print(f"Run record: {a.out}/remediation-run.json  |  patched tree: {a.out}/tree")
+    print(f"Run record: {a.out}/remediation-run.json ({(rec.get('signature') or {}).get('status', 'UNSIGNED')})"
+          f"  |  patched tree: {a.out}/tree")
+    esc=getattr(o, "last_escalation", None) or {}
+    if esc.get("count"):
+        print(f"Escalations: {esc['count']} HOLD(s) in {a.out}/escalations.jsonl"
+              + (f"  (write failed: {esc['write_error']})" if esc.get("write_error") else ""))
+        for r in esc.get("forge", []):
+            print(f"  issue {r['status']}: {r.get('url') or r.get('error')}")
     if a.answers:
         from .inference.adapters.answer_book import pending
         left=pending(a.answers)
