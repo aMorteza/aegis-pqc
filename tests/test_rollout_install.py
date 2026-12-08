@@ -221,3 +221,31 @@ def test_unsigned_bundle_hold_leaves_tree_pristine(tmp_path, monkeypatch):
     out = tmp_path / "out" / "tree"
     assert not (out / ".aegis" / "attestations").exists()
     assert tree_sha3(str(out)) == tree_sha3(src)
+
+
+def test_request_names_suppressed_findings_kept_out(tmp_path):
+    import json
+    from aegis.scanner import scan_path
+    src = tmp_path / "src"
+    shutil.copytree(os.path.join(FIX, "token", "before"), src)
+    (w,) = items_for("token")
+    ids = [f for f in scan_path(str(src))["findings"] if f.get("id") in w.findings]
+    assert len(ids) > 1
+    kept = ids[-1]
+    (src / ".aegis").mkdir(exist_ok=True)
+    (src / ".aegis" / "suppressions.json").write_text(json.dumps({"version": 1, "suppressions": [
+        {"id": kept["id"], "reason": "verified by an external relay", "expires": "2099-01-01", "author": "ops"}]}))
+    port = _Capture()
+    o = Orchestrator(port, SandboxRunner(backend="none"), Budgets(patch_attempts=1), allow_unsandboxed=True,
+                     scope=scopes.load(scopes.QUALIFICATION_SCOPE), rollout="staged")
+    port.tree = str(tmp_path / "out" / "tree")
+    o.run(str(src), str(tmp_path / "out"))
+    (req,) = port.reqs
+    assert [why for _, why in req.kept] == ["suppressed: verified by an external relay"]
+    assert req.kept[0][0].startswith(f"{kept['file']}:{kept['line']} ") and req.in_item
+    assert "verified by an external relay" in render_user("propose_patch", req)[0]
+
+
+def test_request_without_suppressions_keeps_nothing_out(tmp_path):
+    port, _ = _run(tmp_path, "staged")
+    assert port.reqs[0].in_item and port.reqs[0].kept == ()

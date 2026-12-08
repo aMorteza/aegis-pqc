@@ -598,7 +598,7 @@ class Orchestrator:
             req = PatchRequest(work_item=w.id, task=w.policy.task, policy=w.policy.id, files=files,
                                allowed_paths=w.allowed_paths, allowed_dependencies=ALLOWED_DEPS.get(w.language, ()),
                                feedback=feedback, examples=(CodeFile(ex_path, ex_src),),
-                               rollout=self._rollout_info(tree, w, it))
+                               rollout=self._rollout_info(tree, w, it), **_sites(guard, w))
             inferred, hold, held = call_or_hold_with_leaves(self.port.propose_patch, req)
             if hold:
                 it.inference.extend(held)  # agent-loop turns: kept in the run record (a HOLD makes no bundle)
@@ -913,6 +913,12 @@ def tree_sha3(root: str, files: set[str] | None = None) -> str:
         with open(p, "rb") as fh:
             h.update(rel.encode() + b"\0" + hashlib.sha3_256(fh.read()).digest())
     return h.hexdigest()
+
+
+def _sites(guard, w) -> dict:
+    """PatchRequest.in_item / .kept from the pre-patch findings held in the guard (eligibility.item_sites)."""
+    in_item, kept = elig.item_sites({"findings": list(guard[1].values())}, w)
+    return {"in_item": in_item, "kept": kept}
 
 
 def _item_changed(it) -> set[str]:

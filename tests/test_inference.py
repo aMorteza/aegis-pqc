@@ -268,3 +268,20 @@ def test_extended_scrub_keeps_type_names(line):
 def test_extended_scrub_still_redacts_bare_secrets(line, secret):
     out, n = scrub(line + "\n", extended=True)
     assert secret not in out and n == 1
+
+
+def test_patch_request_names_findings_kept_out_of_the_item():
+    from aegis.inference.port import render_user
+    req = preq(in_item=("auth/tokens.py:3 sign (ED25519)",),
+               kept=(("auth/tokens.py:9 relay_proof (ED25519)", "suppressed: verified by an external relay"),))
+    text, _ = render_user("propose_patch", req)
+    assert "Findings in this item" in text and "auth/tokens.py:3 sign (ED25519)" in text
+    assert "not a reason to decline" in text
+    head, _, block = text.partition("findings kept out of this item")
+    assert "verified by an external relay" in block and "verified by an external relay" not in head
+
+
+def test_patch_request_without_kept_findings_is_unchanged():
+    from aegis.inference.port import render_user
+    text, _ = render_user("propose_patch", preq(in_item=("auth/tokens.py:3 sign (ED25519)",)))
+    assert "Findings in this item" not in text and "kept out" not in text
