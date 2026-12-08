@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "suppressions": [
+    {
+      "id": "F1-93c9f73334352fc23a6d9f08bf3a83ca",
+      "reason": "Relay join proof: sign_challenge/verify_challenge sign with this room key, and the separately deployed relay server verifies that raw Ed25519 signature; migrating it needs a relay-side change first. Kept out by the operator after Aegis run agentloop-2026-12-07b ended HOLD - refusal on this path.",
+      "expires": "2027-06-30",
+      "author": "Aegis demo operator"
+    },
+    {
+      "id": "F1-c93c4665d34cb1dd9c1c4ccb41028f3d",
+      "reason": "Relay join proof: sign_challenge/verify_challenge sign with this room key, and the separately deployed relay server verifies that raw Ed25519 signature; migrating it needs a relay-side change first. Kept out by the operator after Aegis run agentloop-2026-12-07b ended HOLD - refusal on this path.",
+      "expires": "2027-06-30",
+      "author": "Aegis demo operator"
+    }
+  ]
+}

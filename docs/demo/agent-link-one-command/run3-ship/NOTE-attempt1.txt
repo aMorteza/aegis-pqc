@@ -1,0 +1,1 @@
+Run 3 attempt 1: HOLD - provider_error. claude CLI returned is_error, 'Credit balance is too low' (HTTP 400), on the first call. No model output; not a result.

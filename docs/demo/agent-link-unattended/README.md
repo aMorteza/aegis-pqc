@@ -79,6 +79,9 @@ there listed an unrelated log file name.
   when signers move to `AEGIS_PQC_SIGNATURE_MODE=sign-hybrid`, so the bundle records `protection_at_default: none`.
 - The relay challenge and the gov/door and direct-transport signers stay classical. The agent said so in its PR
   summary (`submission.json`, `pr_summary`).
+- Correction (2026-12-07): this bundle's eligible findings include the two relay-join findings (`RoomKeys`,
+  `derive_room`) even though the relay stayed classical, so its claim set is broader than its patch. The one-command
+  run in [`../agent-link-one-command/`](../agent-link-one-command/) keeps them out with a signed suppression.
 - The new ML-DSA-65 key pair is stored in `identity.json` next to the Ed25519 key (`key_material_changes`).
 
 ## Files
