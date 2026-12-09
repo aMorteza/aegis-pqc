@@ -27,6 +27,11 @@ import sys
 from . import __version__
 from .inference.port import BasePort, ModelDescriptor, PortError, RawCompletion
 
+
+def _cli_provider_choices():
+    from .cli import _provider_choices
+    return _provider_choices()
+
 log = logging.getLogger("aegis.mcp")
 STATE_FILE = "mcp-budgets.json"
 FLEET_LIST_CAP = 100  # entries per list in a fleet tool result; more sets "truncated"
@@ -693,7 +698,7 @@ def main(argv=None) -> int:
                          "Operator opt-in, never a tool argument")
     ap.add_argument("--manifest", default="aegis-fleet.toml", help="fleet manifest, relative to --workspace")
     ap.add_argument("--fleet-dir", default=".aegis-fleet", help="fleet ledger directory, relative to --workspace")
-    ap.add_argument("--provider", default=None, choices=["anthropic", "bedrock", "vertex", "foundry", "openai-compat"],
+    ap.add_argument("--provider", default=None, choices=_cli_provider_choices(),
                     help="model provider for --fleet-execute (default: the manifest's, else anthropic)")
     for f in ("model", "base-url", "region", "project"):
         ap.add_argument(f"--{f}", default=None, help=f"model {f} for --fleet-execute")

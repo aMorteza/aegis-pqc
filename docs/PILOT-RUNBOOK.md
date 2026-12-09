@@ -162,6 +162,8 @@ Every option below works the same for `aegis remediate` and `aegis qualify`. The
 | Google Vertex AI | `--provider vertex --project my-project --region us-east5` | Google Application Default Credentials (`gcloud auth application-default login` or a service account). `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` work in place of the flags. Needs `pip install 'anthropic[vertex]'`. |
 | Microsoft Foundry | `--provider foundry` | `ANTHROPIC_FOUNDRY_API_KEY`, plus `ANTHROPIC_FOUNDRY_RESOURCE` (resource name) or `ANTHROPIC_FOUNDRY_BASE_URL`. There are no Aegis flags for these. |
 | OpenAI-compatible (vLLM, Ollama, LM Studio, a gateway) | `--provider openai-compat --base-url https://llm.internal/v1 --model <name>` | `AEGIS_OPENAI_COMPAT_API_KEY` if the server needs a key. Both flags are required. |
+| Anthropic Messages protocol (a gateway, LiteLLM, a local server with `/v1/messages`) | `--provider anthropic-compat --base-url https://llm.internal --model <name>` | `AEGIS_ANTHROPIC_COMPAT_API_KEY` if the server needs a key; never `ANTHROPIC_API_KEY` or a stored login. Both flags are required. |
+| Named endpoint, hosted or local (`openai`, `gemini`, `openrouter`, `groq`, `mistral`, `deepseek`, `xai`, `together`, `ollama`, `lmstudio`, `vllm`, `llamacpp`) | `--provider <name> --model <name>` | That endpoint's own `*_API_KEY` variable (URLs and names in [INFERENCE.md](INFERENCE.md#choosing-a-model-provider)). `--api-key-env VAR` picks a different variable. |
 
 Other options you may need:
 

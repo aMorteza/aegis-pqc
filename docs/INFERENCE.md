@@ -79,7 +79,35 @@ SDK from its standard environment. Aegis ships no keys and stores none.
 | Amazon Bedrock | `--provider bedrock --region <region>` | AWS credential chain; `pip install 'anthropic[bedrock]'` |
 | Google Vertex AI | `--provider vertex --project <id> --region <region>` | Application Default Credentials; `pip install 'anthropic[vertex]'` |
 | Microsoft Foundry | `--provider foundry` | `ANTHROPIC_FOUNDRY_API_KEY` and `ANTHROPIC_FOUNDRY_RESOURCE` |
-| OpenAI-compatible (vLLM, Ollama, LM Studio, a gateway) | `--provider openai-compat --base-url <url> --model <name>` | `AEGIS_OPENAI_COMPAT_API_KEY` if needed. HTTPS only, except `http://localhost` / `127.0.0.1` |
+| Claude API through a gateway or proxy | `--provider anthropic --base-url <url>` | The normal Claude API credentials |
+| Any endpoint speaking the Anthropic Messages protocol (a gateway, LiteLLM, a local server with `/v1/messages`) | `--provider anthropic-compat --base-url <url> --model <name>` | `AEGIS_ANTHROPIC_COMPAT_API_KEY` if needed. Never `ANTHROPIC_API_KEY` or a stored login |
+| Any endpoint speaking the OpenAI Chat Completions protocol (vLLM, Ollama, LM Studio, llama.cpp, a gateway) | `--provider openai-compat --base-url <url> --model <name>` | `AEGIS_OPENAI_COMPAT_API_KEY` if needed |
+| A named endpoint, hosted or local (table below) | `--provider <name> --model <name>` | That endpoint's own variable |
+
+Every `--base-url` must be https, or plain http to localhost / 127.0.0.1 / ::1. `--api-key-env VAR` chooses which
+environment variable holds the key for a named endpoint, `openai-compat` or `anthropic-compat`. Keys are never passed
+as flags, and each endpoint reads its own variable, so a key meant for one endpoint is never sent to another.
+
+Named endpoints (OpenAI Chat Completions protocol; `--base-url` overrides the URL):
+
+| Name | Where | URL | Key variable |
+|---|---|---|---|
+| `openai` | hosted | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| `gemini` | hosted | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` |
+| `openrouter` | hosted | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+| `groq` | hosted | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
+| `mistral` | hosted | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |
+| `deepseek` | hosted | `https://api.deepseek.com/v1` | `DEEPSEEK_API_KEY` |
+| `xai` | hosted | `https://api.x.ai/v1` | `XAI_API_KEY` |
+| `together` | hosted | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` |
+| `ollama` | local | `http://localhost:11434/v1` | `OLLAMA_API_KEY` (optional) |
+| `lmstudio` | local | `http://localhost:1234/v1` | `LMSTUDIO_API_KEY` (optional) |
+| `vllm` | local | `http://localhost:8000/v1` | `VLLM_API_KEY` (optional) |
+| `llamacpp` | local | `http://localhost:8080/v1` | `LLAMACPP_API_KEY` (optional) |
+
+With `anthropic-compat`, Claude-only request fields (effort, server-side refusal fallbacks) are not sent, and the
+run record names the provider `anthropic-compatible`. A keyless local server receives the placeholder key
+`aegis-no-key`.
 
 The full table, with every environment variable and the network egress each one needs, is in
 [PILOT-RUNBOOK.md](PILOT-RUNBOOK.md#model-provider).
@@ -156,7 +184,7 @@ later; see [ATTESTATION-FORMAT.md](ATTESTATION-FORMAT.md)):
 | Field | Meaning |
 |---|---|
 | `work_item`, `op` | Which item and which call (`propose_patch`, `propose_tests`, `describe_change`) |
-| `provider` | `anthropic`, `bedrock`, `vertex`, `foundry`, `openai-compatible`, `answer-book`, `mcp-agent`, or `rule:<pattern>` for a template patch |
+| `provider` | `anthropic`, `bedrock`, `vertex`, `foundry`, `anthropic-compatible`, `openai-compatible`, `answer-book`, `mcp-agent`, or `rule:<pattern>` for a template patch |
 | `model_requested`, `model_answered` | The model asked for, and the one that actually answered (they differ after a fallback) |
 | `schema_id` | The output schema the reply was validated against |
 | `prompt_sha3`, `response_sha3` | SHA3-256 of the exact prompt and the raw reply. The text itself is not in the bundle |
@@ -284,8 +312,8 @@ With `--agent-loop` the model may read the repository (read-only tools) over sev
 submission (patch, tests or PR text). Aegis itself runs entirely on your machine (nothing is installed on a
 vendor or client server), and you choose the code, the model, the endpoint and which changes are kept. With a hosted
 provider (anthropic, bedrock, vertex, foundry, openai, gemini) the prompts, which carry repository excerpts scrubbed
-of detected secrets, go to that provider. With a model served on localhost (ollama's default endpoint, or
-openai-compat with a localhost `--base-url`) the prompts stay on your machine; a remote `--base-url`, or an Ollama
+of detected secrets, go to that provider. With a model served on localhost (the ollama, lmstudio, vllm or llamacpp
+defaults, or openai-compat / anthropic-compat with a localhost `--base-url`) the prompts stay on your machine; a remote `--base-url`, or an Ollama
 model that Ollama itself proxies to a cloud service, sends them to that host. Add `--tool-mode json` for models without native tool calling (typically small local models): tools are
 then called as JSON objects in plain text.
 
@@ -297,11 +325,14 @@ then called as JSON objects in plain text.
 | foundry | `--provider foundry` | `ANTHROPIC_FOUNDRY_API_KEY` |
 | openai | `--provider openai --model M` | `OPENAI_API_KEY` |
 | gemini | `--provider gemini --model M` | `GEMINI_API_KEY` |
-| ollama | `--provider ollama --model M` (`http://localhost:11434/v1`) | `OLLAMA_API_KEY` (optional) |
+| ollama, lmstudio, vllm, llamacpp | `--provider ollama --model M` (local, see the named endpoints above) | optional |
+| openrouter, groq, mistral, deepseek, xai, together | `--provider groq --model M` | that endpoint's variable |
 | openai-compat | `--provider openai-compat --base-url U --model M` | `AEGIS_OPENAI_COMPAT_API_KEY` |
+| anthropic-compat | `--provider anthropic-compat --base-url U --model M` | `AEGIS_ANTHROPIC_COMPAT_API_KEY` |
 
-The preset providers (openai, gemini, ollama) need `--model`; `--base-url` overrides the preset URL (https, or http
-on localhost / 127.0.0.1 / ::1, matched on the parsed hostname). Keys come only from environment variables, never from a flag.
+The named endpoints need `--model`; `--base-url` overrides their URL (https, or http on localhost / 127.0.0.1 / ::1,
+matched on the parsed hostname). Keys come only from environment variables, never from a flag; `--api-key-env`
+chooses the variable.
 
 - **Budgets.** `--max-turns` (default 8), `--max-tool-calls` (default 8) and an optional `--token-ceiling`. Tool
   results are capped at 64 KiB. A spent budget is a HOLD.

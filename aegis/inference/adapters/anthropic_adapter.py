@@ -13,14 +13,28 @@ standard environment / cloud credentials). Aegis ships none.
   (`fallbacks: "default"`); the model that actually answered is recorded.
   Pass fallbacks=False to disable. Bedrock/Vertex/Foundry do not offer
   server-side fallbacks, so a refusal there is a HOLD.
+- `base_url` points the Claude API client at a gateway or proxy in front of it
+  (the normal Anthropic credentials are used).
+- platform "anthropic-compat" talks to any other endpoint, hosted or local, that
+  speaks the Anthropic Messages protocol. Its key comes only from its own
+  environment variable (AEGIS_ANTHROPIC_COMPAT_API_KEY by default), never from
+  ANTHROPIC_API_KEY or a stored login, so a third-party endpoint never receives
+  Anthropic credentials. Claude-only request fields (effort, server-side
+  fallbacks) are not sent there.
 """
 from __future__ import annotations
 
+import os
+
 from ..port import AgentTurn, BasePort, ModelDescriptor, RawCompletion, ToolCall, ToolSpec
+from .openai_compat import _endpoint_ok
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 PLATFORMS = ("anthropic", "bedrock", "vertex", "foundry")
+COMPAT = "anthropic-compat"
+COMPAT_KEY_ENV = "AEGIS_ANTHROPIC_COMPAT_API_KEY"
+NO_KEY = "aegis-no-key"  # sent to a keyless compat endpoint (most local servers) so the SDK has a credential to use
 
 
 def make_client(platform: str, **kw):
@@ -40,23 +54,48 @@ class AnthropicPort(BasePort):
     supports_tools = True
 
     def __init__(self, platform: str = "anthropic", model: str | None = None, client=None,
-                 fallbacks: bool = True, max_tokens: int = 16000, **client_kw):
-        if platform not in PLATFORMS:
+                 fallbacks: bool = True, max_tokens: int = 16000, base_url: str | None = None,
+                 api_key_env: str = COMPAT_KEY_ENV, **client_kw):
+        if platform not in PLATFORMS + (COMPAT,):
             raise ValueError(f"unknown platform {platform!r}")
+        self.compat = platform == COMPAT
+        if base_url is not None:
+            if platform not in ("anthropic", COMPAT):
+                raise ValueError(f"base_url applies to anthropic and {COMPAT} only, not {platform}")
+            if not _endpoint_ok(base_url):
+                raise ValueError("base_url must be https, or http on localhost")
+        if self.compat and not (base_url and model):
+            raise ValueError(f"{COMPAT} needs base_url and model")
         self.platform = platform
         default = ("anthropic." + DEFAULT_MODEL) if platform == "bedrock" else DEFAULT_MODEL
         self.model = model or default
-        self.client = client or make_client(platform, **client_kw)
+        self.base_url = base_url.rstrip("/") if base_url else None
+        if client is None:
+            if self.compat:
+                # An explicit api_key stops the SDK consulting ANTHROPIC_* variables and stored profiles.
+                client = make_client("anthropic", base_url=self.base_url,
+                                     api_key=os.environ.get(api_key_env) or NO_KEY, **client_kw)
+            else:
+                if self.base_url:
+                    client_kw["base_url"] = self.base_url
+                client = make_client(platform, **client_kw)
+        self.client = client
         self.fallbacks = fallbacks and platform == "anthropic"
         self.max_tokens = max_tokens
 
+    def _output_config(self, effort, fmt=None) -> dict | None:
+        cfg = {} if self.compat else {"effort": effort}
+        if fmt is not None:
+            cfg["format"] = fmt
+        return cfg or None
+
     def endpoint_host(self):
         # The SDK client knows its endpoint (api.anthropic.com, the Bedrock/Vertex/Foundry regional host, or a proxy).
-        return getattr(self.client, "base_url", None)
+        return self.base_url or getattr(self.client, "base_url", None)
 
     def describe(self) -> ModelDescriptor:
-        return ModelDescriptor(provider=self.platform, model_requested=self.model,
-                               adapter_version=f"anthropic-{self.ADAPTER_VERSION}")
+        return ModelDescriptor(provider="anthropic-compatible" if self.compat else self.platform,
+                               model_requested=self.model, adapter_version=f"anthropic-{self.ADAPTER_VERSION}")
 
     def _complete(self, op, system, user, schema_id, schema, effort) -> RawCompletion:
         kwargs = {
@@ -64,7 +103,7 @@ class AnthropicPort(BasePort):
             "max_tokens": self.max_tokens,
             "system": system,
             "messages": [{"role": "user", "content": user}],
-            "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+            "output_config": self._output_config(effort, {"type": "json_schema", "schema": schema}),
         }
         if self.fallbacks:
             resp = self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **kwargs)
@@ -96,8 +135,10 @@ class AnthropicPort(BasePort):
             "max_tokens": self.max_tokens,
             "system": system,
             "messages": _to_anthropic_messages(messages),
-            "output_config": {"effort": effort},
         }
+        cfg = self._output_config(effort)
+        if cfg:
+            kwargs["output_config"] = cfg
         if tools is not None:
             kwargs["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.parameters}
                                for t in tools]
