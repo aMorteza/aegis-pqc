@@ -11,8 +11,10 @@ _DURATION = re.compile(r"([0-9]+)([smhd])")
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _ROLES = {"signer", "verifier"}
 _EXTERNAL = ("none", "unknown", "known")
+from ..inference.adapters.openai_compat import PROVIDER_PRESETS
+
 # mirrors the `aegis remediate` provider options (aegis/cli.py _provider_args)
-_PROVIDERS = ("anthropic", "bedrock", "vertex", "foundry", "openai-compat")
+_PROVIDERS = ("anthropic", "bedrock", "vertex", "foundry", "anthropic-compat", "openai-compat", *PROVIDER_PRESETS)
 _DEFAULT_KEYS = {"provider", "model", "region", "project", "base_url", "max_repos_per_run"}
 _TOP_KEYS = {"version", "fleet", "defaults", "service", "trust", "ledger"}
 _SERVICE_KEYS = {"id", "repo", "path", "language", "roles", "signer_ed25519_public_keys",
