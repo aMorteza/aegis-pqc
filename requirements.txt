@@ -4,7 +4,7 @@ cryptography==50.0.2
 jsonschema==4.26.0
 pytest==9.2.0
 # Scanner tree-sitter pass (aegis/ts_detect.py) and Go/Rust mutants. Grammar ABI must match the runtime.
-tree-sitter==0.25.2
+tree-sitter==0.27.0
 tree-sitter-go==0.25.0
 tree-sitter-rust==0.24.0
 tree-sitter-typescript==0.23.2
