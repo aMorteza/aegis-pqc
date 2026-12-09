@@ -135,3 +135,9 @@ def test_detail_words_never_upgrade_a_stop_to_a_retry():
 def test_non_holds_have_no_next_step():
     assert hold_action("SHIP") == {"action": STOP, "next_step": ""}
     assert hold_action("NOT REQUESTED")["next_step"] == ""
+
+
+def test_free_text_gets_the_same_action_as_its_kind():
+    e = explain_hold("wire contract: billing/receipts.py: 1 side-channel hybrid site(s)")
+    assert e["kind"] == "patch" and e["action"] == RETRY
+    assert hold_action("") == {"action": STOP, "next_step": ""}

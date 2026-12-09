@@ -87,10 +87,10 @@ _STOP_NEXT = "Stop work on this item; the escalation record names the HOLD for a
 
 
 def hold_action(verdict: str) -> dict:
-    """{"action": retry|change|stop, "next_step": str} for a HOLD verdict, matched like explain_hold. SHIP and
-    NOT REQUESTED are not HOLDs and return stop with no next step."""
+    """{"action": retry|change|stop, "next_step": str} for a HOLD verdict, matched exactly like explain_hold (so free
+    text gets the same reason, kind and action). SHIP, NOT REQUESTED and empty text are not HOLDs: stop, no step."""
     v = (verdict or "").strip().lower()
-    if not v.startswith("hold"):
+    if not v or v.startswith(("ship", "not requested")):
         return {"action": STOP, "next_step": ""}
     head = v[len("hold - "):] if v.startswith("hold - ") else v
     for match in (head.startswith, v.__contains__):
