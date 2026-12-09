@@ -443,6 +443,52 @@ def _from_poetry_lock(root: str) -> list[str]:
     return lines
 
 
+_PY_CLAUSE = re.compile(r"^\s*(~=|===|==|!=|<=|>=|<|>)\s*([0-9]+(?:\.[0-9]+)*)(\.\*)?\s*$")
+
+
+def requires_python(root: str) -> str | None:
+    """The interpreter range the project declares: uv.lock's requires-python, else pyproject's
+    [project].requires-python. None when neither says."""
+    for read in (lambda: tomllib.loads(_read(root, "uv.lock").decode()) if os.path.isfile(os.path.join(root, "uv.lock"))
+                 else None,
+                 lambda: (_load_pyproject(root) or {}).get("project")):
+        try:
+            data = read()
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError, ManifestError):
+            continue
+        spec = (data or {}).get("requires-python")
+        if isinstance(spec, str) and spec.strip():
+            return spec.strip()[:100]
+    return None
+
+
+def python_satisfies(spec: str, version: str) -> bool | None:
+    """Whether interpreter version ("3.12.7") is inside spec (">=3.13", ">=3.10,<4", "~=3.11", "==3.12.*").
+    None when either cannot be read: the caller then lets pip decide, never HOLDs on a guess."""
+    def tup(v):
+        return tuple(int(x) for x in v.split("."))
+    try:
+        have = tup(version.strip())
+    except ValueError:
+        return None
+    for clause in spec.split(","):
+        m = _PY_CLAUSE.match(clause)
+        if not m:
+            return None
+        op, want, star = m.group(1), tup(m.group(2)), bool(m.group(3))
+        if star and op not in ("==", "!="):
+            return None
+        n = max(len(want), len(have))
+        a, b = have + (0,) * (n - len(have)), want + (0,) * (n - len(want))  # PEP 440 zero padding
+        prefix = have[:len(want)] + (0,) * max(0, len(want) - len(have)) == want
+        ok = {"==": prefix if star else a == b, "===": a == b, "!=": not prefix if star else a != b,
+              ">=": a >= b, ">": a > b, "<=": a <= b, "<": a < b,
+              "~=": len(want) >= 2 and a >= b and have[:len(want) - 1] == want[:-1]}[op]
+        if not ok:
+            return False
+    return True
+
+
 def plan_dependencies(root: str) -> DepPlan | None:
     """Read the manifests at the repository root. None when the repository declares no dependencies."""
     sources: list[str] = []

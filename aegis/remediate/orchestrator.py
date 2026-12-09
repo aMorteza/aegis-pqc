@@ -275,6 +275,22 @@ class Orchestrator:
             raise PermissionError("test run was not isolated; pass allow_unsandboxed=True to accept")
         return test_outcome.with_junit(r, xml) if junit else r
 
+    def _check_python(self, repo: str) -> None:
+        """A project whose declared Python range excludes the sandbox interpreter can never pass its own tests here:
+        say so, instead of letting pip fail later on hashes or a source build. Unknown either way: pip decides."""
+        spec = depres.requires_python(repo)
+        if not spec:
+            return
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                r = self.sandbox.run(d, ["python", "-c", "import platform; print(platform.python_version())"])
+            version = r.stdout.strip().splitlines()[-1] if r.passed and r.stdout.strip() else ""
+        except Exception:  # the probe is advisory: a sandbox that cannot answer leaves the decision to pip
+            return
+        if version and depres.python_satisfies(spec, version) is False:
+            raise depres.ManifestError(f"the project requires Python {spec} and the sandbox has Python {version}; "
+                                       "use a sandbox image whose Python matches (AEGIS_SANDBOX_IMAGE)")
+
     def _resolve_deps(self, repo: str) -> tuple[dict, str | None]:
         """Phase (a). Reads manifests from the ORIGINAL repository (never a patched tree, and before the copy
         dereferences symlinks). Returns (run-record entry, HOLD reason or None). Sets self.deps on success."""
@@ -284,6 +300,7 @@ class Orchestrator:
             plan = depres.plan_dependencies(repo)
             if plan is None:
                 return {"status": "none", "note": "no dependency manifest at the repository root"}, None
+            self._check_python(repo)
             if self.require_locked and plan.mode != "locked-hashes":
                 raise depres.ManifestError(f"dependencies are {plan.mode}, and this run requires hash-locked "
                                            "dependencies (uv.lock, poetry.lock or requirements with --hash)")

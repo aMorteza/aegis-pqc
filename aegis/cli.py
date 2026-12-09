@@ -123,13 +123,16 @@ def _dashboard_cmd(args):
 def _sandbox_cmd(args):
     from . import sandbox_image as si
     if args[0:1]==["build"]:
-        tag=args[args.index("--tag")+1] if "--tag" in args else si.LOCAL_TAG
-        rc=si.build(tag)
+        py=args[args.index("--python")+1] if "--python" in args and args.index("--python")+1<len(args) else None
+        if py is not None and py not in si.PYTHON_BASES:
+            print(f"--python: no pinned base for {py}; known: {', '.join(sorted(si.PYTHON_BASES))}"); return 2
+        tag=args[args.index("--tag")+1] if "--tag" in args else si.local_tag(py)
+        rc=si.build(tag, py)
         if rc==0: print(f"built {tag}. Use it with: --image {tag}  (or export AEGIS_SANDBOX_IMAGE={tag})")
         return rc
     if args[0:1]==["show"]:
         print(si.default_image()); return 0
-    print("usage: aegis sandbox build [--tag TAG] | aegis sandbox show"); return 2
+    print("usage: aegis sandbox build [--tag TAG] [--python 3.13] | aegis sandbox show"); return 2
 
 
 def _export_dsse_cmd(args):
