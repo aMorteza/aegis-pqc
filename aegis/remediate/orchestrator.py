@@ -29,7 +29,7 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 
-from .. import attest
+from .. import attest, escalation, runrecord
 from . import test_outcome
 from .. import deps as depres
 from .. import rollout_helper
@@ -209,6 +209,10 @@ class Orchestrator:
         self.egress_hosts = tuple(egress_hosts)
         self.rule_first = rule_first
         self.deps: depres.ResolvedDeps | None = None
+        # Opt-in forge escalation (off unless an operator sets both): a ForgeClient and its OWNER/REPO.
+        self.escalation_forge = None
+        self.escalation_repo: str | None = None
+        self.last_escalation: dict | None = None
 
     def _strategy(self, w: WorkItem) -> str:
         """"staged" or "cutover" for one work item: only Python Ed25519 signature items can be staged."""
@@ -304,6 +308,7 @@ class Orchestrator:
             shutil.rmtree(tree)
         # Agent loop only (a port with bind_tree): the repo's symlinks, refused and hidden by its explorer.
         self._denied = _repo_symlinks(repo) if getattr(self.port, "bind_tree", None) is not None else frozenset()
+        recorder = self._record_transcript()
         shutil.copytree(repo, tree, ignore=_copy_ignore(repo))
         # The repository's own files, listed before any test runs: subject tree hashes cover only these plus what
         # SHIPped items changed, never files the test suite writes while Aegis runs it (logs, transcripts).
@@ -367,9 +372,26 @@ class Orchestrator:
         record["items"] = [_item_record(i) for i in items]
         if any(i.rollout and i.rollout.get("strategy") == "staged" and i.verdict == "SHIP" for i in items):
             print(rollout_record.NOTICE)
+        record["agent_transcript"] = _save_transcript(recorder, out_dir)
+        # Signed under its own domain (AEGIS-RUN-v1): HOLDs are now evidenced, not just SHIPs.
+        record = runrecord.sign(record)
         with open(os.path.join(out_dir, "remediation-run.json"), "w") as f:
             json.dump(record, f, indent=2)
+        self.last_escalation = escalation.escalate(out_dir, record, self.repo_ref, self.escalation_forge,
+                                                   self.escalation_repo)
         return record
+
+    def _record_transcript(self):
+        """Wrap the agent loop's adapter so this run's turns are saved for replay; None when no agent loop runs
+        here (single-shot ports, or an external agent driving `aegis mcp`)."""
+        from ..inference.adapters.recorded_agent import TranscriptRecorder
+        inner = getattr(self.port, "adapter", None)
+        if getattr(self.port, "bind_tree", None) is None or not hasattr(inner, "converse"):
+            return None
+        if isinstance(inner, TranscriptRecorder):  # left over from an earlier run on this orchestrator
+            inner = inner._inner
+        self.port.adapter = TranscriptRecorder(inner)
+        return self.port.adapter
 
     def _run_item(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], inv: dict):
         """Run one item against the shared tree. On any HOLD the tree is restored to the pristine copy taken before
@@ -824,6 +846,21 @@ class Orchestrator:
                       "needs human review" if n else
                       f"HOLD - budget: {self.budgets.test_attempts} test attempts failed")
         return None
+
+
+def _save_transcript(recorder, out_dir: str) -> dict:
+    """Write agent-transcript.json (the replay format) and return what the signed run record says about it. The
+    transcript holds repository source, so it stays in the output directory: only its hash is signed."""
+    if recorder is None:
+        return {"status": "none", "note": "no agent loop ran in this process (single-shot or external agent)"}
+    data = json.dumps(recorder.document(), indent=2).encode()
+    try:
+        with open(os.path.join(out_dir, "agent-transcript.json"), "wb") as f:
+            f.write(data)
+    except OSError as e:
+        return {"status": "not saved", "error": type(e).__name__}
+    return {"status": "saved", "file": "agent-transcript.json", "sha3_256": hashlib.sha3_256(data).hexdigest(),
+            "turns": len(recorder.turns)}
 
 
 def _item_record(it: ItemRun) -> dict:

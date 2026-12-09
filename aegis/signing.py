@@ -28,15 +28,19 @@ def load_keypair():
     return keystore.unb64(d["public_key"]), keystore.unb64(d["secret_key"])
 
 
-def sign_message(message: bytes):
+BUNDLE_LABEL = "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))"
+
+
+def sign_message(message: bytes, label: str = BUNDLE_LABEL):
+    """label: the signed_message description carried in the signature (says which domain was signed)."""
     if os.environ.get("AEGIS_SIGNER") == "kms":
         from .kms_signer import KMSSigner
-        return KMSSigner().sign_message(message)
+        return KMSSigner().sign_message(message, label)
     pk, sk = load_keypair()
     return {"algorithm": "ML-DSA-65 (FIPS 204)", "status": "SIGNED", "backend": "local-key-file",
             "key_id": fingerprint(pk), "public_key_b64": keystore.b64(pk),
             "signature_b64": keystore.b64(_ml().sign(sk, message)),
-            "signed_message": "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))"}
+            "signed_message": label}
 
 
 def signer_ready() -> str | None:

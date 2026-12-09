@@ -4,6 +4,7 @@ recorded migration progress. Structure follows the PQC Topology model:
 risk is split sunk vs remediable per axis, and the transition order is
 ranked by window logic, not by finding count."""
 import os, json, datetime, html as H
+from .planner import risk_rank
 from .standards import coverage_line
 def _progress(root, steps):
     """Progress from recorded migrations: <root>/.aegis/progress.json
@@ -55,7 +56,7 @@ def build_dashboard(inventory, plan_steps, cbom, root, name, fleet_status=None):
     inv=inventory; done=_progress(root, plan_steps)
     total_steps=len(plan_steps); done_steps=sum(1 for s in plan_steps if s["algorithm"] in done)
     pct=int(100*done_steps/total_steps) if total_steps else 0
-    ranked=sorted(plan_steps, key=lambda s:(_rank(s)[0], -s["sites"]))
+    ranked=sorted(plan_steps, key=lambda s:(risk_rank(s.get("risk_axes",[])), -s["sites"]))
     def card(label, val, sub=""):
         return f'<div class="card"><div class="num">{val}</div><div class="lab">{label}</div><div class="sub">{sub}</div></div>'
     rows=""

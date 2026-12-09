@@ -312,6 +312,9 @@ def test_mcp_staged_patch_bypassing_the_helper_holds(ws):
     args = _reference(_item(tools)); args["path"] = "svc"
     res = call(tools, "aegis_qualify_patch", args)
     assert res["verdict"] != "SHIP" and "rollout shape:" in res["verdict"], res
+    assert res["escalation"]["hold_kind"] == call(tools, "aegis_explain_hold", {"verdict": res["verdict"]})["kind"]
+    assert res["escalation"]["file"].endswith("escalations.jsonl") and len(res["escalation"]["run_record_sha3"]) == 64
+    assert res["run_record_signature"] in ("SIGNED",) or res["run_record_signature"].startswith("UNSIGNED - ")
 
 
 # ------------------------------------------------------------------ fleet tools (Task 10)
@@ -515,6 +518,7 @@ def test_missing_signer_holds_before_the_gate_without_using_an_attempt(ws, monke
     assert r["verdict"].startswith("HOLD - signer unavailable") and "keygen" in r["verdict"]
     assert r["attempt"] is None and Budget(4).used(str(ws / "svc"), wi) == 0
     assert call(tools, "aegis_explain_hold", {"verdict": r["verdict"]})["kind"] == "signing"
+    assert r["escalation"]["hold_kind"] == "signing"
 
 
 def test_signer_ready_names_the_fix(aegis_home, monkeypatch, tmp_path):

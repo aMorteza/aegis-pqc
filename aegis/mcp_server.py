@@ -25,6 +25,8 @@ import os
 import sys
 
 from . import __version__
+from .holds import HOLD_KINDS  # noqa: F401  (re-exported for existing importers)
+from .holds import explain_hold as _explain_hold
 from .inference.port import BasePort, ModelDescriptor, PortError, RawCompletion
 
 
@@ -38,6 +40,12 @@ FLEET_LIST_CAP = 100  # entries per list in a fleet tool result; more sets "trun
 
 
 # ------------------------------------------------------------------ workspace guard
+
+def _escalation(verdict: str) -> dict:
+    e = _explain_hold(verdict)
+    return {"hold_kind": e["kind"], "explanation": e["explanation"]}
+
+
 class WorkspaceError(ValueError):
     pass
 
@@ -294,11 +302,12 @@ class AegisTools:
         w = self._work_item(repo, work_item)
         pre = self._preflight(repo, w)
         if pre:
-            return {"work_item": w.id, "verdict": pre, "attempt": None, "detail": "no attempt was used"}
+            return {"work_item": w.id, "verdict": pre, "attempt": None, "detail": "no attempt was used",
+                    "escalation": _escalation(pre)}  # no run, so no run record or escalations file
         if self.budget.used(repo, w.id) >= self.budget.max:
             return {"work_item": w.id, "verdict": "HOLD - budget",
                     "detail": f"{self.budget.max} attempts used for this work item; an operator can reset budgets "
-                              "with `aegis mcp --reset-budgets`"}
+                              "with `aegis mcp --reset-budgets`", "escalation": _escalation("HOLD - budget")}
         attempt = self.budget.consume(repo, w.id)
         files = [{"path": str(f.get("path", "")), "content": str(f.get("content", ""))}
                  for f in (test_files or []) if isinstance(f, dict)]
@@ -326,7 +335,13 @@ class AegisTools:
             attempt -= 1
         res = {"work_item": w.id, "verdict": verdict, "shipped": verdict == "SHIP", "attempt": attempt,
                "attempts_max": self.budget.max, "run_record": self.ws.rel(os.path.join(out, "remediation-run.json")),
-               "states": states}
+               "states": states,
+               "run_record_signature": ((rec.get("signature") or {}).get("status") or "UNSIGNED")}
+        esc = next((e for e in (o.last_escalation or {}).get("entries", []) if e["work_item"] == w.id), None)
+        if esc:
+            res["escalation"] = {"hold_kind": esc["hold_kind"], "explanation": esc["explanation"],
+                                 "run_record_sha3": esc["run_record_sha3"],
+                                 "file": self.ws.rel(os.path.join(out, "escalations.jsonl"))}
         fb = port.feedback.get("propose_patch") or port.feedback.get("propose_tests")
         if fb:
             res["feedback"] = fb[:6000]
@@ -382,30 +397,7 @@ class AegisTools:
                         "(attached to each release)."}
 
     def explain_hold(self, verdict: str) -> dict:
-        v = (verdict or "").lower()
-        table = [
-            ("not eligible", "precondition", "The work item fails a policy precondition (no anchor finding, low "
-             "confidence, unsupported construct). Not fixable by a patch: inventory only."),
-            ("out of pilot scope", "scope", "The policy, language or path is outside the pilot scope. An operator must "
-             "decide; the MCP server never overrides scope."),
-            ("existing tests fail", "baseline", "The repository's own tests fail (or there are none) before any change. "
-             "Fix the test suite first."),
-            ("awaiting_answer", "retry", "The patch or tests failed a check; the feedback says which. Revise and "
-             "resubmit."),
-            ("budget", "budget", "All attempts for this work item are used. An operator can reset with "
-             "`aegis mcp --reset-budgets`."),
-            ("mutation", "gate", "A patch-derived mutant survived: the tests do not detect that change. Strengthen the "
-             "tests (tamper and classical-only rejection) or the patch."),
-            ("dependency", "dependencies", "A dependency could not be resolved or is not allowlisted."),
-            ("signer unavailable", "signing", "No usable bundle signer in the MCP server's environment; nothing "
-             "ran and no attempt was used. The reason names the fix (key, pqcrypto, KMS); an operator must apply it."),
-            ("unsigned", "signing", "The bundle could not be signed; the reason names the fix (key, pqcrypto, KMS)."),
-            ("refusal", "refusal", "The submission declined the migration; the work item needs a human decision."),
-        ]
-        for needle, kind, text in table:
-            if needle in v:
-                return {"kind": kind, "explanation": text}
-        return {"kind": "other", "explanation": "See docs/PILOT-RUNBOOK.md for HOLD reasons."}
+        return _explain_hold(verdict)
 
     def _preflight(self, repo: str, w) -> str | None:
         """HOLD reasons that need no attempt: no usable bundle signer, ineligible item, or a dirty git working tree.

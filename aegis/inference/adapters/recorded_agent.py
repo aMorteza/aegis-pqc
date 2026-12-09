@@ -107,3 +107,40 @@ class RecordedAgentAdapter(BasePort):
         return AgentTurn(text=t.get("text", ""), tool_calls=calls,
                          stop=t.get("stop") or ("tool_use" if calls else "complete"),
                          usage=dict(t.get("usage", {})), model_answered=self.model)
+
+
+class TranscriptRecorder:
+    """Wraps a live agent adapter and records each turn in the replay format above, so a live run can be replayed
+    with `--agent-transcript`. Before each turn it fills in the previous turn's expect_result_sha3 values from the
+    tool results the loop appended (the same check replay makes). Everything else is delegated unchanged."""
+
+    def __init__(self, adapter):
+        self._inner = adapter
+        self.turns: list[dict] = []
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def _hash_previous(self, messages: list) -> None:
+        if not self.turns:
+            return
+        results = _tool_results(messages)
+        if not results and not any(m.get("role") == "assistant" for m in messages):
+            return  # a fresh conversation: the previous turn's results were never sent back
+        for j, c in enumerate(self.turns[-1].get("tool_calls", [])):
+            if j < len(results) and results[j][0] == c["name"]:
+                c["expect_result_sha3"] = _sha3(results[j][1].encode())
+
+    def converse(self, system, messages, tools, effort) -> AgentTurn:
+        self._hash_previous(messages)
+        turn = self._inner.converse(system, messages, tools, effort)
+        self.turns.append({"text": turn.text, "stop": turn.stop,
+                           "usage": {k: v for k, v in (turn.usage or {}).items()
+                                     if isinstance(v, int) and not isinstance(v, bool)},
+                           "tool_calls": [{"name": c.name, "arguments": dict(c.arguments)}
+                                          for c in turn.tool_calls]})
+        return turn
+
+    def document(self) -> dict:
+        model = getattr(self._inner.describe(), "model_requested", "") or "recorded-agent-model"
+        return {"model": model, "turns": self.turns}

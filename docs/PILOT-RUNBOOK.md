@@ -241,6 +241,18 @@ or `HOLD - <reason>`. The exit status is 0 only if every item shipped.
 
 - `remediation/remediation-run.json` is the full run record: every finding ID, the scope, and for each item its state
   transitions, attempts, token usage, mutants, gate result, the PR title and body, and the verdict.
+  It is signed with the bundle key under its own domain (`AEGIS-RUN-v1`), so a HOLD is evidenced as well as a SHIP.
+  Check it with `python -m aegis verify-run remediation/remediation-run.json --trust <fingerprint>`. Without a usable
+  key it is written `UNSIGNED - <reason>`; verdicts are unchanged either way.
+- `remediation/escalations.jsonl` gets one line per HOLD item: the verdict, its kind and what to do (the same
+  classification as `aegis_explain_hold`), and the SHA3-256 of the run record it came from. With
+  `--escalate-issues OWNER/REPO` (opt-in, off by default) Aegis also opens one GitHub issue per work item and HOLD kind
+  through `gh`, and never opens a second one while the first is open. A forge error is reported, never fatal.
+- `remediation/agent-transcript.json` (agent-loop runs only) is every model turn in the replay format. Re-run the same
+  repository with `--agent-transcript remediation/agent-transcript.json --out replay` (a different `--out`, so the
+  evidence being replayed is not overwritten) to replay it with no model calls, then compare each item's verdict and
+  the bundles' `subject.head.tree_sha3`. Any difference in a tool result HOLDs with `replay_divergence`. It contains repository source: keep it with
+  the run, not in the PR. The run record signs its SHA3-256.
 - `remediation/tree/` is a patched copy of the repository, including `.aegis/attestations/<work_item>.json` for each
   SHIP. The original repository is never modified.
 
