@@ -15,7 +15,7 @@ to check it is here.
 | Baseline | airlock's own suite, 106 tests, all passing before the change; 156 after (50 new) |
 | Gate wall time | 42 s (airlock's suite runs in about 2 s) |
 | Agent | `claude-opus-5-5`, a Claude Code subagent with a fresh context: 194,686 tokens, 60 tool calls, 15.9 min (`agent-usage.json`) |
-| Aegis | `a927b3b06e86a551b22b888c5bbcdc9a32585096` (the head of PR #68, signed run records). Aegis itself made no model calls (provider `mcp-agent`) |
+| Aegis | `a927b3b06e86a551b22b888c5bbcdc9a32585096` (PR #68, signed run records; merged to `main`). Aegis itself made no model calls (provider `mcp-agent`) |
 | Signer (ML-DSA-65) | `2215a5b9ac7d82f43668b2b25aba7f0d34bdb62072e16bf87225f6d622a0338b` |
 | Sandbox image | `sha256:77cf1862f353056ab76ca751c194b06350fc1a022b3a470e8b741941815a5678`: Aegis's sandbox Dockerfile on a pinned Python 3.13 base (`sandbox-python3.13.Dockerfile`), network-isolated |
 | Base tree_sha3 | `878a22e0785bcbeb0e3da11c44d49267f4c35a0c5c27fa98db0af27811ff66dc` (a clean checkout) |
@@ -60,12 +60,12 @@ airlock declares `requires-python = ">=3.13"`, and Aegis's default sandbox runs 
 - At Aegis `a927b3b0`: `HOLD - dependency resolution failed: ERROR: THESE PACKAGES DO NOT MATCH THE HASHES…`. The
   lock has no Python 3.12 wheels for its compiled dependencies (pydantic-core, jiter, rpds-py, cffi). pip fell back to
   source archives, which the lock's wheel hashes do not cover. The HOLD was correct, but its reason was misleading.
-- With the fix in PR "HOLD action policy" (Aegis now compares `requires-python` with the sandbox interpreter before pip
+- With the fix in [#75](https://github.com/exocognosis/aegis-pqc/pull/75) (Aegis now compares `requires-python` with the sandbox interpreter before pip
   runs): `HOLD - dependency manifest not resolvable: the project requires Python >=3.13 and the sandbox has Python
   3.12.16; use a sandbox image whose Python matches (AEGIS_SANDBOX_IMAGE)`. Kind `dependencies`, action `stop`.
   The signed run record and escalation from that check are in `hold-on-python-3.12/`.
 
-The operator then built the same sandbox on Python 3.13 (`aegis sandbox build --python 3.13`, from that PR; the
+The operator then built the same sandbox on Python 3.13 (`aegis sandbox build --python 3.13`, from #75; the
 Dockerfile is `sandbox-python3.13.Dockerfile`, identical to the default except the digest-pinned base). On it, the
 lock resolved with its hashes and all 106 baseline tests passed. Only then was the agent started.
 
