@@ -1,0 +1,2 @@
+- `--provider anthropic --base-url URL` now points the Claude client at a gateway instead of ignoring the URL.
+- `--base-url` given to a provider it does not apply to is now an error.

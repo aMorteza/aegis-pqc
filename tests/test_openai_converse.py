@@ -100,11 +100,12 @@ def test_usage_normalized_ints_only():
 
 
 def test_presets(monkeypatch):
-    assert PROVIDER_PRESETS == {
+    original = {
         "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY"},
         "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
                    "api_key_env": "GEMINI_API_KEY"},
         "ollama": {"base_url": "http://localhost:11434/v1", "api_key_env": "OLLAMA_API_KEY"}}
+    assert {k: PROVIDER_PRESETS[k] for k in original} == original  # later presets: tests/test_model_endpoints.py
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     p = OpenAICompatPort(model="m", **PROVIDER_PRESETS["gemini"])
     assert p.api_key == "k"
