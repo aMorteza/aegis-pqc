@@ -30,7 +30,8 @@ def entries(record: dict, repo: str) -> list[dict]:
             continue
         e = explain_hold(verdict)
         out.append({"kind": "aegis-escalation", "repo": repo, "work_item": it.get("id"), "verdict": verdict,
-                    "hold_kind": e["kind"], "explanation": e["explanation"], "run_record_sha3": sha,
+                    "hold_kind": e["kind"], "explanation": e["explanation"], "action": e["action"],
+                    "next_step": e["next_step"], "run_record_sha3": sha,
                     "run_finished_utc": record.get("finished_utc"),
                     "dedupe_key": dedupe_key(repo, str(it.get("id")), e["kind"])})
     return out
@@ -56,7 +57,8 @@ def write(out_dir: str, items: list[dict]) -> str | None:
 def _issue(e: dict) -> tuple[str, str]:
     title = f"Aegis HOLD: {e['work_item']} ({e['hold_kind']}) [{e['dedupe_key']}]"
     body = (f"Aegis-PQC held work item `{e['work_item']}`.\n\n"
-            f"**Verdict:** {e['verdict'][:500]}\n\n**Kind:** {e['hold_kind']}\n\n**What to do:** {e['explanation']}\n\n"
+            f"**Verdict:** {e['verdict'][:500]}\n\n**Kind:** {e['hold_kind']} (agent action: {e['action']})\n\n"
+            f"**What to do:** {e['explanation']}\n\n"
             f"Run record SHA3-256: `{e['run_record_sha3']}`\n\n"
             "This issue is opened once per work item and HOLD kind; later runs with the same HOLD do not open another.")
     return title, body

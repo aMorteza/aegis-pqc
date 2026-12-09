@@ -60,5 +60,42 @@ def explain_hold(verdict: str) -> dict:
     for match in (head.startswith, v.__contains__):
         for needle, kind, text in HOLD_KINDS:
             if match(needle):
-                return {"kind": kind, "explanation": text}
-    return {"kind": "other", "explanation": "See docs/PILOT-RUNBOOK.md for HOLD reasons."}
+                return {"kind": kind, "explanation": text, **hold_action(verdict)}
+    return {"kind": "other", "explanation": "See docs/PILOT-RUNBOOK.md for HOLD reasons.", **hold_action(verdict)}
+
+
+# ------------------------------------------------------------------ what an agent may do next (fail-closed)
+# retry:  revise the same submission using the feedback, within the item's attempt budget.
+# change: no resubmission of the same shape helps; change approach (a smaller item, another tool mode or a live
+#         recording), then start again. Still automatic, still inside every gate.
+# stop:   only a human can clear it. Write the escalation and stop work on this item.
+# Anything not listed, and any unknown verdict, is "stop": the policy never invents a retry.
+RETRY, CHANGE, STOP = "retry", "change", "stop"
+HOLD_ACTIONS = {
+    "rollout shape": (RETRY, "Move the PQC calls inside the callables passed to the rollout helper; keep the classical "
+                             "path unchanged at the default mode."),
+    "wire contract": (RETRY, "Carry the hybrid signature in the existing field; add no new field or header."),
+    "post-patch re-scan": (RETRY, "Give every classical sign or verify path the reason names a PQC companion."),
+    "awaiting_answer": (RETRY, "Read the feedback, fix what it names, resubmit."),
+    "mutation": (RETRY, "Add tests that kill each survivor: tamper, classical-only and wrong-key rejection."),
+    "invalid_output": (CHANGE, "Rerun with --tool-mode json, or with a model that follows the tool schema."),
+    "max_tokens": (CHANGE, "Rerun with a smaller work item or a larger output limit."),
+    "context too large": (CHANGE, "Split the work item into fewer files, then run each part."),
+    "replay_divergence": (CHANGE, "Record a fresh transcript live on this engine version, then replay that."),
+}
+_STOP_NEXT = "Stop work on this item; the escalation record names the HOLD for a human."
+
+
+def hold_action(verdict: str) -> dict:
+    """{"action": retry|change|stop, "next_step": str} for a HOLD verdict, matched like explain_hold. SHIP and
+    NOT REQUESTED are not HOLDs and return stop with no next step."""
+    v = (verdict or "").strip().lower()
+    if not v.startswith("hold"):
+        return {"action": STOP, "next_step": ""}
+    head = v[len("hold - "):] if v.startswith("hold - ") else v
+    for match in (head.startswith, v.__contains__):
+        for needle, _kind, _text in HOLD_KINDS:
+            if match(needle):
+                action, step = HOLD_ACTIONS.get(needle, (STOP, _STOP_NEXT))
+                return {"action": action, "next_step": step}
+    return {"action": STOP, "next_step": _STOP_NEXT}

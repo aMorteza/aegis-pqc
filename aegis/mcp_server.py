@@ -38,7 +38,8 @@ FLEET_LIST_CAP = 100  # entries per list in a fleet tool result; more sets "trun
 
 def _escalation(verdict: str) -> dict:
     e = _explain_hold(verdict)
-    return {"hold_kind": e["kind"], "explanation": e["explanation"]}
+    return {"hold_kind": e["kind"], "explanation": e["explanation"], "action": e["action"],
+            "next_step": e["next_step"]}
 
 
 class WorkspaceError(ValueError):
@@ -335,6 +336,7 @@ class AegisTools:
         esc = next((e for e in (o.last_escalation or {}).get("entries", []) if e["work_item"] == w.id), None)
         if esc:
             res["escalation"] = {"hold_kind": esc["hold_kind"], "explanation": esc["explanation"],
+                                 "action": esc["action"], "next_step": esc["next_step"],
                                  "run_record_sha3": esc["run_record_sha3"],
                                  "file": self.ws.rel(os.path.join(out, "escalations.jsonl"))}
         fb = port.feedback.get("propose_patch") or port.feedback.get("propose_tests")
