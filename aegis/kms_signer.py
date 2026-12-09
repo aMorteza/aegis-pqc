@@ -92,7 +92,7 @@ class KMSSigner:
             self.transport = KMSTransportBoto3()
         return self.transport
 
-    def sign_message(self, message: bytes):
+    def sign_message(self, message: bytes, label: str = "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))"):
         if not self.key_id:
             raise RuntimeError("AEGIS_KMS_KEY_ID is not set")
         if len(message) > 4096:
@@ -105,7 +105,7 @@ class KMSSigner:
                 "kms_key_id": self.key_id, "kms_signing_algorithm": self.algorithm,
                 "key_id": fingerprint(pk), "public_key_b64": base64.b64encode(pk).decode(),
                 "signature_b64": base64.b64encode(bytes(r["Signature"])).decode(),
-                "signed_message": "AEGIS-BUNDLE-v1 || hex(SHA3-256(canonical_json(bundle - signature)))"}
+                "signed_message": label}
 
 
 def kms_status():
