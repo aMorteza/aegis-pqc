@@ -11,6 +11,13 @@ Entry `data` shapes. Every writer must use exactly these:
   mode_confirmed  {"service": id, "mode": MODE, "manual": bool, "peer_keys_sha3": hex | None, "out_of_order": bool}
   override        {"signer": id, "what": "external-verifiers", "reason": str}
   graph_ack       {"graph_sha3": hex}
+  claim           {"service": id, "claim_id": str, "holder_id": str, "head": str, "items": [id, ...],
+                   "not_ready": [{"id", "reason"}, ...], "expires_utc": ISO 8601}  (an external agent's lease on a
+                   service, local mode: fleet claim design)
+  item_result     {"service": id, "claim_id": str, "item": id, "head": str, "verdict": str, "attempt": int | None,
+                   "run_record_sha3": hex, "bundle_sha3"?: hex, "signer_fp"?: hex}  (a terminal result of one item)
+  code_shipped    {"service": id, "claim_id": str, "head": str, "items": [{"item", "bundle_sha3"}, ...]}
+  hold may also carry "claim_id" (it then ends that claim).
 Every operator kind (OPERATOR_KINDS, genesis and trust_update included) written by this version also carries
 "graph_sha3": manifest.graph_sha3 of the manifest it was signed against (the ledger adds it, for audit); older
 entries without it are tolerated. Only GRAPH_ACK_KINDS acknowledge a graph (see graph_sha3 below). genesis and trust_update carry no other planner state. `at_utc` is ISO 8601 (naive means UTC) and becomes epoch seconds.
@@ -37,6 +44,10 @@ Folding rules (entries are applied in `seq` order, so the input order does not m
 - signed_hybrid_at: service -> epoch of its latest move from below sign-hybrid to sign-hybrid or above (the
   signature-lifetime anchor); dropped when it goes back below sign-hybrid.
 - overrides: signer -> reason, for `what == "external-verifiers"`.
+- claims: claim_id -> the claim's data plus "ended": a `code_shipped` or `hold` naming that claim_id ends it.
+  Expiry needs a clock, so callers check it with `active_claims(state, now)`.
+- item_results: (service, claim_id) -> {item: verdict}, the latest per item.
+- code_shipped: service -> head of its latest `code_shipped`; it also clears that service's hold.
 - graph_sha3: the acknowledged manifest graph, the "graph_sha3" of the latest genesis / trust_update / graph_ack
   (GRAPH_ACK_KINDS) that carries one; None if none does. A routine operator entry (confirm, key, edge, override)
   records the graph but is not a review, and a writer-kind entry never counts, so automation (MCP) cannot
@@ -75,6 +86,9 @@ class FleetState:
     overrides: dict = field(default_factory=dict)
     out_of_order: list = field(default_factory=list)
     signed_hybrid_at: dict = field(default_factory=dict)
+    claims: dict = field(default_factory=dict)
+    item_results: dict = field(default_factory=dict)
+    code_shipped: dict = field(default_factory=dict)
     graph_sha3: str | None = None
 
 
@@ -92,6 +106,11 @@ def _edge(fleet, d):
     if isinstance(v, str) and v and s in fleet.services and "signer" in fleet.services[s].roles:
         return (v, s)
     return None
+
+
+def active_claims(st, now):
+    """claim_id -> claim for claims not ended and not expired at `now` (epoch seconds)."""
+    return {cid: c for cid, c in st.claims.items() if not c["ended"] and epoch(c["expires_utc"]) > now}
 
 
 def state_from_ledger(entries, fleet):
@@ -132,6 +151,17 @@ def state_from_ledger(entries, fleet):
                     st.code_pr[sid] = "merged" if kind == "pr_merged" else "closed"
         elif kind == "hold":
             st.holds[d["service"]] = {"reasons": list(d.get("reasons") or []), "head": d.get("head")}
+            if d.get("claim_id") in st.claims:
+                st.claims[d["claim_id"]]["ended"] = True
+        elif kind == "claim":
+            st.claims[d["claim_id"]] = {**d, "ended": False}
+        elif kind == "item_result":
+            st.item_results.setdefault((d["service"], d["claim_id"]), {})[d["item"]] = d["verdict"]
+        elif kind == "code_shipped":
+            st.code_shipped[d["service"]] = d["head"]
+            st.holds.pop(d["service"], None)
+            if d.get("claim_id") in st.claims:
+                st.claims[d["claim_id"]]["ended"] = True
         elif kind == "mode_confirmed":
             sid, mode = d["service"], d["mode"]
             rank(mode)  # unknown modes fail loudly

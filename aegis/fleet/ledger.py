@@ -50,7 +50,8 @@ from . import operator_key
 from .manifest import graph_sha3, ledger_sha3_of, ledger_table_sha3
 from .state import OPERATOR_KINDS  # the one definition (state.py stays import-free)
 
-WRITER_KINDS = frozenset({"edge_suggested", "pr_opened", "pr_merged", "pr_closed", "hold"})
+WRITER_KINDS = frozenset({"edge_suggested", "pr_opened", "pr_merged", "pr_closed", "hold", "claim", "item_result",
+                          "code_shipped"})
 DOMAIN = b"AEGIS-FLEET-LEDGER-v1\n"
 LEDGER_FILE = "fleet-state.json"
 LOCK_FILE = "fleet-state.lock"
