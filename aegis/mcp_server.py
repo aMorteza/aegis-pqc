@@ -97,6 +97,11 @@ class Budget:
         a git URL is not a local path)."""
         return hashlib.sha3_256(f"fleet|{repo}|{service}".encode()).hexdigest()[:32]
 
+    @staticmethod
+    def claim_key(claim_id: str, work_item: str) -> str:
+        """A claimed item's attempt counter: keyed on the claim, so each new claim starts with fresh attempts."""
+        return hashlib.sha3_256(f"claim|{claim_id}|{work_item}".encode()).hexdigest()[:32]
+
     def used(self, repo: str, work_item: str) -> int:
         return self.used_key(self.key(repo, work_item))
 
@@ -186,7 +191,8 @@ def _touches(diff: str) -> list[str]:
 class AegisTools:
     def __init__(self, workspace: str, sandbox: str = "docker", image: str | None = None, max_attempts: int = 4,
                  allow_unsandboxed: bool = False, rollout: str | None = None, fleet_execute: bool = False,
-                 manifest: str = "aegis-fleet.toml", fleet_dir: str = ".aegis-fleet", provider: dict | None = None):
+                 manifest: str = "aegis-fleet.toml", fleet_dir: str = ".aegis-fleet", provider: dict | None = None,
+                 claim_ttl: int = 14400):
         """rollout: server configuration ("staged" or "cutover"); None takes the scope's value. Tools never accept
         it as an argument. fleet_execute, manifest, fleet_dir and provider (model port options) are server
         configuration too: the fleet tools take no arguments."""
@@ -203,6 +209,8 @@ class AegisTools:
         self.manifest_path = self.ws.resolve(manifest, must_exist=False)  # absolute, .. and symlink escapes refused
         self.fleet_dir = self.ws.resolve(fleet_dir, must_exist=False)
         self.provider = dict(provider or {})
+        self.claim_ttl = int(claim_ttl)
+        self._holder = None
 
     # -- discovery
     def scan(self, path: str = ".", limit: int = 50) -> dict:
@@ -301,15 +309,20 @@ class AegisTools:
         from .remediate.orchestrator import Budgets, Orchestrator
         repo = self.ws.resolve(path)
         w = self._work_item(repo, work_item)
+        claimed = self._claim_for(repo, w.id)  # (claim, why-not-recordable) when repo is a fleet claim checkout
+        bkey = self.budget.claim_key(claimed[0]["claim_id"], w.id) if claimed and claimed[0] else \
+            self.budget.key(repo, w.id)
         pre = self._preflight(repo, w)
         if pre:
-            return {"work_item": w.id, "verdict": pre, "attempt": None, "detail": "no attempt was used",
-                    "escalation": _escalation(pre)}  # no run, so no run record or escalations file
-        if self.budget.used(repo, w.id) >= self.budget.max:
-            return {"work_item": w.id, "verdict": "HOLD - budget",
-                    "detail": f"{self.budget.max} attempts used for this work item; an operator can reset budgets "
-                              "with `aegis mcp --reset-budgets`", "escalation": _escalation("HOLD - budget")}
-        attempt = self.budget.consume(repo, w.id)
+            res = {"work_item": w.id, "verdict": pre, "attempt": None, "detail": "no attempt was used",
+                   "escalation": _escalation(pre)}  # no run, so no run record or escalations file
+            return self._record_claim(claimed, res, diff)
+        if self.budget.used_key(bkey) >= self.budget.max:
+            res = {"work_item": w.id, "verdict": "HOLD - budget",
+                   "detail": f"{self.budget.max} attempts used for this work item; an operator can reset budgets "
+                             "with `aegis mcp --reset-budgets`", "escalation": _escalation("HOLD - budget")}
+            return self._record_claim(claimed, res, diff)
+        attempt = self.budget.consume_key(bkey)
         files = [{"path": str(f.get("path", "")), "content": str(f.get("content", ""))}
                  for f in (test_files or []) if isinstance(f, dict)]
         patch = {"work_item": w.id, "diff": diff, "touches": _touches(diff),
@@ -332,7 +345,7 @@ class AegisTools:
         verdict = it["verdict"] or it["state"]
         states = [t.get("state") for t in it.get("transitions", [])]
         if "PATCH_PROPOSED" not in states:  # preflight/infrastructure HOLD (baseline tests, deps, sandbox): no attempt
-            self.budget.refund(repo, w.id)
+            self.budget.refund_key(bkey)
             attempt -= 1
         res = {"work_item": w.id, "verdict": verdict, "shipped": verdict == "SHIP", "attempt": attempt,
                "attempts_max": self.budget.max, "run_record": self.ws.rel(os.path.join(out, "remediation-run.json")),
@@ -358,6 +371,53 @@ class AegisTools:
             res["signer"] = ((it.get("bundle") or {}).get("signature") or {}).get("key_id")
         if not rec.get("baseline_tests_pass", True) and "feedback" not in res:
             res["detail"] = "the repository's existing tests fail (or none exist) before any change"
+        return self._record_claim(claimed, res, diff)
+
+    def _claim_for(self, repo: str, item: str):
+        """None when `repo` is not under the fleet claim checkouts. Otherwise (claim, None) for an active claim that
+        holds `item`, or (claim-or-None, reason) when a result there cannot be recorded."""
+        import time
+        claims_root = os.path.realpath(os.path.join(self.fleet_dir, "claims"))
+        if not os.path.realpath(repo).startswith(claims_root + os.sep) or not os.path.exists(self.manifest_path):
+            return None
+        from .fleet import claim as C, ledger as L, manifest
+        from .fleet.state import active_claims, state_from_ledger
+        try:
+            fleet = manifest.load(self.manifest_path)
+            led = L.Ledger(self.fleet_dir, fleet)
+            led.verify()
+        except (L.LedgerError, manifest.ManifestError, OSError, ValueError) as e:
+            return (None, f"fleet ledger unavailable: {e}")
+        st = state_from_ledger(led.entries(), fleet)
+        c = C.claim_for_path(st, fleet, repo, self.fleet_dir)
+        if c is None:
+            return (None, "no claim for this checkout")
+        if c["ended"]:
+            return (None, f"claim {c['claim_id']} has ended")
+        if c["claim_id"] not in active_claims(st, time.time()):
+            return (None, f"claim {c['claim_id']} expired at {c['expires_utc']}")
+        if item not in c["items"]:
+            return (None, f"{item} is not one of claim {c['claim_id']}'s items")
+        return (c, None)
+
+    def _record_claim(self, claimed, res: dict, diff: str) -> dict:
+        if claimed is None:
+            return res
+        claim, why = claimed
+        if why is not None:
+            res["fleet"] = {"recorded": False, "reason": why}
+            return res
+        from .fleet import claim as C, ledger as L, manifest
+        if not C.is_terminal(res):
+            res["fleet"] = {"recorded": False, "claim_id": claim["claim_id"],
+                            "reason": "not a final result (attempts left or no attempt used)"}
+            return res
+        fleet = manifest.load(self.manifest_path)
+        led = L.Ledger(self.fleet_dir, fleet)
+        res["fleet"] = C.record(led, fleet, claim, res, diff=diff, fleet_dir=self.fleet_dir,
+                                workspace_root=self.ws.root, actor=L.actor("mcp"))
+        if res["fleet"].get("claim_ended") and self._holder is not None and self._holder.claim_id == claim["claim_id"]:
+            self._holder.set_claim(None)
         return res
 
     def verify(self, record: str, trusted: list, max_baseline_failures: int = 0) -> dict:
@@ -527,6 +587,27 @@ class AegisTools:
                     "recorded": len(written), **meta}
         return self._fleet(run)
 
+    def fleet_claim(self) -> dict:
+        import time
+        from .fleet import claim as C, ledger as L
+        from .remediate.orchestrator import Orchestrator
+
+        def run(fleet, led):
+            if self._holder is None:
+                self._holder = C.Holder(self.out_root)
+            try:
+                self._holder.acquire()
+            except C.ClaimError as e:
+                return {"error": str(e), "error_kind": "claim"}
+            pf = Orchestrator(None, self._runner(), allow_unsandboxed=self.allow_unsandboxed,
+                              rollout=self.rollout).preflight
+            res = C.claim_next(fleet, led, holder=self._holder, fleet_dir=self.fleet_dir, now=time.time(),
+                               ttl_s=self.claim_ttl, preflight=pf, actor=L.actor("mcp"))
+            if res.get("path"):
+                res = {**res, "path": self.ws.rel(res["path"])}
+            return res
+        return self._fleet(run)
+
     def fleet_next(self) -> dict:
         import time
         from types import SimpleNamespace
@@ -593,8 +674,9 @@ class AegisTools:
 INSTRUCTIONS = ("Aegis-PQC finds quantum-vulnerable cryptography and verifies hybrid post-quantum migrations. Flow: "
                 "aegis_scan -> aegis_plan -> aegis_preflight (no attempt used; work only on READY items) -> aegis_context(work_item) -> write a unified diff and differential tests "
                 "-> aegis_qualify_patch (sandboxed tests + patch-derived mutation gate; SHIP is signed with ML-DSA-65) "
-                "-> aegis_verify with the signer's pinned fingerprint. Aegis is the verifier: it never accepts a patch "
-                "the gate does not prove.")
+                "-> aegis_verify with the signer's pinned fingerprint. Fleet loop: aegis_fleet_claim -> the same flow on "
+                "the returned path for each item (results are recorded for you) -> aegis_fleet_claim again until it "
+                "returns no claim. Aegis is the verifier: it never accepts a patch the gate does not prove.")
 
 
 def build_server(tools: AegisTools):
@@ -698,6 +780,15 @@ def build_server(tools: AegisTools):
 
     @srv.tool()
     @guarded
+    def aegis_fleet_claim() -> dict:
+        """Claim the next fleet service for you to migrate (local mode: no pushes, no pull requests, no Aegis model
+        calls). Returns the checkout path and its READY items, or claim null when nothing is left. Fix each item with
+        aegis_context and aegis_qualify_patch on that path; Aegis records final results in the signed fleet ledger
+        itself. Do not edit the checkout. Call again when every item is done."""
+        return tools.fleet_claim()
+
+    @srv.tool()
+    @guarded
     def aegis_fleet_next() -> dict:
         """Run the next fleet step. A dry run (no pushes, no model calls) unless the server operator started it with
         --fleet-execute; nothing you pass can change that."""
@@ -725,6 +816,8 @@ def main(argv=None) -> int:
                          "Operator opt-in, never a tool argument")
     ap.add_argument("--manifest", default="aegis-fleet.toml", help="fleet manifest, relative to --workspace")
     ap.add_argument("--fleet-dir", default=".aegis-fleet", help="fleet ledger directory, relative to --workspace")
+    ap.add_argument("--claim-ttl", type=int, default=14400,
+                    help="seconds before an aegis_fleet_claim claim expires (operator setting, default 4 hours)")
     ap.add_argument("--provider", default=None, choices=_cli_provider_choices(),
                     help="model provider for --fleet-execute (default: the manifest's, else anthropic)")
     for f in ("model", "base-url", "region", "project"):
@@ -741,6 +834,7 @@ def main(argv=None) -> int:
     try:
         tools = AegisTools(a.workspace, a.sandbox, a.image, a.max_attempts, a.allow_unsandboxed, rollout=a.rollout,
                            fleet_execute=a.fleet_execute, manifest=a.manifest, fleet_dir=a.fleet_dir,
+                           claim_ttl=a.claim_ttl,
                            provider={k: v for k, v in (("provider", a.provider), ("model", a.model),
                                                        ("base_url", a.base_url), ("region", a.region),
                                                        ("project", a.project)) if v})

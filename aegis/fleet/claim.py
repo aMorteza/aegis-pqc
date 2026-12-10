@@ -152,6 +152,15 @@ def find_claim(st, fleet, path: str, fleet_dir: str, now: float) -> dict | None:
     return None
 
 
+def claim_for_path(st, fleet, path: str, fleet_dir: str) -> dict | None:
+    """The latest claim (active, ended or expired) whose checkout is `path`, or None."""
+    want, found = os.path.realpath(path), None
+    for c in st.claims.values():
+        if c["service"] in fleet.services and os.path.realpath(_claim_path(fleet, fleet_dir, c["service"])) == want:
+            found = c
+    return found
+
+
 def is_terminal(result: dict) -> bool:
     """SHIP, an exhausted budget, a stop HOLD, or the last allowed attempt. A run that used no attempt is not."""
     verdict = result.get("verdict")
