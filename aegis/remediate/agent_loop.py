@@ -87,6 +87,7 @@ class AgentLoopPort:
         self._explorer: Explorer | None = None
         self._convs: dict[tuple[str, str], _Conv] = {}
         self._stats: dict[str, _Stats] = {}
+        self._switched: set[str] = set()  # work items whose own run switched native -> json (later items start in json)
 
     def describe(self) -> ModelDescriptor:
         d = self.adapter.describe()
@@ -109,9 +110,26 @@ class AgentLoopPort:
 
     def summary(self, work_item: str) -> dict:
         s = self._stats.get(work_item, _Stats())
-        return {"turns": s.turns, "tool_calls": s.tool_calls, "submits": s.submits, "retries": s.retries,
-                "retry_reasons": dict(s.retry_reasons), "input_tokens": s.input_tokens,
-                "output_tokens": s.output_tokens}
+        out = {"turns": s.turns, "tool_calls": s.tool_calls, "submits": s.submits, "retries": s.retries,
+               "retry_reasons": dict(s.retry_reasons), "input_tokens": s.input_tokens,
+               "output_tokens": s.output_tokens}
+        if work_item in self._switched:
+            out["tool_mode"] = {"started": "native", "ended": "json"}
+        return out
+
+    def fall_back_to_json(self, work_item: str) -> bool:
+        """Switch from native tool calls to JSON tool mode after the model broke the tool protocol (the HOLD action
+        table's CHANGE row for invalid_output). Once per port: True when it switched, False when already in JSON mode
+        or replaying a recorded transcript (whose turns cannot change). The work item's open conversations start
+        over, so no conversation mixes the two formats; later work items start in JSON mode, and only this one's
+        summary reports the switch."""
+        if self.tool_mode == "json" or self.adapter.describe().provider == "recorded":
+            return False
+        self.tool_mode = "json"
+        self._switched.add(work_item)
+        for key in [k for k in self._convs if k[0] == work_item]:
+            del self._convs[key]
+        return True
 
     # ------------------------------------------------------------ internals
 

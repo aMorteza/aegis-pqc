@@ -30,6 +30,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 
 from .. import attest, escalation, runrecord
+from ..holds import hold_action
 from . import test_outcome
 from .. import deps as depres
 from .. import rollout_helper
@@ -106,6 +107,21 @@ class ItemRun:
     def to(self, state: str, note: str = ""):
         self.state = state
         self.transitions.append({"state": state, "attempt": self.attempts, "note": note[:300]})
+
+
+def _hold_fields(verdict: str) -> dict:
+    """hold_kind, explanation, action and next_step for a HOLD verdict (the shape escalation entries use)."""
+    from ..holds import explain_hold
+    e = explain_hold(verdict)
+    return {"hold_kind": e["kind"], "explanation": e["explanation"], "action": e["action"],
+            "next_step": e["next_step"]}
+
+
+def with_next_step(verdict: str) -> str:
+    """A HOLD verdict fed back for a retry, plus the HOLD action table's next step when the table says retry
+    (aegis/holds.py). Other rows' steps (change strategy, stop) are for the operator, not the model."""
+    a = hold_action(verdict)
+    return f"{verdict}\nNext step: {a['next_step']}" if a["action"] == "retry" and a["next_step"] else verdict
 
 
 def test_command(tree: str, backend: str) -> list[str] | None:
@@ -319,13 +335,41 @@ class Orchestrator:
     def run(self, repo: str, out_dir: str, only=None) -> dict:
         """only: work item ids to run (None = all). Other items are listed as not requested and never reach the
         port (used by `aegis mcp`, where an external agent submits one work item at a time)."""
+        # Agent loop only (a port with bind_tree): the repo's symlinks, refused and hidden by its explorer.
+        self._denied = _repo_symlinks(repo) if getattr(self.port, "bind_tree", None) is not None else frozenset()
+        recorder = self._record_transcript()
+        tree, inv, items, works, record, live, cmd, reason = self._prepare(repo, out_dir, only)
+        if reason:
+            for it in live:
+                it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
+        else:
+            for it in live:
+                it.baseline_tolerated = len(self.known)
+                self._run_item(tree, works[it.id], it, cmd, inv)
+
+        if self.deps is not None:
+            self.deps.release()  # the cache entry may be evicted again once this run is over
+        record["finished_utc"] = _now()
+        record["items"] = [_item_record(i) for i in items]
+        if any(i.rollout and i.rollout.get("strategy") == "staged" and i.verdict == "SHIP" for i in items):
+            print(rollout_record.NOTICE)
+        record["agent_transcript"] = _save_transcript(recorder, out_dir)
+        # Signed under its own domain (AEGIS-RUN-v1): HOLDs are now evidenced, not just SHIPs.
+        record = runrecord.sign(record)
+        with open(os.path.join(out_dir, "remediation-run.json"), "w") as f:
+            json.dump(record, f, indent=2)
+        self.last_escalation = escalation.escalate(out_dir, record, self.repo_ref, self.escalation_forge,
+                                                   self.escalation_repo)
+        return record
+
+    def _prepare(self, repo: str, out_dir: str, only):
+        """Everything a run does before any work item reaches the port: copy, scan, plan, eligibility, dependency
+        resolution (phase a) and the baseline tests. Shared by run() and preflight(), so the two never disagree.
+        Returns (tree, inventory, items, works, record, live items, test command, environment HOLD reason or None)."""
         os.makedirs(out_dir, exist_ok=True)
         tree = os.path.join(out_dir, "tree")
         if os.path.exists(tree):
             shutil.rmtree(tree)
-        # Agent loop only (a port with bind_tree): the repo's symlinks, refused and hidden by its explorer.
-        self._denied = _repo_symlinks(repo) if getattr(self.port, "bind_tree", None) is not None else frozenset()
-        recorder = self._record_transcript()
         shutil.copytree(repo, tree, ignore=_copy_ignore(repo))
         # The repository's own files, listed before any test runs: subject tree hashes cover only these plus what
         # SHIPped items changed, never files the test suite writes while Aegis runs it (logs, transcripts).
@@ -337,7 +381,7 @@ class Orchestrator:
                  for w in planned]
         works = {w.id: w for w in planned}
         record = {"tool": "aegis-pqc", "kind": "remediation-run", "started_utc": _now(),
-                  "model": asdict(self.port.describe()), "sandbox": self.sandbox.backend, "items": items,
+                  "model": asdict(self.port.describe()) if self.port is not None else None, "sandbox": self.sandbox.backend, "items": items,
                   "scope": self.scope.ref(bool(self.scope_override), self.scope_override),
                   "finding_ids": sorted(f["id"] for f in inv["findings"]), "unplanned": unplanned}
         # Eligibility before anything else: an ineligible item never reaches a model.
@@ -375,28 +419,47 @@ class Orchestrator:
             if not baseline.passed:
                 self.known, reason = self._accept_baseline(baseline, outcome, "pytest" in cmd)
             record["baseline"]["known_failures_tolerated"] = bool(self.known)
-        if reason:
-            for it in live:
-                it.to("HOLD", reason); it.verdict = f"HOLD - {reason}"
-        else:
-            for it in live:
-                it.baseline_tolerated = len(self.known)
-                self._run_item(tree, works[it.id], it, cmd, inv)
+        return tree, inv, items, works, record, live, cmd, reason
 
+    def preflight(self, repo: str, out_dir: str) -> dict:
+        """What run() checks before any model call, and nothing after: the bundle signer, eligibility, dependency
+        resolution (with the sandbox Python check) and the baseline tests. Spends no tokens and never calls the port;
+        dependency resolution may still take minutes (it reaches the package index). Writes <out_dir>/preflight.json,
+        an unsigned report of kind "preflight" that can never be read as a remediation run; the dependency cache it
+        fills is reused by the run that follows."""
+        from ..signing import signer_ready
+        self._denied = frozenset()
+        tree, inv, items, works, record, live, cmd, reason = self._prepare(repo, out_dir, None)
         if self.deps is not None:
-            self.deps.release()  # the cache entry may be evicted again once this run is over
-        record["finished_utc"] = _now()
-        record["items"] = [_item_record(i) for i in items]
-        if any(i.rollout and i.rollout.get("strategy") == "staged" and i.verdict == "SHIP" for i in items):
-            print(rollout_record.NOTICE)
-        record["agent_transcript"] = _save_transcript(recorder, out_dir)
-        # Signed under its own domain (AEGIS-RUN-v1): HOLDs are now evidenced, not just SHIPs.
-        record = runrecord.sign(record)
-        with open(os.path.join(out_dir, "remediation-run.json"), "w") as f:
-            json.dump(record, f, indent=2)
-        self.last_escalation = escalation.escalate(out_dir, record, self.repo_ref, self.escalation_forge,
-                                                   self.escalation_repo)
-        return record
+            self.deps.release()
+        hint = signer_ready()
+        signer_hold = f"HOLD - signer unavailable: {hint}" if hint else None
+        rows = []
+        for it in items:
+            if it.state == "HOLD":
+                verdict = it.verdict
+            elif reason:
+                verdict = f"HOLD - {reason}"
+            else:
+                verdict = signer_hold or "READY"
+            row = {"id": it.id, "policy": it.policy, "language": it.language, "directory": it.directory,
+                   "files": it.files, "verdict": verdict}
+            if verdict != "READY":
+                row.update(_hold_fields(verdict))
+            rows.append(row)
+        report = {"tool": "aegis-pqc", "kind": "preflight", "checked_utc": _now(), "repo": self.repo_ref,
+                  "base_commit": self.base_commit, "sandbox": self.sandbox.backend,
+                  "signer": {"ready": not hint, **({"hint": hint} if hint else {})},
+                  "dependencies": record["dependencies"], "test_command": cmd,
+                  "baseline_tests_pass": record["baseline_tests_pass"], "items": rows,
+                  "ready": [r["id"] for r in rows if r["verdict"] == "READY"],
+                  "note": "No model was called. READY means the environment checks passed; the gate still decides."}
+        if "baseline" in record:
+            report["baseline"] = record["baseline"]
+        shutil.rmtree(tree, ignore_errors=True)
+        with open(os.path.join(out_dir, "preflight.json"), "w") as f:
+            json.dump(report, f, indent=2)
+        return report
 
     def _record_transcript(self):
         """Wrap the agent loop's adapter so this run's turns are saved for replay; None when no agent loop runs
@@ -475,7 +538,7 @@ class Orchestrator:
                         it.verdict = "HOLD - internal: tree restore between late-check retries failed"
                         return None
                     it.applied_diff, it.patch_source, it.dependency_change = "", "model", None
-                    feedback = verdict
+                    feedback = with_next_step(verdict)
                     continue
                 it.to("HOLD", note); it.verdict = verdict
                 return None
@@ -641,6 +704,8 @@ class Orchestrator:
             inferred, hold, held = call_or_hold_with_leaves(self.port.propose_patch, req)
             if hold:
                 it.inference.extend(held)  # agent-loop turns: kept in the run record (a HOLD makes no bundle)
+                if it.attempts < self.budgets.patch_attempts and self._switch_tool_mode(it, hold):
+                    continue
                 it.to("HOLD", hold); it.verdict = hold; return None
             it.inference.extend(inferred.leaves or [inferred.meta.leaf(w.id)]); _track(it, inferred.meta)
             proposal = inferred.value
@@ -653,6 +718,20 @@ class Orchestrator:
         it.to("HOLD", "patch attempt budget exhausted")
         it.verdict = f"HOLD - budget: {self.budgets.patch_attempts} patch attempts failed"
         return None
+
+    def _switch_tool_mode(self, it: ItemRun, hold: str) -> bool:
+        """The CHANGE row for a model that broke the tool protocol (invalid_output), or a native-tool loop on an
+        adapter without tool calling (that one unsupported case; every other unsupported HOLD stands): switch the agent loop to JSON tool mode once and retry, recorded
+        in the signed transitions. False (the HOLD stands) for any other HOLD, a port without the switch, a loop
+        already in JSON mode, or a replay."""
+        if not (hold.startswith("HOLD - invalid_output:")
+                or (hold.startswith("HOLD - unsupported:") and "no tool calling" in hold)):
+            return False
+        switch = getattr(self.port, "fall_back_to_json", None)
+        if switch is None or not switch(it.id):
+            return False
+        it.to("RETRY", f"switched to JSON tool mode after: {hold[len('HOLD - '):]}")
+        return True
 
     def _rule_attempt(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard) -> str | None:
         """Deterministic first (aegis/remediate/rule_first.py): a template candidate through the same guards as a
@@ -786,6 +865,8 @@ class Orchestrator:
             inferred, hold, held = call_or_hold_with_leaves(self.port.propose_tests, req)
             if hold:
                 it.inference.extend(held)  # agent-loop turns: kept in the run record (a HOLD makes no bundle)
+                if it.test_attempts < self.budgets.test_attempts and self._switch_tool_mode(it, hold):
+                    continue
                 it.to("HOLD", hold); it.verdict = hold; return None
             it.inference.extend(inferred.leaves or [inferred.meta.leaf(w.id)]); _track(it, inferred.meta)
             tp = inferred.value
@@ -843,7 +924,8 @@ class Orchestrator:
                     feedback = ("These mutants of the migrated code survived your tests (the suite still passed "
                                 "with the mutation applied). Add tests that fail for each:\n"
                                 + "\n".join(f"- {m.id} [{m.fingerprint}] at {m.path}:{m.line}: {m.description}"
-                                            for m in survivors))
+                                            for m in survivors)
+                                + "\nNext step: " + hold_action("HOLD - mutation gate")["next_step"])
                     it.to("RETRY", f"{len(survivors)} of {len(muts)} mutants survived"); continue
                 shutil.rmtree(tree); shutil.copytree(scratch, tree)
             judged = len(muts) - len(equivalent)

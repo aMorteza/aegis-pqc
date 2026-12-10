@@ -47,6 +47,7 @@ local), and the sandbox, the mutation gate and the signed attestation are always
 
 ```bash
 pip install 'aegis-pqc[agents]' && aegis keygen && aegis sandbox build && export AEGIS_SANDBOX_IMAGE=aegis-sandbox-python:local
+aegis preflight path/to/your/repo --out out/pre --sandbox docker   # no model call: signer, deps, Python, baseline tests
 aegis remediate path/to/your/repo --out out/run --agent-loop --provider anthropic --sandbox docker
 aegis verify-bundle out/run/tree/.aegis/attestations/<work_item>.json --trust <fingerprint printed by keygen>
 ```
