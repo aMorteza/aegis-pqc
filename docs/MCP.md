@@ -34,12 +34,14 @@ Remediation runs tests in the Docker sandbox, so Docker must be available. The s
 |---|---|
 | `aegis_scan(path, limit)` | Inventory: counts, ranked findings (stable IDs, confidence, HNDL/TNFL), paths to `inventory.json` and SARIF under `.aegis/mcp/scan/` |
 | `aegis_plan(path)` | Work items and their eligibility under the pilot scope, attempts used, and why other findings are not planned |
+| `aegis_preflight(path)` | Before any patch is written, and without using an attempt: the bundle signer, eligibility, uncommitted changes, dependency resolution (including the sandbox Python version) and the baseline tests. Each item is `READY` or a HOLD with `hold_kind`, `explanation`, `action` and `next_step`. Writes `.aegis/mcp/preflight/preflight.json`. Dependency resolution can take minutes the first time; the cache it fills is reused by `aegis_qualify_patch` |
 | `aegis_context(path, work_item)` | The task, files, allowed paths and dependencies, a seed example, the patch and tests JSON schemas, and the requirements the gate enforces |
 | `aegis_qualify_patch(path, work_item, diff, test_files, rationale, ...)` | Applies the agent's unified diff with the guarded applier, runs the existing and new tests in the sandbox and the mutation gate, and signs. Returns SHIP with the attestation path, or HOLD with deterministic feedback to revise |
 | `aegis_verify(record, trusted, max_baseline_failures=0)` | Verifies a signed record or bundle against pinned signer fingerprints (required): the signature and pin, plus the inventory, plan and Merkle hashes recomputed from a run record. A format 1.4 bundle (tests that already failed before the patch, tolerated and signed) fails unless `max_baseline_failures` is at least their count; the default 0 rejects it. Eligibility and other policy flags: the standalone `tools/aegis-verify.py` |
 | `aegis_explain_hold(verdict)` | What a HOLD verdict means and what to do: `kind`, `explanation`, and the `action` an agent may take (`retry`, `change` or `stop`) with its `next_step` |
 
-A typical loop: `aegis_scan` → `aegis_plan` → `aegis_context` → write the diff and tests → `aegis_qualify_patch` → on
+A typical loop: `aegis_scan` → `aegis_plan` → `aegis_preflight` (work only on `READY` items: anything else would HOLD
+every submission, after the agent had already spent its tokens) → `aegis_context` → write the diff and tests → `aegis_qualify_patch` → on
 HOLD, follow `escalation.action`: `retry` means read `feedback`, fix what it names and resubmit (within the attempt
 budget); `change` means change approach first (`escalation.next_step` says how); `stop` means stop work on this item,
 because only a human can clear it (the run's `escalations.jsonl` holds the record) → on SHIP, apply the same diff to

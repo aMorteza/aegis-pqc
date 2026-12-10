@@ -391,6 +391,13 @@ it without a human:
 | `change` | context too large, invalid_output, max_tokens, replay_divergence | Change approach (split the item, `--tool-mode json`, a smaller item, a fresh live recording), then start again |
 | `stop` | everything else: precondition, scope, baseline, workspace, signing, no mutants, dependencies, budget, refusal, provider_error, unsupported, internal, and any reason not listed | Stop work on the item; the escalation record is for a human |
 
+Inside one `aegis remediate --agent-loop` run, the engine follows the table itself. A `retry` HOLD from a late check
+(re-scan, wire contract, rollout shape) or from surviving mutants goes back to the model with its `next_step` while
+attempts remain. A model that breaks the native tool protocol (`invalid_output`), or an adapter without tool calling
+(the one `unsupported` reason that says "no tool calling"), switches the loop to `--tool-mode json` once and retries; the switch is a `RETRY` transition in the
+signed run record and `agent.tool_mode` in the item that switched (later items start in JSON mode). Replays never
+switch. The other `change` rows, every other `unsupported` reason and every `stop` row end the item.
+
 The table is fail-closed: an unknown reason is `stop`, words inside a reason's detail never change its action, and no
 action skips or weakens a gate.
 
@@ -400,7 +407,10 @@ Python >=3.13 and the sandbox has Python 3.12.x`. Build a sandbox for that inter
 `aegis sandbox build --python 3.13` (same Dockerfile and isolation, base image pinned by digest) and set
 `AEGIS_SANDBOX_IMAGE=aegis-sandbox-python3.13:local`.
 
-**Before any model call.** These cost no tokens.
+**Before any model call.** These cost no tokens. `aegis preflight <repo> --out <dir>` (same sandbox and dependency
+options as `aegis remediate`) runs exactly these checks, plus the bundle signer, and writes an unsigned
+`preflight.json` of kind `preflight` with each item `READY` or a HOLD and its action; it calls no model. Run it first
+when you will hand the repository to an external agent (`aegis_preflight` in MCP does the same).
 
 | Reason starts with | Meaning | What to do |
 |---|---|---|

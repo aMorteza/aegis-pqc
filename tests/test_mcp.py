@@ -16,7 +16,7 @@ from aegis.mcp_server import AegisTools, Budget, build_server  # noqa: E402
 from test_remediate import FIX, make_diff  # noqa: E402
 
 FLEET_TOOLS = {"aegis_fleet_status", "aegis_fleet_plan", "aegis_fleet_discover", "aegis_fleet_next"}
-TOOLS = {"aegis_scan", "aegis_plan", "aegis_context", "aegis_qualify_patch", "aegis_verify", "aegis_explain_hold",
+TOOLS = {"aegis_scan", "aegis_plan", "aegis_preflight", "aegis_context", "aegis_qualify_patch", "aegis_verify", "aegis_explain_hold",
          *FLEET_TOOLS}
 # Argument names that would let an agent weaken the pipeline. None may exist on any tool.
 FORBIDDEN = ("skip", "network", "scope", "override", "equivalent", "unsandboxed", "sandbox", "image", "budget",

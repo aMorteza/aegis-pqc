@@ -405,7 +405,6 @@ class AegisTools:
         """HOLD reasons that need no attempt: no usable bundle signer, ineligible item, or a dirty git working tree.
         The agent can edit the workspace, so uncommitted changes (for example weakened existing tests) must not become
         the baseline. A run that cannot be signed can never SHIP, so the signer is checked before the gate runs."""
-        import subprocess
         from .signing import signer_ready
         hint = signer_ready()
         if hint:
@@ -417,6 +416,12 @@ class AegisTools:
         e = elig.check(w, scan_path(repo), scope, False, scope.strategy(w.policy.id, w.language, self.rollout))
         if not e["eligible"]:
             return e["verdict"]
+        return self._worktree_hold(repo)
+
+    @staticmethod
+    def _worktree_hold(repo: str) -> str | None:
+        """HOLD when the git working tree has uncommitted changes (they must not become the baseline)."""
+        import subprocess
         try:
             top = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                                  timeout=30, check=False)
@@ -429,6 +434,25 @@ class AegisTools:
         except (OSError, subprocess.TimeoutExpired):
             return "HOLD - could not check the git working tree"
         return None
+
+    def preflight(self, path: str = ".") -> dict:
+        """The environment checks qualify_patch makes, before any patch is written: bundle signer, eligibility,
+        uncommitted changes, dependency resolution (with the sandbox Python check) and the baseline tests. Uses no
+        attempt. Every item that is not READY carries hold_kind, explanation, action and next_step."""
+        from .remediate.orchestrator import Orchestrator, _hold_fields
+        repo = self.ws.resolve(path)
+        out = os.path.join(self.out_root, "preflight")
+        rep = Orchestrator(None, self._runner(), allow_unsandboxed=self.allow_unsandboxed,
+                           rollout=self.rollout).preflight(repo, out)
+        dirty = self._worktree_hold(repo)
+        if dirty:
+            for it in rep["items"]:
+                if it["verdict"] == "READY":
+                    it["verdict"] = dirty
+                    it.update(_hold_fields(dirty))
+            rep["ready"] = []
+        rep["report"] = self.ws.rel(os.path.join(out, "preflight.json"))
+        return rep
 
     # -- fleet planner (read and plan; execution only when the operator started the server with --fleet-execute).
     # Only writer-key ledger kinds are ever written here (actor "<user>/mcp"); operator kinds (confirm, edge
@@ -567,7 +591,7 @@ class AegisTools:
 
 # ------------------------------------------------------------------ MCP wiring
 INSTRUCTIONS = ("Aegis-PQC finds quantum-vulnerable cryptography and verifies hybrid post-quantum migrations. Flow: "
-                "aegis_scan -> aegis_plan -> aegis_context(work_item) -> write a unified diff and differential tests "
+                "aegis_scan -> aegis_plan -> aegis_preflight (no attempt used; work only on READY items) -> aegis_context(work_item) -> write a unified diff and differential tests "
                 "-> aegis_qualify_patch (sandboxed tests + patch-derived mutation gate; SHIP is signed with ML-DSA-65) "
                 "-> aegis_verify with the signer's pinned fingerprint. Aegis is the verifier: it never accepts a patch "
                 "the gate does not prove.")
@@ -605,6 +629,15 @@ def build_server(tools: AegisTools):
         """List migration work items with their eligibility under the pilot scope, and why other findings are not
         planned. Only eligible work items can be qualified."""
         return tools.plan(path)
+
+    @srv.tool()
+    @guarded
+    def aegis_preflight(path: str = ".") -> dict:
+        """Call before writing any patch. Checks, with no model call and no attempt used, what would HOLD every
+        submission: bundle signer, eligibility, uncommitted changes, dependency resolution (including the sandbox
+        Python version) and the baseline tests. Work only on items marked READY; for the others follow action and
+        next_step. Dependency resolution can take minutes the first time."""
+        return tools.preflight(path)
 
     @srv.tool()
     @guarded
