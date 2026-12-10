@@ -95,3 +95,49 @@ def test_plan_steps_run_in_risk_order_not_priority_string_order():
     hndl_only = [i for i, s in enumerate(steps) if "HNDL" in s["risk_axes"] and "TNFL-long-lived" not in s["risk_axes"]]
     assert long_lived and hndl_only, "the sample must hold both kinds for this test to mean anything"
     assert max(long_lived) < min(hndl_only)
+
+
+# ------------------------------------------------------------------ HOLD action policy (retry / change / stop)
+from aegis.holds import CHANGE, HOLD_ACTIONS, RETRY, STOP, explain_hold, hold_action
+
+
+def test_every_action_names_a_known_reason_and_a_next_step():
+    needles = {n for n, _k, _t in HOLD_KINDS}
+    assert set(HOLD_ACTIONS) <= needles
+    assert all(a in (RETRY, CHANGE) and step for a, step in HOLD_ACTIONS.values())
+
+
+@pytest.mark.parametrize("verdict,action", [
+    ("HOLD - wire contract: billing/receipts.py: 1 side-channel hybrid site(s)", RETRY),
+    ("HOLD - mutation gate: 2 surviving mutants", RETRY),
+    ("HOLD - awaiting_answer: propose_patch", RETRY),
+    ("HOLD - context too large: 3 files", CHANGE),
+    ("HOLD - replay_divergence: transcript exhausted", CHANGE),
+    ("HOLD - precondition failed: no anchor finding", STOP),
+    ("HOLD - out of pilot scope aegis-pilot@3: conftest.py", STOP),
+    ("HOLD - signer unavailable: run aegis keygen", STOP),
+    ("HOLD - no mutants: nothing to judge", STOP),
+    ("HOLD - dependency resolution failed: hashes", STOP),
+    ("HOLD - budget", STOP),
+    ("HOLD - something nobody has seen", STOP),
+])
+def test_hold_action_is_fail_closed(verdict, action):
+    got = hold_action(verdict)
+    assert got["action"] == action and got["next_step"]
+    assert explain_hold(verdict)["action"] == action
+
+
+def test_detail_words_never_upgrade_a_stop_to_a_retry():
+    # "mutation" and "wire contract" inside the detail of a scope HOLD must not make it retryable.
+    assert hold_action("HOLD - out of pilot scope: path mutation/wire contract")["action"] == STOP
+
+
+def test_non_holds_have_no_next_step():
+    assert hold_action("SHIP") == {"action": STOP, "next_step": ""}
+    assert hold_action("NOT REQUESTED")["next_step"] == ""
+
+
+def test_free_text_gets_the_same_action_as_its_kind():
+    e = explain_hold("wire contract: billing/receipts.py: 1 side-channel hybrid site(s)")
+    assert e["kind"] == "patch" and e["action"] == RETRY
+    assert hold_action("") == {"action": STOP, "next_step": ""}

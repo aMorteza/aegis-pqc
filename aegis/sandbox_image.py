@@ -29,12 +29,31 @@ def missing_image_hint(image: str) -> str:
             f"(tag {LOCAL_TAG}). A bare python image cannot run the tests offline.")
 
 
-def dockerfile_text() -> str:
+# Other interpreters for projects whose requires-python excludes the default image's. Same Dockerfile, same tools and
+# isolation; only the base changes, pinned by multi-arch index digest (docker buildx imagetools inspect <tag>).
+PYTHON_BASES = {
+    "3.13": "python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+}
+
+
+def local_tag(python: str | None = None) -> str:
+    return LOCAL_TAG if python is None else f"aegis-sandbox-python{python}:local"
+
+
+def dockerfile_text(python: str | None = None) -> str:
     from importlib.resources import files
-    return files("aegis").joinpath("data/sandbox-python.Dockerfile").read_text(encoding="utf-8")
+    text = files("aegis").joinpath("data/sandbox-python.Dockerfile").read_text(encoding="utf-8")
+    if python is None:
+        return text
+    if python not in PYTHON_BASES:
+        raise ValueError(f"no pinned base for Python {python}; known: {', '.join(sorted(PYTHON_BASES))}")
+    lines = text.splitlines(keepends=True)
+    (i,) = [n for n, line in enumerate(lines) if line.startswith("FROM ")]
+    lines[i] = f"FROM {PYTHON_BASES[python]}\n"
+    return "".join(lines)
 
 
-def build(tag: str = LOCAL_TAG) -> int:
+def build(tag: str = LOCAL_TAG, python: str | None = None) -> int:
     """docker build from the packaged Dockerfile (stdin, no context). Returns the docker exit code."""
-    r = subprocess.run(["docker", "build", "-t", tag, "-"], input=dockerfile_text(), text=True, check=False)
+    r = subprocess.run(["docker", "build", "-t", tag, "-"], input=dockerfile_text(python), text=True, check=False)
     return r.returncode

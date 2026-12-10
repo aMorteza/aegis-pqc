@@ -37,12 +37,15 @@ Remediation runs tests in the Docker sandbox, so Docker must be available. The s
 | `aegis_context(path, work_item)` | The task, files, allowed paths and dependencies, a seed example, the patch and tests JSON schemas, and the requirements the gate enforces |
 | `aegis_qualify_patch(path, work_item, diff, test_files, rationale, ...)` | Applies the agent's unified diff with the guarded applier, runs the existing and new tests in the sandbox and the mutation gate, and signs. Returns SHIP with the attestation path, or HOLD with deterministic feedback to revise |
 | `aegis_verify(record, trusted, max_baseline_failures=0)` | Verifies a signed record or bundle against pinned signer fingerprints (required): the signature and pin, plus the inventory, plan and Merkle hashes recomputed from a run record. A format 1.4 bundle (tests that already failed before the patch, tolerated and signed) fails unless `max_baseline_failures` is at least their count; the default 0 rejects it. Eligibility and other policy flags: the standalone `tools/aegis-verify.py` |
-| `aegis_explain_hold(verdict)` | What a HOLD verdict means and what to do |
+| `aegis_explain_hold(verdict)` | What a HOLD verdict means and what to do: `kind`, `explanation`, and the `action` an agent may take (`retry`, `change` or `stop`) with its `next_step` |
 
 A typical loop: `aegis_scan` → `aegis_plan` → `aegis_context` → write the diff and tests → `aegis_qualify_patch` → on
-HOLD, read `feedback` and resubmit → on SHIP, apply the same diff to the repository (or open a PR with the run's
-`tree/`), and give relying parties the attestation and the signer fingerprint for `aegis_verify` or the standalone
-`tools/aegis-verify.py`.
+HOLD, follow `escalation.action`: `retry` means read `feedback`, fix what it names and resubmit (within the attempt
+budget); `change` means change approach first (`escalation.next_step` says how); `stop` means stop work on this item,
+because only a human can clear it (the run's `escalations.jsonl` holds the record) → on SHIP, apply the same diff to
+the repository (or open a PR with the run's `tree/`), and give relying parties the attestation and the signer
+fingerprint for `aegis_verify` or the standalone `tools/aegis-verify.py`. Every `aegis_qualify_patch` result also
+carries `run_record_signature`: the run record is signed whatever the verdict.
 
 ## Rollout
 

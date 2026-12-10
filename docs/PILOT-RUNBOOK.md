@@ -381,6 +381,25 @@ A HOLD never changes your repository. The reason is in the console line, in `ite
 `items[].transitions` of `remediation-run.json`. The reasons come from `aegis/remediate/eligibility.py`,
 `aegis/remediate/orchestrator.py`, `aegis/inference/port.py` and `aegis/attest.py`.
 
+**What an agent may do next.** `aegis_explain_hold`, every line of `escalations.jsonl` and the `escalation` field of
+`aegis_qualify_patch` carry an `action` and a `next_step`, from `HOLD_ACTIONS` in `aegis/holds.py`. An agent follows
+it without a human:
+
+| Action | Reasons | What the agent does |
+|---|---|---|
+| `retry` | rollout shape, wire contract, post-patch re-scan, awaiting_answer, mutation (survivors) | Revise the same submission using the feedback and resubmit, within the item's attempt budget |
+| `change` | context too large, invalid_output, max_tokens, replay_divergence | Change approach (split the item, `--tool-mode json`, a smaller item, a fresh live recording), then start again |
+| `stop` | everything else: precondition, scope, baseline, workspace, signing, no mutants, dependencies, budget, refusal, provider_error, unsupported, internal, and any reason not listed | Stop work on the item; the escalation record is for a human |
+
+The table is fail-closed: an unknown reason is `stop`, words inside a reason's detail never change its action, and no
+action skips or weakens a gate.
+
+**Python version.** If the repository declares `requires-python` (in `uv.lock` or `pyproject.toml`) and the sandbox
+interpreter is outside it, the item HOLDs before pip runs: `dependency manifest not resolvable: the project requires
+Python >=3.13 and the sandbox has Python 3.12.x`. Build a sandbox for that interpreter with
+`aegis sandbox build --python 3.13` (same Dockerfile and isolation, base image pinned by digest) and set
+`AEGIS_SANDBOX_IMAGE=aegis-sandbox-python3.13:local`.
+
 **Before any model call.** These cost no tokens.
 
 | Reason starts with | Meaning | What to do |
