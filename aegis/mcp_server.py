@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import os
+import subprocess
 import sys
 
 from . import __version__
@@ -309,10 +310,10 @@ class AegisTools:
         from .remediate.orchestrator import Budgets, Orchestrator
         repo = self.ws.resolve(path)
         w = self._work_item(repo, work_item)
-        claimed = self._claim_for(repo, w.id)  # (claim, why-not-recordable) when repo is a fleet claim checkout
+        claimed = self._claim_for(repo, w.id)  # (claim, why-not-recordable, hold) when repo is a claim checkout
         bkey = self.budget.claim_key(claimed[0]["claim_id"], w.id) if claimed and claimed[0] else \
             self.budget.key(repo, w.id)
-        pre = self._preflight(repo, w)
+        pre = (claimed and claimed[2]) or self._preflight(repo, w)
         if pre:
             res = {"work_item": w.id, "verdict": pre, "attempt": None, "detail": "no attempt was used",
                    "escalation": _escalation(pre)}  # no run, so no run record or escalations file
@@ -348,6 +349,7 @@ class AegisTools:
             self.budget.refund_key(bkey)
             attempt -= 1
         res = {"work_item": w.id, "verdict": verdict, "shipped": verdict == "SHIP", "attempt": attempt,
+               "attempt_used": "PATCH_PROPOSED" in states,
                "attempts_max": self.budget.max, "run_record": self.ws.rel(os.path.join(out, "remediation-run.json")),
                "states": states,
                "run_record_signature": ((rec.get("signature") or {}).get("status") or "UNSIGNED")}
@@ -373,9 +375,21 @@ class AegisTools:
             res["detail"] = "the repository's existing tests fail (or none exist) before any change"
         return self._record_claim(claimed, res, diff)
 
+    def _my_holder_id(self):
+        from .fleet import claim as C
+        if self._holder is None:
+            h = C.Holder(self.out_root)
+            try:
+                h.acquire()
+            except C.ClaimError:
+                return None
+            self._holder = h
+        return self._holder.holder_id
+
     def _claim_for(self, repo: str, item: str):
-        """None when `repo` is not under the fleet claim checkouts. Otherwise (claim, None) for an active claim that
-        holds `item`, or (claim-or-None, reason) when a result there cannot be recorded."""
+        """None when `repo` is not under the fleet claim checkouts. Otherwise (claim, None, None) for an active claim
+        of this server that holds `item`; (claim-or-None, reason, None) when a result there cannot be recorded; or
+        (None, reason, hold) when the checkout's HEAD is not the claimed head (commits are never gated)."""
         import time
         claims_root = os.path.realpath(os.path.join(self.fleet_dir, "claims"))
         if not os.path.realpath(repo).startswith(claims_root + os.sep) or not os.path.exists(self.manifest_path):
@@ -387,23 +401,35 @@ class AegisTools:
             led = L.Ledger(self.fleet_dir, fleet)
             led.verify()
         except (L.LedgerError, manifest.ManifestError, OSError, ValueError) as e:
-            return (None, f"fleet ledger unavailable: {e}")
+            return (None, f"fleet ledger unavailable: {e}", None)
         st = state_from_ledger(led.entries(), fleet)
         c = C.claim_for_path(st, fleet, repo, self.fleet_dir)
         if c is None:
-            return (None, "no claim for this checkout")
+            return (None, "no claim for this checkout", None)
+        root = os.path.join(self.fleet_dir, "claims", c["service"])
+        try:
+            head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            head = None
+        if head != c["head"]:
+            why = (f"claim checkout moved: HEAD {str(head)[:12]} is not the claimed head {c['head'][:12]}; do not "
+                   "commit in the checkout, submit diffs")
+            return (None, why, f"HOLD - {why}")
         if c["ended"]:
-            return (None, f"claim {c['claim_id']} has ended")
+            return (None, f"claim {c['claim_id']} has ended", None)
         if c["claim_id"] not in active_claims(st, time.time()):
-            return (None, f"claim {c['claim_id']} expired at {c['expires_utc']}")
+            return (None, f"claim {c['claim_id']} expired at {c['expires_utc']}", None)
+        if c.get("holder_id") != self._my_holder_id():
+            return (None, f"claim {c['claim_id']} belongs to another holder (another Aegis server)", None)
         if item not in c["items"]:
-            return (None, f"{item} is not one of claim {c['claim_id']}'s items")
-        return (c, None)
+            return (None, f"{item} is not one of claim {c['claim_id']}'s items", None)
+        return (c, None, None)
 
     def _record_claim(self, claimed, res: dict, diff: str) -> dict:
         if claimed is None:
             return res
-        claim, why = claimed
+        claim, why, _ = claimed
         if why is not None:
             res["fleet"] = {"recorded": False, "reason": why}
             return res
@@ -412,10 +438,16 @@ class AegisTools:
             res["fleet"] = {"recorded": False, "claim_id": claim["claim_id"],
                             "reason": "not a final result (attempts left or no attempt used)"}
             return res
-        fleet = manifest.load(self.manifest_path)
-        led = L.Ledger(self.fleet_dir, fleet)
-        res["fleet"] = C.record(led, fleet, claim, res, diff=diff, fleet_dir=self.fleet_dir,
-                                workspace_root=self.ws.root, actor=L.actor("mcp"))
+        import time
+        try:
+            fleet = manifest.load(self.manifest_path)
+            led = L.Ledger(self.fleet_dir, fleet)
+            res["fleet"] = C.record(led, fleet, claim, res, diff=diff, fleet_dir=self.fleet_dir,
+                                    workspace_root=self.ws.root, actor=L.actor("mcp"), now=time.time())
+        except Exception as e:  # noqa: BLE001 - a recording failure must never hide the verdict from the agent
+            res["fleet"] = {"recorded": False, "claim_id": claim["claim_id"],
+                            "reason": f"recording failed: {type(e).__name__}: {e}"}
+            return res
         if res["fleet"].get("claim_ended") and self._holder is not None and self._holder.claim_id == claim["claim_id"]:
             self._holder.set_claim(None)
         return res

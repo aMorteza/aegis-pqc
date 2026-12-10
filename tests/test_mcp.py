@@ -591,7 +591,7 @@ def test_claim_then_reference_ship_is_recorded(claim_ws):
         sub["path"] = c["path"]
         res = call(tools, "aegis_qualify_patch", sub)
         assert res["verdict"] == "SHIP", res
-        assert res["fleet"]["recorded"] is True
+        assert res["fleet"]["recorded"] is True and res["attempt_used"] is True
         assert res["fleet"]["claim_ended"] is (i == len(c["items"]) - 1)
     assert "item_result" in _kinds(root) and _kinds(root)[-1] == "code_shipped"
     assert call(tools, "aegis_fleet_claim", {})["claim"] is None
@@ -675,3 +675,46 @@ def test_second_server_cannot_claim(claim_ws):
     a, b = _claim_tools(root), _claim_tools(root)
     assert "claim_id" in call(a, "aegis_fleet_claim", {})
     assert call(b, "aegis_fleet_claim", {})["error_kind"] == "claim"
+
+
+def test_commit_in_claim_checkout_not_recorded(claim_ws):
+    root, _ = claim_ws
+    tools = _claim_tools(root)
+    c = call(tools, "aegis_fleet_claim", {})
+    co = root / c["path"]
+    victim = next((co / "tests").glob("test_*.py"))
+    victim.write_text("def test_nothing():\n    assert True\n")
+    subprocess.run(["git", "-C", str(co), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "weaken"],
+                   check=True)
+    sub = _reference(c["items"][0]["id"])
+    sub["path"] = c["path"]
+    res = call(tools, "aegis_qualify_patch", sub)
+    assert res["attempt"] is None and res["fleet"]["recorded"] is False, res
+    assert "head" in res["verdict"]
+    assert "item_result" not in _kinds(root)
+
+
+def test_foreign_server_cannot_record(claim_ws):
+    root, _ = claim_ws
+    a, b = _claim_tools(root), _claim_tools(root)
+    c = call(a, "aegis_fleet_claim", {})
+    sub = _reference(c["items"][0]["id"])
+    sub["path"] = c["path"]
+    res = call(b, "aegis_qualify_patch", sub)
+    assert res["fleet"]["recorded"] is False and "holder" in res["fleet"]["reason"]
+    assert "item_result" not in _kinds(root)
+
+
+def test_record_failure_keeps_verdict(claim_ws, monkeypatch):
+    from aegis.fleet import claim as C
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(C, "record", boom)
+    root, _ = claim_ws
+    tools = _claim_tools(root)
+    c = call(tools, "aegis_fleet_claim", {})
+    sub = _reference(c["items"][0]["id"])
+    sub["path"] = c["path"]
+    res = call(tools, "aegis_qualify_patch", sub)
+    assert res["verdict"] == "SHIP" and res["fleet"]["recorded"] is False and "disk full" in res["fleet"]["reason"]

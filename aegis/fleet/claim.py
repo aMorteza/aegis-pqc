@@ -12,8 +12,9 @@ import secrets
 import shutil
 
 from . import planner
-from .executor import _Checkout
-from .state import active_claims, state_from_ledger
+from .executor import CheckoutError, _Checkout
+from .forge import ForgeError
+from .state import active_claims, epoch, state_from_ledger
 
 HOLDER_FILE = "fleet-holder.json"
 HOLDER_LOCK = "fleet-holder.lock"
@@ -104,15 +105,22 @@ def claim_next(fleet, led, *, holder: Holder, fleet_dir: str, now: float, ttl_s:
             blocked.append({"service": a.service, "blocked_by": list(a.blocked_by)})
             continue
         sid, svc = a.service, fleet.services[a.service]
-        if sid in taken:
+        # re-fold right before the reset: an earlier service's preflight can take minutes, and the reset below
+        # (checkout -f, clean -ffdx) must never wipe a tree another holder claimed meanwhile
+        if sid in taken or sid in {c["service"] for c in
+                                   active_claims(state_from_ledger(led.entries(), fleet), now).values()}:
             skipped.append({"service": sid, "reason": "claimed by another holder"})
             continue
-        co = _Checkout(svc, _checkout_dir(fleet_dir, sid))
+        try:
+            co = _Checkout(svc, _checkout_dir(fleet_dir, sid))
+            src = co.subdir(svc.path)
+        except (CheckoutError, ForgeError, OSError, ValueError) as err:
+            skipped.append({"service": sid, "reason": f"checkout failed: {err}"})
+            continue
         hold = st.holds.get(sid)
         if hold and hold.get("head") == co.head:
             skipped.append({"service": sid, "reason": "held at this head: " + "; ".join(hold["reasons"])})
             continue
-        src = co.subdir(svc.path)
         report = preflight(src, os.path.join(fleet_dir, "preflight", sid))
         rows = report.get("items") or []
         ready = [{k: r.get(k) for k in ("id", "policy", "directory", "files")} for r in rows
@@ -166,8 +174,8 @@ def is_terminal(result: dict) -> bool:
     verdict = result.get("verdict")
     if verdict in ("SHIP", "HOLD - budget"):
         return True
-    if result.get("attempt") is None:
-        return False
+    if result.get("attempt") is None or result.get("attempt_used") is False:
+        return False  # no attempt used (environment, dirty tree, refunded run): never a repository result
     if (result.get("escalation") or {}).get("action") == "stop":
         return True
     return result.get("attempt") == result.get("attempts_max")
@@ -179,10 +187,26 @@ def _sha3_file(path):
 
 
 def record(led, fleet, claim: dict, result: dict, *, diff: str, fleet_dir: str, workspace_root: str,
-           actor: str) -> dict:
-    """Append the item's terminal result; when it is the claim's last item, append code_shipped or hold."""
+           actor: str, now: float) -> dict:
+    """Append the item's terminal result; when it is the claim's last item, append code_shipped or hold.
+    Refused (recorded: false) when the claim has ended or expired at `now`, or the item already has a result."""
     sid, cid, head = claim["service"], claim["claim_id"], claim["head"]
     items, item = _item_ids(claim["items"]), result["work_item"]
+
+    def refusal(entries):
+        c = state_from_ledger(entries, fleet).claims.get(cid)
+        if c is None or c["ended"]:
+            return f"claim {cid} has ended"
+        if epoch(c["expires_utc"]) <= now:
+            return f"claim {cid} expired at {c['expires_utc']}"
+        if any(e["kind"] == "item_result" and e["data"].get("claim_id") == cid and e["data"].get("item") == item
+               for e in entries):
+            return f"{item} already has a result for this claim"
+        return None
+
+    why = refusal(led.entries())
+    if why:
+        return {"recorded": False, "claim_id": cid, "reason": why}
     rr = os.path.join(workspace_root, result.get("run_record") or "")
     data = {"service": sid, "claim_id": cid, "item": item, "head": head, "verdict": result["verdict"],
             "attempt": result.get("attempt"),
@@ -198,12 +222,8 @@ def record(led, fleet, claim: dict, result: dict, *, diff: str, fleet_dir: str, 
         if result.get("signer"):
             data["signer_fp"] = result["signer"]
 
-    def seen(entries):
-        return any(e["kind"] == "item_result" and e["data"].get("claim_id") == cid and e["data"].get("item") == item
-                   for e in entries)
-
-    if led.append("item_result", data, actor, skip_if=seen) is None:
-        return {"recorded": False, "claim_id": cid, "reason": f"{item} already has a result for this claim"}
+    if led.append("item_result", data, actor, skip_if=lambda en: refusal(en) is not None) is None:
+        return {"recorded": False, "claim_id": cid, "reason": refusal(led.entries()) or "refused"}
     entries = led.entries()
     results = {e["data"]["item"]: e["data"] for e in entries
                if e["kind"] == "item_result" and e["data"].get("claim_id") == cid}

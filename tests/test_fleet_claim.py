@@ -116,6 +116,8 @@ def test_not_ready_items_listed(env, tmp_path):
     ({"verdict": "HOLD - budget", "escalation": {"action": "stop"}}, True),
     ({"verdict": "HOLD - mutation gate", "attempt": 4, "attempts_max": 4, "escalation": {"action": "retry"}}, True),
     ({"verdict": "HOLD - dirty worktree", "attempt": None, "escalation": {"action": "stop"}}, False),
+    ({"verdict": "HOLD - sandbox: docker unavailable", "attempt": 0, "attempts_max": 4, "attempt_used": False,
+      "escalation": {"action": "stop"}}, False),
 ])
 def test_is_terminal_table(res, want):
     assert C.is_terminal(res) is want
@@ -141,7 +143,7 @@ def test_record_ship_copies_bundle_and_ends_claim(env, tmp_path):
     h.acquire()
     claim = _claim(env, h)
     out = C.record(led, fleet, claim, _result(tmp_path, "ws", "wi-a"), diff="--- a\n+++ b\n",
-                   fleet_dir=fdir, workspace_root=str(tmp_path / "ws"), actor=ACTOR)
+                   fleet_dir=fdir, workspace_root=str(tmp_path / "ws"), actor=ACTOR, now=NOW)
     assert out == {"recorded": True, "claim_id": claim["claim_id"], "remaining_items": [], "claim_ended": True}
     bdir = os.path.join(fdir, "bundles", "tok", claim["head"][:12])
     att = open(os.path.join(bdir, "wi-a.json"), "rb").read()
@@ -157,10 +159,10 @@ def test_record_mixed_writes_hold_and_next_claim_moves_on(env, tmp_path):
     h.acquire()
     claim = _claim(env, h, pf=ready("wi-a", "wi-b"))
     first = C.record(led, fleet, claim, _result(tmp_path, "ws", "wi-a"), diff="d", fleet_dir=fdir,
-                     workspace_root=str(tmp_path / "ws"), actor=ACTOR)
+                     workspace_root=str(tmp_path / "ws"), actor=ACTOR, now=NOW)
     assert first["claim_ended"] is False and first["remaining_items"] == ["wi-b"]
     C.record(led, fleet, claim, _result(tmp_path, "ws", "wi-b", "HOLD - refusal"), diff="d", fleet_dir=fdir,
-             workspace_root=str(tmp_path / "ws"), actor=ACTOR)
+             workspace_root=str(tmp_path / "ws"), actor=ACTOR, now=NOW)
     [hold] = [e["data"] for e in led.entries() if e["kind"] == "hold"]
     assert hold["claim_id"] == claim["claim_id"] and hold["reasons"] == ["wi-b: HOLD - refusal"]
     assert _claim(env, h)["service"] == "tok2"  # the holder's ended claim is dropped, not returned
@@ -175,3 +177,44 @@ def test_find_claim_by_path(env, tmp_path):
     assert C.find_claim(st, fleet, claim["path"], fdir, NOW)["claim_id"] == claim["claim_id"]
     assert C.find_claim(st, fleet, str(tmp_path), fdir, NOW) is None
     assert C.find_claim(st, fleet, claim["path"], fdir, NOW + TTL + 1) is None
+
+
+def test_record_refused_after_expiry(env, tmp_path):
+    fleet, led, fdir = env
+    h = C.Holder(str(tmp_path / "o"))
+    h.acquire()
+    claim = _claim(env, h)
+    before = len(led.entries())
+    out = C.record(led, fleet, claim, _result(tmp_path, "ws", "wi-a"), diff="d", fleet_dir=fdir,
+                   workspace_root=str(tmp_path / "ws"), actor=ACTOR, now=NOW + TTL + 1)
+    assert out["recorded"] is False and "expired" in out["reason"]
+    assert len(led.entries()) == before
+
+
+def test_bad_repo_is_skipped_not_fatal(env, tmp_path):
+    fleet, led, fdir = env
+    os.makedirs(os.path.join(fdir, "claims", "tok"))
+    open(os.path.join(fdir, "claims", "tok", "junk"), "w").close()  # exists and is not a git checkout
+    h = C.Holder(str(tmp_path / "o"))
+    h.acquire()
+    r = _claim(env, h)
+    assert r["service"] == "tok2" and r["skipped"][0]["service"] == "tok"
+
+
+def test_claim_refolds_before_reset(env, tmp_path):
+    fleet, led, fdir = env
+    other = {"service": "tok2", "claim_id": "cl-other", "holder_id": "h-other", "head": "0" * 40,
+             "items": ["wi-x"], "not_ready": [], "expires_utc": C._iso(NOW + TTL)}
+    marker = os.path.join(fdir, "claims", "tok2", "work-in-progress")
+
+    def pf(src, out_dir):
+        if src.endswith(os.path.join("claims", "tok")):  # while tok is checked, another holder claims tok2
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            open(marker, "w").close()
+            led.append("claim", other, ACTOR)
+            return {"items": []}
+        return ready("wi-a")(src, out_dir)
+    h = C.Holder(str(tmp_path / "o"))
+    h.acquire()
+    r = _claim(env, h, pf=pf)
+    assert r["claim"] is None and os.path.exists(marker)
