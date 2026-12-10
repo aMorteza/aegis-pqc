@@ -357,17 +357,33 @@ def _code_only_script(tmp_path, name, test_path, tests, deps):
     return p, tp
 
 
-def _assert_cargo_lock_matches(produced: Path, reference: str, deps: dict) -> None:
-    """The declared crates resolve to the reference versions and every registry package is hash-pinned.
+def _cargo_compatible(got: str, ref: str) -> bool:
+    """Cargo's default (caret) compatibility: same leftmost non-zero component, and got >= ref."""
+    g = tuple(int(x) for x in got.split("-")[0].split("."))
+    r = tuple(int(x) for x in ref.split("-")[0].split("."))
+    width = 1 if r[0] else 2
+    return g[:width] == r[:width] and g >= r
 
-    Transitive crates are not compared: a new semver-compatible release upstream (for example ctutils
-    0.4.8 -> 0.4.9) changes them without any change in Aegis."""
+
+def test_cargo_compatible():
+    assert _cargo_compatible("0.1.3", "0.1.2") and _cargo_compatible("0.1.2", "0.1.2")
+    assert _cargo_compatible("1.4.0", "1.2.9")
+    assert not _cargo_compatible("0.2.0", "0.1.2") and not _cargo_compatible("0.1.1", "0.1.2")
+    assert not _cargo_compatible("2.0.0", "1.9.9")
+
+
+def _assert_cargo_lock_matches(produced: Path, reference: str, deps: dict) -> None:
+    """The declared crates resolve to a release Cargo treats as compatible with the reference version (same
+    major, or same major.minor below 1.0), no older than it, and every registry package is hash-pinned.
+
+    Exact versions are not compared: `cargo add` takes the newest compatible release, so a new upstream release
+    (ml-dsa 0.1.2 -> 0.1.3, ctutils 0.4.8 -> 0.4.9) changes the lockfile without any change in Aegis."""
     import tomllib
     got = {p["name"]: p for p in tomllib.loads(produced.read_text())["package"]}
     ref = {p["name"]: p for p in tomllib.loads(reference)["package"]}
     for n in deps:
         assert n in got, n
-        assert got[n]["version"] == ref[n]["version"], (n, got[n]["version"], ref[n]["version"])
+        assert _cargo_compatible(got[n]["version"], ref[n]["version"]), (n, got[n]["version"], ref[n]["version"])
     for p in got.values():
         if p.get("source", "").startswith("registry+"):
             assert len(p.get("checksum", "")) == 64, p["name"]
