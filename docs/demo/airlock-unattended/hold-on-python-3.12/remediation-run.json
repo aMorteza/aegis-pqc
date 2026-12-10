@@ -1,0 +1,860 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "remediation-run",
+  "started_utc": "2026-12-09T12:46:44.355503+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "unknown-model",
+    "adapter_version": "answer-book-1"
+  },
+  "sandbox": "docker",
+  "items": [
+    {
+      "id": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "language": "Python",
+      "directory": "",
+      "files": [
+        "conftest.py"
+      ],
+      "state": "HOLD",
+      "attempts": 0,
+      "verdict": "HOLD - out of pilot scope aegis-pilot@3: conftest.py: excluded by scope pattern conftest.py",
+      "baseline_tolerated": 0,
+      "transitions": [
+        {
+          "state": "HOLD",
+          "attempt": 0,
+          "note": "HOLD - out of pilot scope aegis-pilot@3: conftest.py: excluded by scope pattern conftest.py"
+        }
+      ],
+      "inference": [],
+      "applied_diff": "",
+      "test_attempts": 0,
+      "patch_source": "model",
+      "mutants": [],
+      "survivors": [],
+      "gate": null,
+      "bundle": null,
+      "pr": null,
+      "rollout": null,
+      "findings": [
+        "F1-640ff6ff659c18f67d2267b77ff3491c",
+        "F1-c095d9623287127fa3761ce8d875e865",
+        "F1-c6898bfb89eb7bfd87090880292a9fdd",
+        "F1-eea1b93fbf9ef49ebca0142d6fd5b70f"
+      ],
+      "eligibility": {
+        "eligible": false,
+        "preconditions_passed": true,
+        "in_scope": false,
+        "scope_overridden": false,
+        "failures": [],
+        "scope_failures": [
+          "conftest.py: excluded by scope pattern conftest.py"
+        ],
+        "findings": [
+          {
+            "id": "F1-640ff6ff659c18f67d2267b77ff3491c",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-c095d9623287127fa3761ce8d875e865",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-c6898bfb89eb7bfd87090880292a9fdd",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-eea1b93fbf9ef49ebca0142d6fd5b70f",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          }
+        ],
+        "policy": {
+          "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+          "language": "Python",
+          "sha3": "be45f4554b5b9a674f62043f07a984a901362e0f36d7ed5798de01f6df91a2aa"
+        },
+        "verdict": "HOLD - out of pilot scope aegis-pilot@3: conftest.py: excluded by scope pattern conftest.py"
+      },
+      "dependency_change": null,
+      "findings_left": [],
+      "rollout_helper": null,
+      "wire_contract": null,
+      "rollout_shape": null,
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "latency_ms": 0
+      }
+    },
+    {
+      "id": "wi-8844c294",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "language": "Python",
+      "directory": "src/checkpoint",
+      "files": [
+        "src/checkpoint/service.py",
+        "src/checkpoint/signing.py"
+      ],
+      "state": "HOLD",
+      "attempts": 0,
+      "verdict": "HOLD - dependency manifest not resolvable: the project requires Python >=3.13 and the sandbox has Python 3.12.16; use a sandbox image whose Python matches (AEGIS_SANDBOX_IMAGE)",
+      "baseline_tolerated": 0,
+      "transitions": [
+        {
+          "state": "HOLD",
+          "attempt": 0,
+          "note": "dependency manifest not resolvable: the project requires Python >=3.13 and the sandbox has Python 3.12.16; use a sandbox image whose Python matches (AEGIS_SANDBOX_IMAGE)"
+        }
+      ],
+      "inference": [],
+      "applied_diff": "",
+      "test_attempts": 0,
+      "patch_source": "model",
+      "mutants": [],
+      "survivors": [],
+      "gate": null,
+      "bundle": null,
+      "pr": null,
+      "rollout": null,
+      "findings": [
+        "F1-1d3d0ee95aa66c792ea24109d939d847",
+        "F1-3a5daaa5f4586570092b30ed946c3145",
+        "F1-410b47c72caf7c2fd31d599eba074e25",
+        "F1-71f81d21baeae30cd37c9b03b81e9287",
+        "F1-769f6b36b936e9693c877433179ae2d9",
+        "F1-7d0963f5601ca54f3ca6ced15f1e48a9",
+        "F1-976aad243a9714808cd2ff0de3798831",
+        "F1-9f4149a1e06dde05b50906686e7fd7b4",
+        "F1-a58d4381ab42b82e00930a1bf740fa9e",
+        "F1-acbbca0245d8878b177ec77b9a846c7a",
+        "F1-bcd7477bb5717aa8973577ef6135ba43",
+        "F1-cac8f6eaef76c944d779bdfc39779e37",
+        "F1-cfab3b615f24fa0ea8b569dbd17e9e1b",
+        "F1-e65a55259ac86c65e6798e9a79ba863f",
+        "F1-e95b520cd00ba7065f76d90f5d312b4d",
+        "F1-fc2759715e55b9e377b1030257320716"
+      ],
+      "eligibility": {
+        "eligible": true,
+        "preconditions_passed": true,
+        "in_scope": true,
+        "scope_overridden": false,
+        "failures": [],
+        "scope_failures": [],
+        "findings": [
+          {
+            "id": "F1-1d3d0ee95aa66c792ea24109d939d847",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-3a5daaa5f4586570092b30ed946c3145",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-410b47c72caf7c2fd31d599eba074e25",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-71f81d21baeae30cd37c9b03b81e9287",
+            "rule": "ED25519",
+            "pattern": null,
+            "role": "companion"
+          },
+          {
+            "id": "F1-769f6b36b936e9693c877433179ae2d9",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-7d0963f5601ca54f3ca6ced15f1e48a9",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-976aad243a9714808cd2ff0de3798831",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-9f4149a1e06dde05b50906686e7fd7b4",
+            "rule": "ED25519",
+            "pattern": null,
+            "role": "companion"
+          },
+          {
+            "id": "F1-a58d4381ab42b82e00930a1bf740fa9e",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-acbbca0245d8878b177ec77b9a846c7a",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-bcd7477bb5717aa8973577ef6135ba43",
+            "rule": "ED25519",
+            "pattern": null,
+            "role": "companion"
+          },
+          {
+            "id": "F1-cac8f6eaef76c944d779bdfc39779e37",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-cfab3b615f24fa0ea8b569dbd17e9e1b",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-e65a55259ac86c65e6798e9a79ba863f",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-e95b520cd00ba7065f76d90f5d312b4d",
+            "rule": "ED25519",
+            "pattern": null,
+            "role": "companion"
+          },
+          {
+            "id": "F1-fc2759715e55b9e377b1030257320716",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          }
+        ],
+        "policy": {
+          "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+          "language": "Python",
+          "sha3": "be45f4554b5b9a674f62043f07a984a901362e0f36d7ed5798de01f6df91a2aa"
+        },
+        "verdict": ""
+      },
+      "dependency_change": null,
+      "findings_left": [],
+      "rollout_helper": null,
+      "wire_contract": null,
+      "rollout_shape": null,
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "latency_ms": 0
+      }
+    },
+    {
+      "id": "wi-7ddbab25",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "language": "Python",
+      "directory": "src/executor",
+      "files": [
+        "src/executor/execute.py",
+        "src/executor/service.py",
+        "src/executor/verify.py"
+      ],
+      "state": "HOLD",
+      "attempts": 0,
+      "verdict": "HOLD - dependency manifest not resolvable: the project requires Python >=3.13 and the sandbox has Python 3.12.16; use a sandbox image whose Python matches (AEGIS_SANDBOX_IMAGE)",
+      "baseline_tolerated": 0,
+      "transitions": [
+        {
+          "state": "HOLD",
+          "attempt": 0,
+          "note": "dependency manifest not resolvable: the project requires Python >=3.13 and the sandbox has Python 3.12.16; use a sandbox image whose Python matches (AEGIS_SANDBOX_IMAGE)"
+        }
+      ],
+      "inference": [],
+      "applied_diff": "",
+      "test_attempts": 0,
+      "patch_source": "model",
+      "mutants": [],
+      "survivors": [],
+      "gate": null,
+      "bundle": null,
+      "pr": null,
+      "rollout": null,
+      "findings": [
+        "F1-0c04512b2a5b3b6b37ec8f54f91087ff",
+        "F1-13232b568b1d7682f7b2451995227738",
+        "F1-142496bffecfe11928c0112f56815c1e",
+        "F1-43ca52c005ff5b12b48514c40d1b8ee1",
+        "F1-6b582961e85bb7e182c89af561cb9022",
+        "F1-a3c2c933f9f5f66c99260eb61c24dab1",
+        "F1-c923074df680593bc78c988bc9f4a809"
+      ],
+      "eligibility": {
+        "eligible": true,
+        "preconditions_passed": true,
+        "in_scope": true,
+        "scope_overridden": false,
+        "failures": [],
+        "scope_failures": [],
+        "findings": [
+          {
+            "id": "F1-0c04512b2a5b3b6b37ec8f54f91087ff",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-13232b568b1d7682f7b2451995227738",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-142496bffecfe11928c0112f56815c1e",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-43ca52c005ff5b12b48514c40d1b8ee1",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-6b582961e85bb7e182c89af561cb9022",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-a3c2c933f9f5f66c99260eb61c24dab1",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          },
+          {
+            "id": "F1-c923074df680593bc78c988bc9f4a809",
+            "rule": "ED25519",
+            "pattern": "PY-ED25519-001",
+            "role": "anchor"
+          }
+        ],
+        "policy": {
+          "id": "ED25519 -> HYBRID-ED25519-MLDSA65",
+          "language": "Python",
+          "sha3": "be45f4554b5b9a674f62043f07a984a901362e0f36d7ed5798de01f6df91a2aa"
+        },
+        "verdict": ""
+      },
+      "dependency_change": null,
+      "findings_left": [],
+      "rollout_helper": null,
+      "wire_contract": null,
+      "rollout_shape": null,
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "latency_ms": 0
+      }
+    }
+  ],
+  "scope": {
+    "id": "aegis-pilot",
+    "version": "3",
+    "sha3": "08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd",
+    "override": false,
+    "override_reason": ""
+  },
+  "finding_ids": [
+    "F1-01027ddac680123c547c53af54806259",
+    "F1-05e93d745a0776d66a3f1b40ebe8d696",
+    "F1-0bde8202f301f2d44b4eb52b6fed5382",
+    "F1-0c04512b2a5b3b6b37ec8f54f91087ff",
+    "F1-0f28ffadb9f68f3a376a999b1347a7d3",
+    "F1-13232b568b1d7682f7b2451995227738",
+    "F1-142496bffecfe11928c0112f56815c1e",
+    "F1-150ebccbc42e37f57ffbeb1a03a04eb0",
+    "F1-173fdcf4984740d3304f370e3aaf7dc5",
+    "F1-1d12049c340c381fa6b3845fbb21ae9a",
+    "F1-1d3d0ee95aa66c792ea24109d939d847",
+    "F1-215042b4b7b0ea423ec0c7aceb8f51d9",
+    "F1-253f5a7e1c8727cb3a3a9cd88ec41fcd",
+    "F1-25bfe26839ad54449df7ea56722a5256",
+    "F1-2644c263b0ba4a9f6dd32e3f0e116461",
+    "F1-2ad1a7d2a518cb638d0ffb030cea88c5",
+    "F1-33dba381662f2ced255c471f573ae912",
+    "F1-34514285264867651dc7de384d784120",
+    "F1-388138375d874a95045b781f53794e48",
+    "F1-39f59b847a7fdf78fd150218211ea303",
+    "F1-3a5daaa5f4586570092b30ed946c3145",
+    "F1-3b135f655043a80e100931615a0bb712",
+    "F1-410b47c72caf7c2fd31d599eba074e25",
+    "F1-43ca52c005ff5b12b48514c40d1b8ee1",
+    "F1-44ac3bb9df84bbb742daa0f3287b3f93",
+    "F1-44fe8cb922abdbe9d8eaa7fe44f4d8f5",
+    "F1-4555c04009038ccf908a3676845849c8",
+    "F1-45ecb73e8a389ca620ea397643d4d056",
+    "F1-53d39c4b9d3ef9239b6e638c49e1192f",
+    "F1-5563b98efacb8f30f3169f9803d81dc5",
+    "F1-59f5aa125705ab7af749ef37474df7f2",
+    "F1-60dadd69d6d1e866747433f2aca33525",
+    "F1-640ff6ff659c18f67d2267b77ff3491c",
+    "F1-64fa303daf6e9b4b08bebc063593709f",
+    "F1-6b582961e85bb7e182c89af561cb9022",
+    "F1-712940f5fdd03a5807926351db6e8a42",
+    "F1-71f81d21baeae30cd37c9b03b81e9287",
+    "F1-769f6b36b936e9693c877433179ae2d9",
+    "F1-794212554d53c6289864b81f8d9ffc8e",
+    "F1-7950eed2e80777a4531b4bce2ead83ec",
+    "F1-7c49e86c1c0cc001d79494e5d9bec571",
+    "F1-7d0963f5601ca54f3ca6ced15f1e48a9",
+    "F1-82ded990edc25b4c268e5cfd340d0876",
+    "F1-8822e57b66c5610630b65ebd38f53a79",
+    "F1-976aad243a9714808cd2ff0de3798831",
+    "F1-9974b764b0fe8b77d95739503ea2589b",
+    "F1-9b18b7709612345546bd72817f1feadb",
+    "F1-9b71897a67cac995dad9083fb547daea",
+    "F1-9f0e5331aca55d68e9b9ed3c4559b2e0",
+    "F1-9f4149a1e06dde05b50906686e7fd7b4",
+    "F1-9fc0cf709a641648c12f1bfac5a32632",
+    "F1-a3c2c933f9f5f66c99260eb61c24dab1",
+    "F1-a58d4381ab42b82e00930a1bf740fa9e",
+    "F1-a89757ba0116ecc351bf983c2c04ca1a",
+    "F1-aa6845decc53b62d276270ec4d05ae4c",
+    "F1-acbbca0245d8878b177ec77b9a846c7a",
+    "F1-bcd7477bb5717aa8973577ef6135ba43",
+    "F1-c032e1e2713bcbf8e22ae8cbd68c216a",
+    "F1-c095d9623287127fa3761ce8d875e865",
+    "F1-c5935b7e5aec6bd73f6f5853f4b84863",
+    "F1-c6898bfb89eb7bfd87090880292a9fdd",
+    "F1-c923074df680593bc78c988bc9f4a809",
+    "F1-ca5f1ced78c848a1f39a2c3e095969f8",
+    "F1-cac8f6eaef76c944d779bdfc39779e37",
+    "F1-cfab3b615f24fa0ea8b569dbd17e9e1b",
+    "F1-d2d3644ee2f2efdec5308bc8715f78dc",
+    "F1-d6ef387b5aeb24d4865dcc59610ce4de",
+    "F1-da924d8450a20e5b7bad1d8f353b4620",
+    "F1-e4f48c4a54a0ec36531f8190a9bfa96e",
+    "F1-e65a55259ac86c65e6798e9a79ba863f",
+    "F1-e90c66c5a2b3b583bd91e38830e04065",
+    "F1-e95b520cd00ba7065f76d90f5d312b4d",
+    "F1-eea1b93fbf9ef49ebca0142d6fd5b70f",
+    "F1-ef6218803762369c20fe42ca0b5c7db4",
+    "F1-f2a8133d4a7cd5972dfad30bf5e5d723",
+    "F1-f3ccb60155e20d7c49c791b30e629f0a",
+    "F1-fbc04876e0c00b0de527539c45e972b0",
+    "F1-fc2759715e55b9e377b1030257320716"
+  ],
+  "unplanned": [
+    {
+      "id": "F1-2644c263b0ba4a9f6dd32e3f0e116461",
+      "rule": "ED25519",
+      "file": "eval/test_signature_tamper.py",
+      "line": 5,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-9fc0cf709a641648c12f1bfac5a32632",
+      "rule": "ED25519",
+      "file": "eval/test_signature_tamper.py",
+      "line": 16,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-c5935b7e5aec6bd73f6f5853f4b84863",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 10,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-388138375d874a95045b781f53794e48",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 68,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-0f28ffadb9f68f3a376a999b1347a7d3",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 93,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-39f59b847a7fdf78fd150218211ea303",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 115,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-3b135f655043a80e100931615a0bb712",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 141,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-64fa303daf6e9b4b08bebc063593709f",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 167,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-7950eed2e80777a4531b4bce2ead83ec",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 201,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-34514285264867651dc7de384d784120",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 207,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-45ecb73e8a389ca620ea397643d4d056",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 234,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-9974b764b0fe8b77d95739503ea2589b",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 255,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-e4f48c4a54a0ec36531f8190a9bfa96e",
+      "rule": "ED25519",
+      "file": "eval/test_tamper_rejection.py",
+      "line": 276,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-794212554d53c6289864b81f8d9ffc8e",
+      "rule": "ED25519",
+      "file": "src/checkpoint/signing.py",
+      "line": 56,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-0bde8202f301f2d44b4eb52b6fed5382",
+      "rule": "ED25519",
+      "file": "src/checkpoint/signing.py",
+      "line": 71,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-1d12049c340c381fa6b3845fbb21ae9a",
+      "rule": "ED25519",
+      "file": "src/executor/service.py",
+      "line": 4,
+      "reason": "mention in a comment or docstring, not a usage"
+    },
+    {
+      "id": "F1-4555c04009038ccf908a3676845849c8",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_service.py",
+      "line": 8,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-a89757ba0116ecc351bf983c2c04ca1a",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_service.py",
+      "line": 25,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-7c49e86c1c0cc001d79494e5d9bec571",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_service.py",
+      "line": 65,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-44ac3bb9df84bbb742daa0f3287b3f93",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_service.py",
+      "line": 128,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-9b18b7709612345546bd72817f1feadb",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_store_lifecycle.py",
+      "line": 9,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-c032e1e2713bcbf8e22ae8cbd68c216a",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_store_lifecycle.py",
+      "line": 33,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-2ad1a7d2a518cb638d0ffb030cea88c5",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_store_lifecycle.py",
+      "line": 49,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-9f0e5331aca55d68e9b9ed3c4559b2e0",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_store_lifecycle.py",
+      "line": 73,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-8822e57b66c5610630b65ebd38f53a79",
+      "rule": "ED25519",
+      "file": "tests/test_checkpoint_store_lifecycle.py",
+      "line": 93,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-59f5aa125705ab7af749ef37474df7f2",
+      "rule": "ED25519",
+      "file": "tests/test_execute.py",
+      "line": 5,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-ca5f1ced78c848a1f39a2c3e095969f8",
+      "rule": "ED25519",
+      "file": "tests/test_execute.py",
+      "line": 15,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-5563b98efacb8f30f3169f9803d81dc5",
+      "rule": "ED25519",
+      "file": "tests/test_execute_live.py",
+      "line": 7,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-33dba381662f2ced255c471f573ae912",
+      "rule": "ED25519",
+      "file": "tests/test_execute_live.py",
+      "line": 16,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-173fdcf4984740d3304f370e3aaf7dc5",
+      "rule": "ED25519",
+      "file": "tests/test_execute_live.py",
+      "line": 34,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-215042b4b7b0ea423ec0c7aceb8f51d9",
+      "rule": "ED25519",
+      "file": "tests/test_execute_live.py",
+      "line": 49,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-60dadd69d6d1e866747433f2aca33525",
+      "rule": "ED25519",
+      "file": "tests/test_execute_live.py",
+      "line": 66,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-82ded990edc25b4c268e5cfd340d0876",
+      "rule": "ED25519",
+      "file": "tests/test_executor_service.py",
+      "line": 5,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-150ebccbc42e37f57ffbeb1a03a04eb0",
+      "rule": "ED25519",
+      "file": "tests/test_executor_service.py",
+      "line": 15,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-da924d8450a20e5b7bad1d8f353b4620",
+      "rule": "ED25519",
+      "file": "tests/test_executor_service.py",
+      "line": 34,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-e90c66c5a2b3b583bd91e38830e04065",
+      "rule": "ED25519",
+      "file": "tests/test_executor_service.py",
+      "line": 49,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-f2a8133d4a7cd5972dfad30bf5e5d723",
+      "rule": "ED25519",
+      "file": "tests/test_executor_service.py",
+      "line": 66,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-ef6218803762369c20fe42ca0b5c7db4",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 7,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-f3ccb60155e20d7c49c791b30e629f0a",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 80,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-d2d3644ee2f2efdec5308bc8715f78dc",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 138,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-25bfe26839ad54449df7ea56722a5256",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 174,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-44fe8cb922abdbe9d8eaa7fe44f4d8f5",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 189,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-d6ef387b5aeb24d4865dcc59610ce4de",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 202,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-9b71897a67cac995dad9083fb547daea",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 214,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-01027ddac680123c547c53af54806259",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 243,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-aa6845decc53b62d276270ec4d05ae4c",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 259,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-05e93d745a0776d66a3f1b40ebe8d696",
+      "rule": "ED25519",
+      "file": "tests/test_orchestrator.py",
+      "line": 277,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-fbc04876e0c00b0de527539c45e972b0",
+      "rule": "ED25519",
+      "file": "tests/test_signing.py",
+      "line": 7,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-53d39c4b9d3ef9239b6e638c49e1192f",
+      "rule": "ED25519",
+      "file": "tests/test_signing.py",
+      "line": 13,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-253f5a7e1c8727cb3a3a9cd88ec41fcd",
+      "rule": "ED25519",
+      "file": "tests/test_signing.py",
+      "line": 28,
+      "reason": "test file: tests are updated by the item that migrates the code they test"
+    },
+    {
+      "id": "F1-712940f5fdd03a5807926351db6e8a42",
+      "rule": "TLS_CLASSICAL",
+      "file": "src/common/error_ids.py",
+      "line": 37,
+      "reason": "no remediation policy for rule TLS_CLASSICAL"
+    }
+  ],
+  "dependencies": {
+    "status": "failed",
+    "reason": "dependency manifest not resolvable: the project requires Python >=3.13 and the sandbox has Python 3.12.16; use a sandbox image whose Python matches (AEGIS_SANDBOX_IMAGE)",
+    "index_url": "https://pypi.org/simple"
+  },
+  "test_command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "-rfE",
+    "--continue-on-collection-errors"
+  ],
+  "baseline_tests_pass": false,
+  "finished_utc": "2026-12-09T12:46:44.764036+00:00",
+  "agent_transcript": {
+    "status": "none",
+    "note": "no agent loop ran in this process (single-shot or external agent)"
+  },
+  "signature": {
+    "algorithm": "ML-DSA-65 (FIPS 204)",
+    "status": "SIGNED",
+    "backend": "local-key-file",
+    "key_id": "2215a5b9ac7d82f43668b2b25aba7f0d34bdb62072e16bf87225f6d622a0338b",
+    "public_key_b64": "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",
+    "signature_b64": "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",
+    "signed_message": "AEGIS-RUN-v1 || hex(SHA3-256(canonical_json(run record - signature)))"
+  }
+}

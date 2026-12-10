@@ -1,0 +1,4 @@
+{"tool": "plan", "args": {"path": "airlock"}}
+{"tool": "context", "args": {"path": "airlock", "work_item": "wi-8844c294"}}
+{"tool": "context", "args": {"path": "airlock", "work_item": "wi-7ddbab25"}}
+{"tool": "scan", "args": {"path": "airlock"}}
