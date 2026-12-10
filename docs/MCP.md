@@ -93,6 +93,7 @@ The manifest and the ledger directory are server configuration, resolved inside 
 | `aegis_fleet_plan()` | The planner's next actions, allowed or blocked with reasons, and `blocked_pull_requests` (same as `aegis fleet plan --json`) |
 | `aegis_fleet_discover()` | Looks for undeclared signer-verifier relationships; records `edge_suggested` entries only, never accepts one |
 | `aegis_fleet_next()` | Next fleet step. **A dry run** (no pushes, no model calls) unless the server was started with `--fleet-execute` |
+| `aegis_fleet_claim()` | Claim the next Python service for *you* to migrate (local mode: no pushes, no pull requests, no Aegis model calls; does not need `--fleet-execute`). Returns the checkout `path`, its `READY` items and `not_ready` items, or `claim: null` with `skipped` and `blocked` when nothing is left |
 
 None of these tools takes an argument. In particular nothing the agent passes can turn on execution:
 `--fleet-execute` is a server command-line flag set by the operator. With it, `aegis_fleet_next` behaves like
@@ -107,6 +108,23 @@ because the repository did not change, and recovered pull requests use nothing. 
 its code action returns `{"error": "MCP fleet budget: ...", "error_kind": "budget"}` without a model call, so an
 agent calling `aegis_fleet_next` in a loop cannot spend without bound. An operator resets with
 `aegis mcp --reset-budgets`.
+
+**Fleet claims (local mode).** `aegis_fleet_claim` lets the agent that just finished an item pull the next one:
+`aegis_fleet_claim` → for each item `aegis_context` → `aegis_qualify_patch` on the returned path (revise on feedback)
+→ `aegis_fleet_claim` again until it returns no claim. Aegis picks the service (the planner's order, skipping services
+held at the same head and services whose zero-token preflight has no `READY` item, without writing anything for
+those). It checks the repository out under `<fleet-dir>/claims/<service>` and writes a signed `claim` entry that expires
+after `--claim-ttl` seconds (default 14400). The agent must not edit the checkout; it submits diffs.
+
+There is no tool to record a result. `aegis_qualify_patch` on a claimed checkout records final results itself, signed
+with the server's writer key: a SHIP (the attestation and the diff are copied to
+`<fleet-dir>/bundles/<service>/<head[:12]>/`), a HOLD whose action is `stop`, or the last allowed attempt. Retries
+with attempts left and checks that used no attempt are not recorded. Its result gains
+`fleet: {recorded, claim_id, remaining_items, claim_ended}`, or `recorded: false` with a reason (claim expired or
+ended, item not in the claim, not a final result). When the last item is final, Aegis writes `code_shipped` (every
+item shipped) or `hold` (with one reason per held item); the planner then moves on. Attempt budgets for claimed items
+are keyed on the claim, so a new claim starts with fresh attempts. One server per workspace holds claims; a second
+gets `error_kind: "claim"`. `aegis_fleet_status` lists open claims with their results.
 
 Every tool verifies the ledger first. A broken ledger or an invalid manifest returns `{"error", "error_kind"}`
 (`ledger`, `manifest` or `fleet`), not a stack trace.

@@ -353,6 +353,11 @@ def _status(a):
             _out(f"    hold: {'; '.join(s['hold'])}")
         for r in s["blocked_by"]:
             _out(f"    blocked: {r}")
+        if s["code_shipped"]:
+            _out(f"    shipped locally at {s['code_shipped'][:12]} (signed bundles under the fleet directory)")
+    for c in doc["claims"]:
+        done = ", ".join(f"{i}={v}" for i, v in c["results"].items()) or "no results yet"
+        _out(f"claim {c['claim_id']} on {c['service']} (expires {c['expires_utc']} UTC): {done}")
     for v, s in doc["suggested_edges"]:
         _out(f"suggested edge (unconfirmed): {v} verifies {s}")
     for r in refreshed:

@@ -2,7 +2,8 @@
 
 Pure: no I/O, no clock (`now` is passed in), no randomness. `plan()` lists every candidate action, allowed or
 blocked, for every step a service has not reached yet, so status can show what blocks each later step:
-  code         a Python service with no open or merged code pull request (non-Python services are manual);
+  code         a Python service with no open or merged code pull request and no `code_shipped` (local-mode claim
+               result); non-Python services are manual;
   mode         every mode above the current one: signers go accept-both -> sign-hybrid -> hybrid-only,
                verifier-only services skip sign-hybrid;
   peer_keys    a verifier whose current peer-key file differs from the confirmed one (blocked only by the graph rule);
@@ -217,7 +218,8 @@ def plan(fleet, state, now):
         svc = fleet.services[sid]
         role = 0 if "verifier" in svc.roles else 1
         held = [f"held: {'; '.join(state.holds[sid]['reasons'])}"] if sid in state.holds else []
-        if svc.language.lower() == "python" and state.code_pr.get(sid) in (None, "closed"):
+        if svc.language.lower() == "python" and state.code_pr.get(sid) in (None, "closed") \
+                and sid not in state.code_shipped:
             keyed.append(((_STAGE["code"], role, sid, 0), Action(sid, "code", None, ())))
         for target in _sequence(fleet, sid):
             if rank(target) <= _r(state, sid):
