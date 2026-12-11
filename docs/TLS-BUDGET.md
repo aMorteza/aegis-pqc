@@ -60,7 +60,7 @@ first flight = TLS overhead + key share + certificates sent + CertificateVerify 
   failures for some clients with chains above about 10 kB.
 - The window is not universal. With TCP timestamps the MSS is often 1,448 B, and some servers and CDNs raise the
   initial window. Use `--mss` and `--initcwnd` for your stack.
-  - Certificates are modeled as pure ML-DSA. Composite (hybrid ML-DSA + ECDSA) certificates add roughly 140 bytes per
+- Certificates are modeled as pure ML-DSA. Composite (hybrid ML-DSA + ECDSA) certificates add roughly 140 bytes per
   certificate for the classical key and signature.
 - The recommended chain reads the X.509 rule's "SLH-DSA root/offline CA" as an ML-DSA-65 issuing CA under an SLH-DSA
   root. If the issuing CA is SLH-DSA as well, the leaf carries a 17,088-byte signature and the flight is larger still.
