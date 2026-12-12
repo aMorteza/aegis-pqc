@@ -57,6 +57,6 @@ Score vs expectations **15/15**; SHIP fixtures green (baseline tests, mutation g
 | webhook | SHIP | SHIP | yes | True | True | 13/13 |
 | wrapper | SHIP | SHIP | yes | True | True | 13/13 |
 
-This is a replay of Aegis's own reference answers, not a model score. The recorded model run is Claude Opus 5.5 on scope v2, 6/15 on 2026-12-12 (single-shot, indicative; see [the run](../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md) for findings F and G). The 2026-12-03 baseline (13/14, scope v1) predates staged rollout and is historical.
+This is a replay of Aegis's own reference answers, not a model score. The recorded model run is Claude Opus 5.5 on scope v2, 6/15 on 2026-12-12 (single-shot, indicative; see [the run](../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md) for findings F, G and H). The 2026-12-03 baseline (13/14, scope v1) predates staged rollout and is historical.
 
 Reproduce: `python tools/measure.py`. The scanner numbers also come from `python -m aegis bench-scanner [--scanner aegis.scanner:scan_confirmed]`.
