@@ -34,6 +34,7 @@ COMMANDS = {
     "setup": "setup_cmd",
     "supervisor": "aegis.supervisor:main",
     "tls-budget": "aegis.tls_budget:cli_main",
+    "tls-config": "aegis.tls_config:cli_main",
     "verify-bundle": "_verify_bundle_cmd",
     "verify-dsse": "_verify_dsse_cmd",
     "verify-run": "_verify_run_cmd",
