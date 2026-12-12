@@ -136,16 +136,16 @@ def _sandbox_cmd(args):
         py=args[args.index("--python")+1] if "--python" in args and args.index("--python")+1<len(args) else None
         if py is not None and py not in si.PYTHON_BASES:
             print(f"--python: no pinned base for {py}; known: {', '.join(sorted(si.PYTHON_BASES))}"); return 2
-        rust="--rust" in args
-        if rust and py is not None:
-            print("--rust and --python are exclusive"); return 2
-        tag=args[args.index("--tag")+1] if "--tag" in args else (si.RUST_LOCAL_TAG if rust else si.local_tag(py))
-        rc=si.build(tag, py, rust=rust)
+        rust="--rust" in args; go="--go" in args
+        if rust+go+(py is not None)>1:
+            print("--rust, --go and --python are exclusive"); return 2
+        tag=args[args.index("--tag")+1] if "--tag" in args else (si.GO_LOCAL_TAG if go else si.RUST_LOCAL_TAG if rust else si.local_tag(py))
+        rc=si.build(tag, py, rust=rust, go=go)
         if rc==0: print(f"built {tag}. Use it with: --image {tag}  (or export AEGIS_SANDBOX_IMAGE={tag})")
         return rc
     if args[0:1]==["show"]:
         print(si.default_image()); return 0
-    print("usage: aegis sandbox build [--tag TAG] [--python 3.13 | --rust] | aegis sandbox show"); return 2
+    print("usage: aegis sandbox build [--tag TAG] [--python 3.13 | --rust | --go] | aegis sandbox show"); return 2
 
 
 def _export_dsse_cmd(args):
@@ -313,10 +313,10 @@ def reanchor_cmd(argv):
     from .reanchor import reanchor, verify_anchor
     if argv and argv[0]=="verify":
         from .signing import trusted_from_env
-        require_tsa="--require-tsa" in argv
-        try: opts, pos = _value_flags([a for a in argv[1:] if a!="--require-tsa"], ("--trust", "--tsa-trust", "--anchored-not-after"))
+        require_tsa="--require-tsa" in argv; require_rekor="--require-rekor" in argv
+        try: opts, pos = _value_flags([a for a in argv[1:] if a not in ("--require-tsa","--require-rekor")], ("--trust", "--tsa-trust", "--anchored-not-after", "--rekor-key"))
         except ValueError as e: print(e); return 2
-        if len(pos)!=2: print("Usage: python -m aegis reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>] [--require-tsa]"); return 2
+        if len(pos)!=2: print("Usage: python -m aegis reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>] [--require-tsa] [--rekor-key <log-key.pem>...] [--require-rekor]"); return 2
         cutoff=(opts["--anchored-not-after"] or [None])[-1]
         if cutoff is not None:
             import datetime as _dt
@@ -326,23 +326,29 @@ def reanchor_cmd(argv):
         with open(pos[0]) as f: anchor=_json.load(f)
         with open(pos[1],"rb") as f: evidence=f.read()
         tsa=[t.lower().replace(":","") for t in opts["--tsa-trust"]] or rfc3161.trusted_from_env()
-        checks=verify_anchor(anchor, evidence, [t.lower() for t in opts["--trust"]] or trusted_from_env(), tsa, cutoff, require_tsa)
+        from . import rekor as _rekor
+        rkeys=[open(p,"rb").read() for p in opts["--rekor-key"]] or _rekor.pins_from_env()
+        checks=verify_anchor(anchor, evidence, [t.lower() for t in opts["--trust"]] or trusted_from_env(), tsa, cutoff, require_tsa,
+                             rkeys, require_rekor)
         print(_json.dumps(checks, indent=2))
         return 0 if checks["verdict"].startswith("ANCHORED") else 1
     from .keystore import KeyMissing
-    try: opts, pos = _value_flags(argv, ("--tsa",))
+    from . import rekor as _rekor
+    try: opts, pos = _value_flags(argv, ("--tsa", "--rekor"))
     except ValueError as e: print(e); return 2
-    if len(pos)!=1: print("Usage: python -m aegis reanchor <file> [--tsa URL]"); return 2
+    if len(pos)!=1: print("Usage: python -m aegis reanchor <file> [--tsa URL] [--rekor https://REKOR]  (--rekor publishes the payload's SHA-256 to that public log)"); return 2
     path=pos[0]
     with open(path,"rb") as f: evidence=f.read()
-    try: anchor=reanchor(evidence, label=os.path.basename(path).replace("|","_"), tsa_url=(opts["--tsa"] or [None])[-1])
-    except (KeyMissing, rfc3161.TimestampError) as e: print(f"REFUSED: {e}"); return 1
+    try: anchor=reanchor(evidence, label=os.path.basename(path).replace("|","_"), tsa_url=(opts["--tsa"] or [None])[-1],
+                        rekor_url=(opts["--rekor"] or [None])[-1])
+    except (KeyMissing, rfc3161.TimestampError, _rekor.RekorError) as e: print(f"REFUSED: {e}"); return 1
     out=path+".anchor.json"
     with open(out,"w") as f: _json.dump(anchor, f, indent=2)
     print(f"Re-anchored {path} ({len(evidence)} bytes)")
     print(f"  evidence SHA3-256: {anchor['evidence_sha3_256'][:24]}...")
     print("  ML-DSA-65 (FIPS 204): signed | SLH-DSA-SHA2-128f (FIPS 205): signed")
     if "rfc3161" in anchor: print(f"  {rfc3161.describe(anchor['rfc3161'])}")
+    if "rekor" in anchor: print(f"  Rekor: logIndex {anchor['rekor']['log_index']} in log {anchor['rekor']['log_id'][:16]}... (pin the log key with --rekor-key)")
     print(f"  Anchor record: {out}")
     return 0
 
@@ -567,10 +573,11 @@ def remediate_cmd(argv):
     import argparse
     ap=argparse.ArgumentParser(prog="aegis remediate")
     ap.add_argument("repo"); ap.add_argument("--out", required=True); _provider_args(ap)
-    ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v4.json)")
+    ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v6.json)")
     ap.add_argument("--rollout", choices=["staged", "cutover"],
-                    help="rollout strategy for Python Ed25519 signature items (default: from scope (staged in pilot-v3)); "
-                         "Go, Rust and key-exchange items are always cutover")
+                    help="rollout strategy for Python signature items (Ed25519, RSA, ECDSA) (default: the scope's "
+                         "rollout, staged for Python signature policies in pilot-v6); Go, Rust and key-exchange "
+                         "items are always cutover")
     ap.add_argument("--security-level", choices=["L1", "L3", "L5"], default="L3",
                     help="NIST security level of the migration output: L1 = ML-DSA-44 / ML-KEM-512, L3 (default) = "
                          "ML-DSA-65 / ML-KEM-768, L5 = ML-DSA-87 / ML-KEM-1024 (NIST category 5 parameter sets)")
@@ -681,9 +688,10 @@ def setup_cmd(argv):
     if not os.path.isdir(repo):
         print(f"not a directory: {repo}"); return 2
     from . import __version__
+    go = si.is_go(repo)
     rust = si.is_cargo(repo)
     try:
-        py = None if rust else si.python_for(repo)
+        py = None if rust or go else si.python_for(repo)
     except ValueError as e:
         print(f"no matching sandbox: {e}"); return 2
     try:
@@ -692,13 +700,13 @@ def setup_cmd(argv):
     except keystore.KeyMissing:
         fp, state = bundle_keygen(), "created"
     print(f"bundle key (ML-DSA-65) fingerprint: {fp}  ({state}; verifiers pin it with --trust)")
-    tag = si.RUST_LOCAL_TAG if rust else si.local_tag(py)
+    tag = si.GO_LOCAL_TAG if go else si.RUST_LOCAL_TAG if rust else si.local_tag(py)
     if si.image_present(tag) and si.image_version(tag) == __version__:
         print(f"sandbox image {tag}: present (built by Aegis {__version__})")
     else:
         why = "built by another Aegis version" if si.image_present(tag) else "not built yet"
         print(f"sandbox image {tag}: building ({why}; a few minutes once; tests run in it with no network)")
-        if si.build(tag=tag, python=py, rust=rust) != 0:
+        if si.build(tag=tag, python=py, rust=rust, **({"go": True} if go else {})) != 0:
             print(f"sandbox build failed for {tag}; is Docker running?"); return 1
     print(f"runs on this repository pick {tag} automatically (chosen per repository; nothing global is saved)")
     if os.environ.get("AEGIS_SANDBOX_IMAGE"):
@@ -718,7 +726,7 @@ def preflight_cmd(argv):
     import argparse
     ap=argparse.ArgumentParser(prog="aegis preflight")
     ap.add_argument("repo"); ap.add_argument("--out", required=True); _provider_args(ap)
-    ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v4.json)")
+    ap.add_argument("--scope", help="pilot scope file (default: the bundled aegis/scope/pilot-v6.json)")
     ap.add_argument("--rollout", choices=["staged", "cutover"])
     ap.add_argument("--scope-override", metavar="REASON")
     a=ap.parse_args(argv)
