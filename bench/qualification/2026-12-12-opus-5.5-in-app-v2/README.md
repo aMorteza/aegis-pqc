@@ -78,7 +78,7 @@ Per fixture:
 `holds.py` maps rollout shape to **RETRY**. Only the agent loop (`retries_late_checks`) acts on that; a single-shot port
 HOLDs at the first late-check failure. This run therefore understates what the agent loop would do on these fixtures.
 
-**Fix (`fix/rollout-shape-slot-vars`).** A local name in a PQC slot now resolves to the leaves of every value bound to
+**Fix ([#97](https://github.com/exocognosis/aegis-pqc/pull/97)).** A local name in a PQC slot now resolves to the leaves of every value bound to
 it, when every binding in the enclosing def is a plain assignment. A call made through such a name, outside an allowed
 callable, counts as a direct call to the def and is flagged. Anything else leaves it unresolved, exactly as
 before: a parameter, augmented assignment, walrus, unpacking, a loop/with/except/import target, `del`,

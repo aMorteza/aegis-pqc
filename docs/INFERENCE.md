@@ -305,7 +305,7 @@ The current recorded run is Claude Opus 5.5 on scope v2 (2026-12-12), through an
 Every expected HOLD was a HOLD, and no fixture shipped that should not have. The misses:
 - **F (gate false positive).** The rollout-shape gate did not follow a local name in the PQC slot
   (`v = self._ml_verify if key else None`). Seven fixtures are affected, five of them fixed on
-  `fix/rollout-shape-slot-vars`.
+  [#97](https://github.com/exocognosis/aegis-pqc/pull/97).
 - **G (model error).** The model calls `ml_dsa_65.generate_keypair()`, while the prompt shows `keygen()`. At
   `accept-both` the existing tests never run that code, and the single-shot test phase cannot send the failure back to
   the patch phase. The five fixtures that the F fix frees still fail on G.
