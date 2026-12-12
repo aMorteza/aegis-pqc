@@ -136,12 +136,26 @@ _CFG_KEYS = [
                r"SSLCertificateFile|SSLCertificateKeyFile|SSLOpenSSLConfCmd)\b(.*)"),
     # HAProxy
     re.compile(r"^\s*(ssl-default-bind-ciphers|ssl-default-bind-ciphersuites|ssl-default-bind-options|"
-               r"ssl-default-server-ciphers|ssl-default-server-options|bind\s+\S+\s+ssl\b|server\s+\S+\s+\S+\s+ssl\b)(.*)"),
+               r"ssl-default-bind-curves|ssl-default-server-curves|ssl-default-server-ciphers|ssl-default-server-options|bind\s+\S+\s+ssl\b|server\s+\S+\s+\S+\s+ssl\b)(.*)"),
     # Envoy (YAML keys)
     re.compile(r"^\s*-?\s*(common_tls_context|tls_certificates|ecdh_curves|cipher_suites|tls_minimum_protocol_version|"
                r"tls_maximum_protocol_version)\s*:(.*)"),
 ]
 _K8S_TLS = re.compile(r"^\s*(tls)\s*:\s*$|^\s*(\S*(?:ssl|tls)\S*)\s*:\s*(.*)$")
+
+
+_PQ_GROUP = re.compile(r"mlkem", re.I)  # a list that already offers a hybrid ML-KEM group is remediated
+
+
+def _yaml_list(lines: list[str], i: int) -> str:
+    """The `- item` lines that follow line i (1-based), joined; stops at the first line that is not a list item."""
+    items = []
+    for raw in lines[i:]:
+        m = re.match(r"^\s*-\s*(.*)$", raw.split("#", 1)[0])
+        if not m:
+            break
+        items.append(m.group(1))
+    return ",".join(items)
 
 
 def _config_hits(fn: str, lines: list[str]):
@@ -156,7 +170,12 @@ def _config_hits(fn: str, lines: list[str]):
             m = rx.match(line)
             if m:
                 key, val = m.group(1), m.group(2) if m.lastindex and m.lastindex >= 2 else ""
-                rule = ("ECDH_X25519" if key.lower() in ("ssl_ecdh_curve", "ecdh_curves") and (_CURVE.search(val) or not val.strip())
+                groups = val
+                if key.lower() == "ecdh_curves" and not val.strip():
+                    groups = _yaml_list(lines, i)  # block list: the groups are on the following `- item` lines
+                rule = ("ECDH_X25519" if key.lower() in ("ssl_ecdh_curve", "ecdh_curves", "ssl-default-bind-curves",
+                                                         "ssl-default-server-curves")
+                        and (_CURVE.search(val) or not val.strip()) and not _PQ_GROUP.search(groups)
                         else "TLS_CLASSICAL")
                 yield i, rule, key
                 break
