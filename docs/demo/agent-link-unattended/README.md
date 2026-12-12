@@ -13,6 +13,7 @@ that passes the standalone verifier. This folder holds everything a third party 
 | Mutation gate | 12/12 killed, 0 equivalent (operators: accept-all 1, skip-length-check 1, pin-mode 8, drop-pqc-sign 1, strip-pqc-verify 1) |
 | Gate wall time | 4070 s |
 | Agent | `claude-opus-5-5`, a Claude Code subagent with a fresh context: 213,123 tokens, 59 tool calls, 19.4 min (`agent-usage.json`) |
+| Model qualification | Not qualified in this configuration. The same model scored 6/15 single-shot on qualification scope v2 (2026-12-12, indicative, [run](../../../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md)); its misses are a gate false positive (finding F) and a model API error (finding G). That run measures single-shot answers, not this agent-driven setup |
 | Aegis | `2236cf75531542d005953dfca471fd1d83f5574b` (on `main`); Aegis itself made no model calls (provider `mcp-agent`) |
 | Signer (ML-DSA-65) | `3ef25ff308eda85725c86093460a608f16a9ef1fbdde594598e1f6db603f883d` |
 | Sandbox image | `sha256:c5e589b6ad83c107e78c42c7da51ccf28f26081bd17b482f91a35870c13b46c5` (`aegis sandbox build`, network-isolated) |

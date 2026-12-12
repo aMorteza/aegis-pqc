@@ -16,6 +16,7 @@ also carries a structured HOLD on another item, escalated with action `stop`.
 | Gate wall time | 58 s |
 | Other items in the run | `wi-ff5f53da` (`conftest.py`): **HOLD**, out of pilot scope, kind `scope`, action `stop`, escalated in `escalations.jsonl` with no model call. `wi-7ddbab25`: not requested (already migrated in the [earlier airlock demo](../airlock-unattended/)) |
 | Agent | `claude-opus-5-5`, a Claude Code subagent with a fresh context: 198,616 tokens, 42 tool calls, 18.0 min (`agent-usage.json`) |
+| Model qualification | Not qualified in this configuration. The same model scored 6/15 single-shot on qualification scope v2 (2026-12-12, indicative, [run](../../../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md)); its misses are a gate false positive (finding F) and a model API error (finding G). That run measures single-shot answers, not this agent-driven setup |
 | Aegis | `a7dcbf768e32651a48f1e751057c8c0a3eb8e732` ([#84](https://github.com/exocognosis/aegis-pqc/pull/84): `aegis setup`, per-repository sandbox image). Aegis itself made no model calls (provider `mcp-agent`) |
 | Signer (ML-DSA-65) | `aa575ea4535bcb54f5712e7564516c63c4c7e91c62731064478964fa2502b124` |
 | Sandbox image | `aegis-sandbox-python3.13:local`, `sha256:c0fcf81a3c4cdef45146205717f9355d5020c05a07f68fbe4ec18bac4cbef14c`, built by `aegis setup` because airlock requires Python >=3.13. Network-isolated |

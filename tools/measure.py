@@ -118,10 +118,10 @@ def render(m: dict) -> str:
         act = x["actual"] + (f" ({x['hold_reason']})" if x["hold_reason"] else "")
         out.append(f"| {x['fixture']} | {x['expected']} | {act} | {'yes' if x['correct'] else 'NO'} | "
                    f"{_f(x['baseline_tests_pass'])} | {_f(x['acceptance_passed'])} | {mk} |")
-    out += ["", "This is a replay of Aegis's own reference answers, not a model score. The recorded model baseline "
-            "(Claude Opus 5.5, 13/14 on 2026-12-03) predates staged rollout (prompts, reference trees and acceptance "
-            "tests changed, and `staged_services` brought the set to 15 fixtures), so it is superseded until "
-            "`aegis qualify` is rerun with the answer book."]
+    out += ["", "This is a replay of Aegis's own reference answers, not a model score. The recorded model run is "
+            "Claude Opus 5.5 on scope v2, 6/15 on 2026-12-12 (single-shot, indicative; see "
+            "[the run](../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md) for findings F, G and H). The "
+            "2026-12-03 baseline (13/14, scope v1) predates staged rollout and is historical."]
     out += ["", "Reproduce: `python tools/measure.py`. The scanner numbers also come from "
             "`python -m aegis bench-scanner [--scanner aegis.scanner:scan_confirmed]`."]
     return "\n".join(out) + "\n"

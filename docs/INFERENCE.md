@@ -299,13 +299,19 @@ qualification scope is now v2 (staged rollout for the Ed25519 policy, cutover fo
 replaying old answer books. The set is 15 fixtures: the new `staged_services` fixture (two work items, a signer
 service and a separate verifier service) joined the 14.
 
-The recorded run, Claude Opus 5.5 through an answer book on 2026-12-03, scored **13/14**
-([bench/qualification/2026-12-03-opus-5.5-in-app-cd](../bench/qualification/2026-12-03-opus-5.5-in-app-cd/README.md)).
-**That baseline predates staged rollout and is superseded until qualification is rerun**: prompts, reference trees
-and acceptance tests changed. Under v1 a cutover SHIP of `wrapper` now fails the staged acceptance tests. The answer
-book is bound to the old prompts, so it cannot be replayed under v2; the 15 fixtures need fresh answers (one fresh
-model conversation per request, or a live provider run) before a new score exists. The original run also had one
-correct decline written as an empty diff, since recorded as a refusal. Treat 13/14 as historical only.
+The current recorded run is Claude Opus 5.5 on scope v2 (2026-12-12), through an answer book, single-shot, at engine
+`89fa43f`. It scored **6/15**: Python 4/13 (SHIP 1/10, HOLD 3/3), Go 1/1, Rust 1/1
+([bench/qualification/2026-12-12-opus-5.5-in-app-v2](../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md)).
+Every expected HOLD was a HOLD, and no fixture shipped that should not have. The misses:
+- **F (gate false positive).** The rollout-shape gate did not follow a local name in the PQC slot
+  (`v = self._ml_verify if key else None`). Seven fixtures are affected, five of them fixed on
+  [#97](https://github.com/exocognosis/aegis-pqc/pull/97).
+- **G (model error).** The model calls `ml_dsa_65.generate_keypair()`, while the prompt shows `keygen()`. At
+  `accept-both` the existing tests never run that code, and the single-shot test phase cannot send the failure back to
+  the patch phase. The five fixtures that the F fix frees still fail on G.
+
+The run is indicative (in-app, no API key), and single-shot only: it does not measure `--agent-loop`, which retries
+late checks. The 2026-12-03 baseline (13/14, scope v1) is historical.
 
 ## Agent loop (bring your own model)
 
