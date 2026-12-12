@@ -422,3 +422,64 @@ def test_bare_raw_pqc_reference_in_sign_slot_still_flagged(tmp_path):
     src = _staged().replace("lambda p: ml_dsa_65.sign(self._ml_sk, p)", "ml_dsa_65.sign")
     problems = _check(tmp_path, src)
     assert [(p.function, p.reason) for p in problems] == [("Signer.sign", "PQC call outside a helper callable")]
+
+
+def _via_local(tmp_path, *assigns, arg="v"):
+    # the PQC slot gets a local name; `assigns` are the lines that bind it inside Signer.verify
+    body = "".join(f"        {a}\n" for a in assigns)
+    src = _staged().replace("        return rollout.verify(rollout.mode(), payload, sig, self._ed_verify, verify_pqc=self._ml_verify)",
+                            body + f"        return rollout.verify(rollout.mode(), payload, sig, self._ed_verify, verify_pqc={arg})")
+    assert body in src
+    return [(p.function, p.reason) for p in _check(tmp_path, src)]
+
+
+@pytest.mark.parametrize("assigns", [
+    ("v = self._ml_verify if self._ml_pk is not None else None",),          # the shape the prompt invites
+    ("v = None", "if self._ml_pk is not None:", "    v = self._ml_verify"),  # every binding is a callable or None
+    ("v = self._ml_verify",),
+    ("v: object = self._ml_verify if payload else None",),
+])
+def test_local_name_in_pqc_slot_bound_to_callable_or_none_passes(tmp_path, assigns):
+    assert _via_local(tmp_path, *assigns) == []
+
+
+OUTSIDE_ML = [("Signer._ml_verify", "PQC call outside a helper callable")]
+
+
+@pytest.mark.parametrize("assigns", [
+    ("v = self._ml_verify", "for v in (None,): pass"),     # a binding that is not a plain assignment: unresolved
+    ("v = self._ml_verify", "v += 0"),
+    ("global v", "v = self._ml_verify"),
+    ("(v := self._ml_verify)",),
+])
+def test_local_name_with_unresolvable_binding_stays_unchecked(tmp_path, assigns):
+    assert _via_local(tmp_path, *assigns) == OUTSIDE_ML
+
+
+def test_local_name_bound_to_raw_pqc_reference_flagged(tmp_path):
+    problems = _via_local(tmp_path, "v = self._ml_verify", "if payload:", "    v = ml_dsa_65.verify")
+    assert ("Signer.verify", "PQC call outside a helper callable") in problems
+
+
+def test_parameter_name_in_pqc_slot_stays_unchecked(tmp_path):
+    src = _staged().replace("def verify(self, payload, sig):", "def verify(self, payload, sig, v=None):").replace(
+        "verify_pqc=self._ml_verify", "verify_pqc=v")
+    assert [(p.function, p.reason) for p in _check(tmp_path, src)] == OUTSIDE_ML
+
+
+def test_local_name_vouched_def_called_directly_elsewhere_flagged(tmp_path):
+    src = _staged().replace("verify_pqc=self._ml_verify)", "verify_pqc=v)").replace(
+        "    def verify(self, payload, sig):\n",
+        "    def verify(self, payload, sig):\n        v = self._ml_verify if payload else None\n"
+        "        self._ml_verify(payload, sig)\n")
+    assert "        self._ml_verify(payload, sig)\n" in src
+    assert ("Signer.verify", "PQC call outside a helper callable") in [(p.function, p.reason) for p in _check(tmp_path, src)]
+
+
+@pytest.mark.parametrize("extra", [
+    ("v and v(payload, sig)",),               # a direct call through the resolved name bypasses the mode
+    ("w = v", "w(payload, sig)"),             # ... also through a chained local name
+])
+def test_direct_call_through_resolved_local_name_flagged(tmp_path, extra):
+    problems = _via_local(tmp_path, "v = self._ml_verify if self._ml_pk is not None else None", *extra)
+    assert ("Signer.verify", "PQC call outside a helper callable") in problems
