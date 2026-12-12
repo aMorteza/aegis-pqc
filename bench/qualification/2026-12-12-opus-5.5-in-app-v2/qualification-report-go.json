@@ -1,0 +1,70 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-12T17:06:12.963082+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "2",
+    "sha3": "17b74548ade30363432f9ccd3b297b66c3c76ebf73e5631d8a777a78cfb65fc4",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 1,
+  "items": 1,
+  "shipped": 1,
+  "pass_rate": 1.0,
+  "mean_patch_attempts": 1.0,
+  "mean_test_attempts": 1.0,
+  "mean_turns": 0.0,
+  "mean_tool_calls": 0.0,
+  "mean_retries": 0.0,
+  "tokens_per_item": 0,
+  "hold_reasons": {},
+  "fixtures_scored": 1,
+  "fixtures_correct": 1,
+  "score": 1.0,
+  "by_expected": {
+    "SHIP": "1/1",
+    "HOLD": "0/0"
+  },
+  "fixtures": [
+    {
+      "target": "go_token",
+      "family": "ED25519 token service (Go, CIRCL ML-DSA-65)",
+      "expected": "SHIP",
+      "actual": "SHIP",
+      "hold_reason": null,
+      "acceptance": {
+        "passed": true,
+        "output": "ok  \ttokenservice\t0.042s"
+      },
+      "changed_decoys": [],
+      "correct": true
+    }
+  ],
+  "rows": [
+    {
+      "target": "go_token",
+      "item": "wi-488cff4d",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": true,
+      "verdict": "SHIP",
+      "patch_attempts": 1,
+      "test_attempts": 1,
+      "mutants": 6,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0,
+      "turns": 0,
+      "tool_calls": 0,
+      "retries": 0
+    }
+  ]
+}

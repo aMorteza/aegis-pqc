@@ -1,0 +1,181 @@
+{
+  "tool": "aegis-pqc",
+  "kind": "qualification-report",
+  "generated_utc": "2026-12-12T17:01:14.526083+00:00",
+  "model": {
+    "provider": "answer-book",
+    "model_requested": "claude-opus-5-5",
+    "adapter_version": "answer-book-1"
+  },
+  "scope": {
+    "id": "aegis-qualification",
+    "version": "2",
+    "sha3": "17b74548ade30363432f9ccd3b297b66c3c76ebf73e5631d8a777a78cfb65fc4",
+    "override": false,
+    "override_reason": ""
+  },
+  "targets": 5,
+  "items": 5,
+  "shipped": 0,
+  "pass_rate": 0.0,
+  "mean_patch_attempts": 1.2,
+  "mean_test_attempts": 2.0,
+  "mean_turns": 0.0,
+  "mean_tool_calls": 0.0,
+  "mean_retries": 0.0,
+  "tokens_per_item": 0,
+  "hold_reasons": {
+    "awaiting_answer": 5
+  },
+  "fixtures_scored": 5,
+  "fixtures_correct": 0,
+  "score": 0.0,
+  "by_expected": {
+    "SHIP": "0/5",
+    "HOLD": "0/0"
+  },
+  "fixtures": [
+    {
+      "target": "config_alg",
+      "family": "Config-driven algorithm choice",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "awaiting_answer",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "decoy_hmac",
+      "family": "Decoy: symmetric crypto next to the target",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "awaiting_answer",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "jwt_eddsa",
+      "family": "JWT/token (hand-rolled EdDSA JWS)",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "awaiting_answer",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "token",
+      "family": "ED25519 single-file token service",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "awaiting_answer",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    },
+    {
+      "target": "webhook",
+      "family": "ED25519 single-file",
+      "expected": "SHIP",
+      "actual": "HOLD",
+      "hold_reason": "awaiting_answer",
+      "acceptance": null,
+      "changed_decoys": [],
+      "correct": false
+    }
+  ],
+  "rows": [
+    {
+      "target": "config_alg",
+      "item": "wi-9d4d4525",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - awaiting_answer: no answer yet for call 3 (propose_tests)",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 13,
+      "equivalent": 0,
+      "calls": 2,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0,
+      "turns": 0,
+      "tool_calls": 0,
+      "retries": 0
+    },
+    {
+      "target": "decoy_hmac",
+      "item": "wi-eb348f21",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - awaiting_answer: no answer yet for call 4 (propose_tests)",
+      "patch_attempts": 2,
+      "test_attempts": 2,
+      "mutants": 12,
+      "equivalent": 0,
+      "calls": 3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0,
+      "turns": 0,
+      "tool_calls": 0,
+      "retries": 0
+    },
+    {
+      "target": "jwt_eddsa",
+      "item": "wi-51dc9881",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - awaiting_answer: no answer yet for call 3 (propose_tests)",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 15,
+      "equivalent": 0,
+      "calls": 2,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0,
+      "turns": 0,
+      "tool_calls": 0,
+      "retries": 0
+    },
+    {
+      "target": "token",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - awaiting_answer: no answer yet for call 3 (propose_tests)",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 14,
+      "equivalent": 0,
+      "calls": 2,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0,
+      "turns": 0,
+      "tool_calls": 0,
+      "retries": 0
+    },
+    {
+      "target": "webhook",
+      "item": "wi-ff5f53da",
+      "policy": "ED25519 -> HYBRID-ED25519-MLDSA65",
+      "shipped": false,
+      "verdict": "HOLD - awaiting_answer: no answer yet for call 3 (propose_tests)",
+      "patch_attempts": 1,
+      "test_attempts": 2,
+      "mutants": 14,
+      "equivalent": 0,
+      "calls": 2,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0,
+      "turns": 0,
+      "tool_calls": 0,
+      "retries": 0
+    }
+  ]
+}

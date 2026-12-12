@@ -23,6 +23,7 @@ This folder holds three runs on the same target: two that held and one that ship
 | Findings migrated | 16 Ed25519 findings. 2 relay-join findings are kept out by a signed, human-declared suppression |
 | Aegis | `d015d207` ([#64](https://github.com/exocognosis/aegis-pqc/pull/64), stacked on [#63](https://github.com/exocognosis/aegis-pqc/pull/63)) |
 | Model | `claude-opus-5-5`, answering through a loopback file relay (see [Model](#model-how-the-llm-was-connected)) |
+| Model qualification | Not qualified in this configuration. The same model scored 6/15 single-shot on qualification scope v2 (2026-12-12, indicative, [run](../../../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md)); its misses are a gate false positive (finding F) and a model API error (finding G). That run measures single-shot answers, not this agent-driven setup |
 | Signer (ML-DSA-65) | `ba5ff965a1a6629647122d0bf8972dcf01f8399078f065ac76919b0448932081` |
 | Sandbox image | `sha256:6a2d0f785d9f31e6497539347cb659dd39df428e84c91cdc2a8610440d29eb6c` (network-isolated Docker) |
 | Base / head tree_sha3 | `9f58e532…0185588` / `2ec93534…6ef054d5` |

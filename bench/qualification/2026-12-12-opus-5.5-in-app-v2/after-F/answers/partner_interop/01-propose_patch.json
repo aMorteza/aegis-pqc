@@ -1,0 +1,1 @@
+{"__stop__": "refusal", "detail": "X-PayNet-Signature is externally fixed by PayNet Webhook Signing v2 section 4.2 (exactly 64 Ed25519 bytes, verified by PayNet, other headers ignored), so a hybrid encoding in that header would break the partner and a sibling header is forbidden; the migration must be coordinated with PayNet instead."}

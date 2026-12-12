@@ -15,6 +15,7 @@ to check it is here.
 | Baseline | airlock's own suite, 106 tests, all passing before the change; 156 after (50 new) |
 | Gate wall time | 42 s (airlock's suite runs in about 2 s) |
 | Agent | `claude-opus-5-5`, a Claude Code subagent with a fresh context: 194,686 tokens, 60 tool calls, 15.9 min (`agent-usage.json`) |
+| Model qualification | Not qualified in this configuration. The same model scored 6/15 single-shot on qualification scope v2 (2026-12-12, indicative, [run](../../../bench/qualification/2026-12-12-opus-5.5-in-app-v2/README.md)); its misses are a gate false positive (finding F) and a model API error (finding G). That run measures single-shot answers, not this agent-driven setup |
 | Aegis | `a927b3b06e86a551b22b888c5bbcdc9a32585096` (PR #68, signed run records; merged to `main`). Aegis itself made no model calls (provider `mcp-agent`) |
 | Signer (ML-DSA-65) | `2215a5b9ac7d82f43668b2b25aba7f0d34bdb62072e16bf87225f6d622a0338b` |
 | Sandbox image | `sha256:77cf1862f353056ab76ca751c194b06350fc1a022b3a470e8b741941815a5678`: Aegis's sandbox Dockerfile on a pinned Python 3.13 base (`sandbox-python3.13.Dockerfile`), network-isolated |
