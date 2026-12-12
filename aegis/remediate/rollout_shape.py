@@ -194,7 +194,8 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
             continue
         idx, kw = PQC_SLOT[op]
         arg = c.args[idx] if len(c.args) > idx else next((k.value for k in c.keywords if k.arg == kw), None)
-        for leaf in _slot_leaves(arg):
+        fn = next((a for a in scopes.ancestors(c) if isinstance(a, (ast.Lambda, *_Scopes._DEFS))), None)
+        for leaf in _slot_leaves(arg, fn if not isinstance(fn, ast.Lambda) else None):
             wrapped = isinstance(leaf, ast.Call) and _last(leaf.func) == "partial" and bool(leaf.args)
             if wrapped:   # a partial is a callable the helper invokes: its function is not a bare reference
                 leaf = leaf.args[0]
@@ -216,20 +217,80 @@ def _unwrapped(tree: ast.Module, mod, refs: HelperRefs):
             cq = owner.get(id(child), q)
             cok = ok or child in allowed
             if isinstance(child, ast.Call) and not cok and (
-                    _is_pqc_call(child, mod.pqc_imports, refs) or any(d in allowed for d in scopes.resolve(child.func, child))):
+                    _is_pqc_call(child, mod.pqc_imports, refs) or any(d in allowed for d in _callees(child, scopes))):
                 yield q, child.lineno, (q, ast.unparse(child.func))
             yield from visit(child, cq, cok)
     yield from visit(tree, "", False)
 
 
-def _slot_leaves(arg):
+def _callees(call: ast.Call, scopes) -> list:
+    """The defs a call can reach: its callee resolved lexically, and, for a local name of the enclosing def, the defs of
+    every value bound to it (as `_slot_leaves` resolves a slot), so a call through `v = self._m` is a call to `_m`."""
+    out = list(scopes.resolve(call.func, call))
+    if isinstance(call.func, ast.Name):
+        fn = next((a for a in scopes.ancestors(call) if isinstance(a, (ast.Lambda, *_Scopes._DEFS))), None)
+        if fn is not None and not isinstance(fn, ast.Lambda):
+            for leaf in _slot_leaves(call.func, fn):
+                if leaf is not call.func:
+                    out.extend(scopes.resolve(leaf, call))
+    return out
+
+
+def _slot_leaves(arg, fn=None, seen=frozenset()):
     """The callables a PQC slot argument can be: a conditional expression contributes its branches (nested ones
-    too), and the literal None (no key) contributes nothing."""
+    too), the literal None (no key) contributes nothing, and a local name of the enclosing def `fn` contributes the
+    leaves of every value bound to it, when each binding is a plain assignment (`_local_values`). Any other name
+    stays a leaf, unresolved as before."""
     if arg is None or (isinstance(arg, ast.Constant) and arg.value is None):
         return []
     if isinstance(arg, ast.IfExp):
-        return _slot_leaves(arg.body) + _slot_leaves(arg.orelse)
+        return _slot_leaves(arg.body, fn, seen) + _slot_leaves(arg.orelse, fn, seen)
+    if isinstance(arg, ast.Name) and fn is not None and arg.id not in seen:
+        values = _local_values(arg.id, fn)
+        if values is not None:
+            return [leaf for v in values for leaf in _slot_leaves(v, fn, seen | {arg.id})]
     return [arg]
+
+
+def _local_values(name: str, fn) -> list | None:
+    """Every value assigned to local `name` anywhere in `fn` (nested scopes included, which only over-approximates),
+    or None when the name is a parameter, is never assigned, or has any binding other than `name = value` /
+    `name: T = value`: augmented, walrus, unpacking, loop/with/except/import targets, del, global/nonlocal, or a
+    def/class of that name. None leaves the name unresolved, exactly as before this rule."""
+    a = fn.args
+    if name in {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x}:
+        return None
+    values = []
+    for n in ast.walk(fn):
+        if n is fn:
+            continue
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name) and t.id == name:
+                    values.append(n.value)
+                elif name in wire_contract._target_names(t):
+                    return None
+        elif isinstance(n, ast.AnnAssign):
+            if isinstance(n.target, ast.Name) and n.target.id == name and n.value is not None:
+                values.append(n.value)
+        elif isinstance(n, (ast.AugAssign, ast.NamedExpr, ast.For, ast.AsyncFor, ast.comprehension, ast.Delete)):
+            tgts = n.targets if isinstance(n, ast.Delete) else [n.target]
+            if any(name in wire_contract._target_names(t) for t in tgts):
+                return None
+        elif isinstance(n, (ast.With, ast.AsyncWith)):
+            if any(i.optional_vars is not None and name in wire_contract._target_names(i.optional_vars) for i in n.items):
+                return None
+        elif isinstance(n, (ast.Global, ast.Nonlocal)) and name in n.names:
+            return None
+        elif isinstance(n, ast.ExceptHandler) and n.name == name:
+            return None
+        elif isinstance(n, (ast.Import, ast.ImportFrom)) and any((x.asname or x.name.split(".")[0]) == name for x in n.names):
+            return None
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name:
+            return None
+        elif isinstance(n, ast.MatchAs | ast.MatchStar) and n.name == name:
+            return None
+    return values or None
 
 
 def _raw_pqc_ref(node, pqc_imports) -> bool:

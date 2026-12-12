@@ -1,0 +1,1 @@
+- Rollout-shape gate: a local name in a PQC slot resolves to every value bound to it when each binding is a plain assignment (`v = self._ml_verify if key else None`), so the shape the staged prompt invites no longer HOLDs as "PQC call outside a helper callable" (qualification finding F).
