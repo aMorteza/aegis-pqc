@@ -37,13 +37,14 @@ from .. import rollout_helper
 from .. import scope as scopes
 from .. import size_budget
 from ..inference import PatchRequest, PRRequest, TestRequest
-from ..inference.port import CodeFile, call_or_hold_with_leaves
+from ..inference.port import CodeFile, call_or_hold_with_leaves, staged_test_api
 from ..planner import plan as make_plan
 from ..sandbox import SandboxResult, SandboxRunner
 from ..scanner import scan_path
 from . import eligibility as elig
 from . import mutants as mutgen
 from . import patch as patcher
+from .. import pqc_api
 from . import rescan
 from . import rule_first
 from . import rollout_record
@@ -798,6 +799,13 @@ class Orchestrator:
         text = (body.get("summary") or "").rstrip()
         it.pr = {**body, "summary": (text + "\n\n" if text else "") + section, "rollout_section": section}
 
+    def _test_rollout_info(self, tree: str, w: WorkItem, it: ItemRun) -> dict | None:
+        """_rollout_info plus, for test requests, the hybrid-signing API at this run's level and provider."""
+        info = self._rollout_info(tree, w, it)
+        if info is None:
+            return None
+        return {**info, "test_api": staged_test_api(self.security_level, self.crypto_provider)}
+
     def _patch_phase(self, tree: str, w: WorkItem, it: ItemRun, cmd: list[str], guard=(frozenset(), {}),
                      feedback: str = "") -> str | None:
         """feedback: for the first model attempt (a late-check retry). The rule-first template is then skipped: it
@@ -895,6 +903,11 @@ class Orchestrator:
                             + "\n".join(f"- {p} (scope pattern {g})" for p, g in excluded))
                 it.to("RETRY", f"patch touched {len(excluded)} scope-excluded path(s)"); return None, feedback, None
             it.to("PATCH_APPLIED", ", ".join(res.paths))
+            # Finding G: a call to a pqcrypto name that does not exist may pass the existing tests (staged,
+            # accept-both: no ML-DSA key is ever made) and only fail in the test phase, which cannot fix the patch.
+            feedback = pqc_api.check(scratch, res.paths) if w.language.lower() == "python" else None
+            if feedback:
+                it.to("RETRY", "patch uses unknown pqcrypto name(s)"); return None, feedback, None
             added, hold = self._add_dependencies(scratch, w, it, proposal, res.paths)
             if hold:
                 return None, None, hold
@@ -998,7 +1011,7 @@ class Orchestrator:
                 it.to("HOLD", str(e)); it.verdict = f"HOLD - context too large: {e}"; return None
             req = TestRequest(work_item=w.id, task=w.policy.task, diff=diff, files=files,
                               test_command=" ".join(cmd), feedback=feedback,
-                              rollout=self._rollout_info(tree, w, it), policy=w.policy.id)
+                              rollout=self._test_rollout_info(tree, w, it), policy=w.policy.id)
             inferred, hold, held = call_or_hold_with_leaves(self.port.propose_tests, req)
             if hold:
                 it.inference.extend(held)  # agent-loop turns: kept in the run record (a HOLD makes no bundle)
