@@ -5,6 +5,30 @@ was one command (`aegis setup`). The agent submitted its own patches under Aegis
 or stop). It received a signed ML-DSA-65 SHIP bundle that passes the standalone verifier. The same signed run record
 also carries a structured HOLD on another item, escalated with action `stop`.
 
+## Verify in one minute
+
+From a clean checkout, with Python 3.11+ and `git`. Aegis itself is not needed.
+
+```sh
+git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
+python3 -m venv /tmp/aegis-verify && /tmp/aegis-verify/bin/pip install -q 'pqcrypto==1.0.0'
+/tmp/aegis-verify/bin/python -I tools/aegis-verify.py bundle docs/demo/airlock-hold-policy/attestation-wi-8844c294.json \
+  --trust aa575ea4535bcb54f5712e7564516c63c4c7e91c62731064478964fa2502b124 \
+  --require-scope c078c8fa842a01b16129036b6a14551db92cba39dffe8dbbb332b8dac5b888a1 \
+  --min-mutation-score 1.0 --max-equivalent 0 --min-mutants 14 \
+  --base-commit 4663d54c --require-rollout staged
+```
+
+Success: the last line is `VERIFIED` and the exit code is 0. The JSON above it shows `"verdict": "SHIP"`, every check
+`true`, and `"scope_override": false`. A different `--trust` fingerprint, or any change to a signed value (for example
+the mutant `"killed"` count), prints `FAILED` with exit code 1.
+
+What `VERIFIED` proves: the pinned key's ML-DSA-65 signature covers the whole canonical bundle; the signed inventory and
+plan hashes match and the RFC 6962 Merkle root recomputes; and the signed claims meet your pins: scope hash, mutation
+gate 14/14 killed with none equivalent, base commit `4663d54c`, `staged` rollout. It checks signed records; it does not
+re-run the tests or fetch the target repository. The fingerprint is published in this repository, so it shows
+which key signed, not who holds it. It does not cover the signed run record with the HOLD, or tie the bundle to source code: see [Verification notes](#verification-notes).
+
 | | |
 |---|---|
 | Target | https://github.com/sneg55/airlock @ `4663d54cbfa1fdd66305313e198e76b8de974d92` (MIT) |
@@ -24,21 +48,7 @@ also carries a structured HOLD on another item, escalated with action `stop`.
 | Head tree_sha3 | `02986646935ae4a6d8d0695a10c99b48408114b13fe77160c785e2710d8ba169` (clean checkout + rollout helper + diff + new tests) |
 | Merkle root | `d717d1825da86af574a5e2d0b39bb84c20ca5aa2cc8906b7a09bc618dddb9a5e` |
 
-## Verify it yourself
-
-You need Python 3.11+, `pqcrypto`, and this repository's standalone verifier. Aegis itself is not required.
-
-```sh
-git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
-python3 -m venv /tmp/v && /tmp/v/bin/pip install pqcrypto
-/tmp/v/bin/python -I tools/aegis-verify.py bundle docs/demo/airlock-hold-policy/attestation-wi-8844c294.json \
-  --trust aa575ea4535bcb54f5712e7564516c63c4c7e91c62731064478964fa2502b124 \
-  --require-scope c078c8fa842a01b16129036b6a14551db92cba39dffe8dbbb332b8dac5b888a1 \
-  --min-mutation-score 1.0 --max-equivalent 0 --min-mutants 14 \
-  --base-commit 4663d54c --require-rollout staged
-```
-
-Expected last line: `VERIFIED`. With any other `--trust` fingerprint it prints `FAILED`.
+## Verification notes
 
 - **Signed run record, including the HOLD.** From an Aegis checkout with `verify-run`:
   `python -m aegis verify-run docs/demo/airlock-hold-policy/remediation-run.json --trust aa575ea4…b124` prints

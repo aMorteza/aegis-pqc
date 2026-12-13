@@ -5,6 +5,30 @@ An external coding agent drove Aegis from scan to attestation with no manual pat
 ML-DSA-65 SHIP bundle that passes the standalone verifier. The run record is signed too. Everything a third party needs
 to check it is here.
 
+## Verify in one minute
+
+From a clean checkout, with Python 3.11+ and `git`. Aegis itself is not needed.
+
+```sh
+git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
+python3 -m venv /tmp/aegis-verify && /tmp/aegis-verify/bin/pip install -q 'pqcrypto==1.0.0'
+/tmp/aegis-verify/bin/python -I tools/aegis-verify.py bundle docs/demo/airlock-unattended/attestation-wi-7ddbab25.json \
+  --trust 2215a5b9ac7d82f43668b2b25aba7f0d34bdb62072e16bf87225f6d622a0338b \
+  --require-scope 08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd \
+  --min-mutation-score 1.0 --max-equivalent 0 --min-mutants 9 \
+  --base-commit 4663d54c --require-rollout staged
+```
+
+Success: the last line is `VERIFIED` and the exit code is 0. The JSON above it shows `"verdict": "SHIP"`, every check
+`true`, and `"scope_override": false`. A different `--trust` fingerprint, or any change to a signed value (for example
+the mutant `"killed"` count), prints `FAILED` with exit code 1.
+
+What `VERIFIED` proves: the pinned key's ML-DSA-65 signature covers the whole canonical bundle; the signed inventory and
+plan hashes match and the RFC 6962 Merkle root recomputes; and the signed claims meet your pins: scope hash, mutation
+gate 9/9 killed with none equivalent, base commit `4663d54c`, `staged` rollout. It checks signed records; it does not
+re-run the tests or fetch the target repository. The fingerprint is published in this repository, so it shows
+which key signed, not who holds it. It does not tie the bundle to source code: `retree.py` does that, and the signed run record is checked separately (see [Verification notes](#verification-notes)).
+
 | | |
 |---|---|
 | Target | https://github.com/sneg55/airlock @ `4663d54cbfa1fdd66305313e198e76b8de974d92` (MIT) |
@@ -23,21 +47,7 @@ to check it is here.
 | Head tree_sha3 | `58431afb3387c408d83d1d50b3ade6ff423908f66d2832a4adf1338c8967d3b9` (clean checkout + rollout helper + diff + new tests) |
 | Merkle root | `2e7db2d008997f019438a27310ed05a5d3f123706e0e172dee86571ba72c6984` |
 
-## Verify it yourself
-
-You need Python 3.11+, `pqcrypto`, and this repository's standalone verifier. Aegis itself is not required.
-
-```sh
-git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
-python3 -m venv /tmp/v && /tmp/v/bin/pip install pqcrypto
-/tmp/v/bin/python -I tools/aegis-verify.py bundle docs/demo/airlock-unattended/attestation-wi-7ddbab25.json \
-  --trust 2215a5b9ac7d82f43668b2b25aba7f0d34bdb62072e16bf87225f6d622a0338b \
-  --require-scope 08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd \
-  --min-mutation-score 1.0 --max-equivalent 0 --min-mutants 9 \
-  --base-commit 4663d54c --require-rollout staged
-```
-
-Expected last line: `VERIFIED`. With any other `--trust` fingerprint it prints `"signer_pinned": false` and `FAILED`.
+## Verification notes
 
 - **The mutant floor is 9 here, not 10.** The agent-link demo used `--min-mutants 10`, and this bundle fails that one
   relying-party check with `"policy_min_mutants": false` (every signature, hash and gate check still passes). Aegis
