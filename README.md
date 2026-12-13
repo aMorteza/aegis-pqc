@@ -10,11 +10,60 @@
 [![NIST FIPS 203 · 204 · 205](https://img.shields.io/badge/NIST-FIPS%20203%20%C2%B7%20204%20%C2%B7%20205-6f42c1.svg)](#which-standard-goes-where)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#project-status)
 
-[Quickstart](#quickstart) · [How it works](#how-it-works) · [GitHub Action](#github-action) · [Verify evidence](#verifying-evidence) · [Runbook](docs/PILOT-RUNBOOK.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+[Verify a demo](#verify-a-demo) · [Quickstart](#quickstart) · [How it works](#how-it-works) · [GitHub Action](#github-action) · [Verifying evidence](#verifying-evidence) · [Runbook](docs/PILOT-RUNBOOK.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
 ---
+
+## Verify a demo
+
+An external coding agent migrated a real open-source repository,
+[Riccardo8888/agent-link](https://github.com/Riccardo8888/agent-link) @ `1a5f69cd`, from Ed25519 to hybrid
+Ed25519 + ML-DSA-65, with no manual patching. Aegis signed the result:
+[`attestation-wi-7d4a5d2e.json`](docs/demo/agent-link-unattended/attestation-wi-7d4a5d2e.json). Verify it from a clean
+checkout. You need Python 3.11+ and `git`; Aegis itself is not installed.
+
+```sh
+git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
+python3 -m venv /tmp/aegis-verify && /tmp/aegis-verify/bin/pip install -q 'pqcrypto==1.0.0'
+/tmp/aegis-verify/bin/python -I tools/aegis-verify.py bundle docs/demo/agent-link-unattended/attestation-wi-7d4a5d2e.json \
+  --trust 3ef25ff308eda85725c86093460a608f16a9ef1fbdde594598e1f6db603f883d \
+  --require-scope 08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd \
+  --min-mutation-score 1.0 --max-equivalent 0 --min-mutants 10 \
+  --base-commit 1a5f69cd --require-rollout staged
+```
+
+Success: the last line is `VERIFIED` and the exit code is 0. The JSON above it shows `"verdict": "SHIP"`, every check
+`true`, and `"scope_override": false`. Any failed check prints `FAILED` with exit code 1. Try `--trust` with any other
+fingerprint, or edit a signed value in the bundle (for example `"killed": 12` to `11`): both print `FAILED`.
+
+What `VERIFIED` proves (it checks signed records; it does not re-run the tests or fetch agent-link):
+
+| Output key | Meaning |
+|---|---|
+| `signer_pinned`, `ml_dsa_65_signature_over_bundle` | An ML-DSA-65 (FIPS 204) signature by the key you pinned covers the entire canonical bundle: verdict, gate results, hashes, tool version, time. A key embedded in the bundle is never trusted on its own. |
+| `inventory_hash_matches`, `plan_hash_matches`, `merkle_root_recomputed_matches` | The findings and plan steps hash to the signed values and recompute to the signed RFC 6962 Merkle root. |
+| `verdict`, `policy_mutation_score`, `policy_max_equivalent`, `policy_min_mutants` | The signed verdict is SHIP and the signed gate result meets your thresholds: 12 of 12 mutants killed, none equivalent. Each mutant removes or bypasses part of the post-quantum path, so the gate recorded that the tests catch that. |
+| `required_scope_matches`, `policy_base_commit`, `policy_rollout` | The signed scope hash, base commit (`1a5f69cd`) and rollout mode (`staged`) match your pins. |
+
+What it does not prove: the pinned fingerprint is published in this repository, so the check shows the bundle is intact
+and was produced by that key, not who holds the key. It does not by itself tie the bundle to source code; each demo's
+`retree.py` rebuilds the signed base and head tree hashes (that step needs Aegis installed).
+
+More signed runs, each with the same one-command check at the top of its README:
+
+| Demo | Target | Migration | Gate | Verify |
+|---|---|---|---|---|
+| [agent-link, unattended](docs/demo/agent-link-unattended/) | agent-link @ `1a5f69cd` | Ed25519 → Ed25519 + ML-DSA-65 | 12/12 | the command above |
+| [airlock, HOLD policy](docs/demo/airlock-hold-policy/) | [sneg55/airlock](https://github.com/sneg55/airlock) @ `4663d54c` | Ed25519 → Ed25519 + ML-DSA-65, plus a signed HOLD | 14/14 | [command](docs/demo/airlock-hold-policy/#verify-in-one-minute) |
+| [foundation-protocol, X25519](docs/demo/foundation-protocol-x25519/) | [FoundationAgents/foundation-protocol](https://github.com/FoundationAgents/foundation-protocol) @ `2ea04c25` | X25519 → X25519 + ML-KEM-768 (FIPS 203) | 8/8 | [command](docs/demo/foundation-protocol-x25519/#verify-in-one-minute) |
+
+Also signed and verifiable: [airlock, first unattended run](docs/demo/airlock-unattended/) and
+[agent-link, one command](docs/demo/agent-link-one-command/). Runs that stopped for a human instead of shipping are
+published too, for example [cristalhq/jwt](docs/demo/jwt-go-escalation/).
+
+## What it does
 
 Most post-quantum tools stop at a scan and leave you with a backlog. Aegis-PQC goes three steps further:
 
@@ -70,14 +119,7 @@ each of its HOLDs goes to `out/run/escalations.jsonl` with what an agent may do 
 `aegis_preflight`, then `aegis_context` and `aegis_qualify_patch` per item, and gets the same verdicts. Across many
 repositories it pulls work with `aegis_fleet_claim`. For the full relying-party checks (scope, mutation score, base
 commit, rollout), use the standalone verifier `tools/aegis-verify.py`; see [Verifying evidence](#verifying-evidence).
-Evidence so far: the one-command path ran on agent-link as a working prototype
-([demo](docs/demo/agent-link-one-command/)), and two real repositories shipped unattended over the MCP route,
-[agent-link](docs/demo/agent-link-unattended/) and [airlock](docs/demo/airlock-unattended/). A third run used
-`aegis setup` and let the agent submit under the HOLD policy: SHIP on attempt 1, with a scope HOLD escalated in the same
-signed record ([airlock checkpoint](docs/demo/airlock-hold-policy/)). Under scope v5, an X25519 run on
-[foundation-protocol](docs/demo/foundation-protocol-x25519/) held on an engine bug, escalated, and shipped after the fix
-(hybrid X25519 + ML-KEM-768). A Go run on [cristalhq/jwt](docs/demo/jwt-go-escalation/) surfaced two engine bugs, both
-fixed, then stopped cleanly for a human: the cutover changes the standard JWT `EdDSA` format its tests pin.
+Published runs on real repositories, with the command to verify each: [Verify a demo](#verify-a-demo).
 
 <details>
 <summary><b>Example output</b> (from <code>examples/vuln-sample</code>)</summary>
@@ -195,7 +237,8 @@ Claude Code, Cursor or any MCP client can scan, plan, submit a patch and tests, 
 sandboxed mutation gate passes. See [docs/MCP.md](docs/MCP.md).
 
 Worked example: an unattended agent run on a real open-source repository, with a signed SHIP bundle you can verify and
-the steps to reproduce it, is in [docs/demo/agent-link-unattended/](docs/demo/agent-link-unattended/README.md).
+the steps to reproduce it, is in [docs/demo/agent-link-unattended/](docs/demo/agent-link-unattended/README.md). The
+verify command is at the [top of this README](#verify-a-demo).
 
 ## GitHub Action
 
@@ -215,9 +258,11 @@ To see findings as code-scanning alerts, set `upload-sarif: true` and grant `per
 
 Bundles are signed with ML-DSA-65 over the **entire** canonical bundle: verdict, mutation-gate result, inventory and plan hashes, tool version and time. Findings and plan steps are committed in an RFC 6962 Merkle tree. A verifier only accepts a signer whose fingerprint you pinned; a key embedded in a bundle proves nothing on its own. The format is specified in [docs/ATTESTATION-FORMAT.md](docs/ATTESTATION-FORMAT.md), so you can write your own verifier.
 
+To check a published bundle with no Aegis install, see [Verify a demo](#verify-a-demo). For your own runs:
+
 ```bash
 aegis keygen --show                                      # fingerprints to publish
-python tools/aegis-verify.py bundle out/py/aegis-run.json --trust <fingerprint>   # standalone, needs only pqcrypto
+python -I tools/aegis-verify.py bundle out/run/tree/.aegis/attestations/<bundle>.json --trust <fingerprint>   # standalone, needs only pqcrypto
 # pinned-key flow and known-good / known-bad bundles: examples/verify/README.md
 aegis reanchor evidence.log                              # countersign under FIPS 204 + FIPS 205 (add --tsa URL for an RFC 3161 token)
 aegis reanchor verify evidence.log.anchor.json evidence.log --trust <ml-dsa-fp> --trust <slh-dsa-fp> [--tsa-trust <tsa-cert-sha256>]
