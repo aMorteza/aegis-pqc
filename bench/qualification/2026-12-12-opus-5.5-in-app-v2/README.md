@@ -114,8 +114,13 @@ Affected:
 - the signer item of `staged_services`;
 - all five fixtures freed by the F fix.
 
-The root cause is the model's API error. The engine gap is that the error is caught too late to repair. Not fixed
-here: a test failure whose traceback ends in a file the patch changed should go back to the patch phase as feedback.
+The root cause is the model's API error. The engine gap is that the error is caught too late to repair.
+
+**Fix (after this run).** The patch phase now parses the changed Python files (`aegis/pqc_api.py`, AST only, nothing
+runs) and sends back, as patch feedback, any name the pinned pqcrypto 1.0.0 modules do not define, with the names
+they do. `ml_dsa_65.generate_keypair()` is now repaired by a patch retry, before the test phase. Still open: routing
+other test failures whose traceback ends in a patched file back to the patch phase. The score above is unchanged
+until a rerun.
 
 ## Finding H: a verify-only work item's test request does not show how to make a hybrid signature
 
@@ -125,8 +130,11 @@ here: a test failure whose traceback ends in a file the patch changed should go 
   hybrid encoding.
 - Both test answerers said they guessed the API, and all three test attempts failed.
 
-This is a prompt gap, not a model miss. Not fixed here: such requests should include the helper's sign and verify
-signatures, or a known-good hybrid vector.
+This is a prompt gap, not a model miss.
+
+**Fix (after this run).** Staged `propose_tests` requests now carry the rollout helper's exact source (its `sign`,
+`verify` and `peer_pqc_key` signatures and the hybrid layout) and the ML-DSA calls, rendered for the run's security level and crypto provider. Cutover test
+requests and every system prompt are unchanged.
 
 ## Method
 

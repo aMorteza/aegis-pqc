@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Generic, Protocol, TypeVar
 
+from .. import rollout_helper
 from .schemas import SCHEMAS, validate
 from .scrub import scrub
 
@@ -312,6 +313,27 @@ def _rollout_text(r: dict) -> str:
             f"strategy {r['strategy']}; path {r['helper_path']}; import line: {r['import_line']}")
 
 
+_STAGED_TEST_HELPER = (
+    "To build signatures in your tests, call the helper exactly as the code under test does (its source is in the "
+    "data block below; do not copy or reimplement it): rollout.sign(mode, payload, <classical sign callable taking "
+    "payload>, <ML-DSA-65 sign callable taking payload>) returns a classical or hybrid signature for that mode. ")
+_STAGED_TEST_PQCRYPTO = (
+    "ML-DSA-65 is pqcrypto 1.0.0: from pqcrypto.sign import ml_dsa_65; pk, sk = ml_dsa_65.keygen(); "
+    "sig = ml_dsa_65.sign(sk, message); ml_dsa_65.verify(pk, message, sig) returns None and raises on a bad "
+    "signature. It has no other functions. ")
+_STAGED_TEST_OTHER = "For ML-DSA-65 keys and signatures, use the same library and calls as the code under test. "
+_STAGED_TEST_PEER = (
+    "To give a verifier the signer's ML-DSA-65 public key, use the verifier's pqc_public_key argument if the diff "
+    "adds one, or write the JSON file named by AEGIS_PQC_PEER_KEYS as described in the helper source.")
+
+
+def staged_test_api(security_level: str = "L3", crypto_provider: str = "pqcrypto") -> str:
+    """Qualification finding H: how a staged item's tests make hybrid signatures, for the item's level and provider."""
+    from .. import levels, providers
+    lib = _STAGED_TEST_PQCRYPTO if providers.check(crypto_provider) == providers.DEFAULT else _STAGED_TEST_OTHER
+    return levels.render(_STAGED_TEST_HELPER + lib + _STAGED_TEST_PEER, security_level)
+
+
 def render_user(op: str, req, extended: bool = False) -> tuple[str, int]:
     """Build the user message. Returns (text, redaction_count). Deterministic except the nonce. extended: the agent
     loop's wider scrub (single-shot keeps the default, so its prompts are unchanged)."""
@@ -354,6 +376,11 @@ def render_user(op: str, req, extended: bool = False) -> tuple[str, int]:
         parts += [f"Task: {req.task}", f"Test command: {req.test_command}"]
         if req.rollout:
             parts.append(_rollout_text(req.rollout))
+            # Qualification finding H: a verify-only item's tests must build hybrid signatures themselves, so show
+            # the helper's API and wire format (its exact source) and the ML-DSA-65 calls, instead of leaving the
+            # model to guess them. Staged requests only: cutover test requests stay byte-identical.
+            parts.append(req.rollout.get("test_api") or staged_test_api())
+            parts.append(data(f"rollout helper source:{req.rollout['helper_path']}", rollout_helper.source()))
         parts.append(data("diff", req.diff))
         parts += [data(f"file:{f.path}", f.content) for f in req.files]
         if req.feedback: parts.append(data("feedback from previous attempt", req.feedback))
