@@ -142,3 +142,19 @@ def test_without_correction_rows_keep_signed_plan(scan_dir):
     _kex_scan(scan_dir)
     md = run_card.build(str(scan_dir), "Example")
     assert "Ed25519 + ML-DSA-65 (FIPS 204)" in md and "Reviewer correction" not in md
+
+
+def test_target_override_and_signature_only_correction(scan_dir):
+    _kex_scan(scan_dir)
+    md = run_card.build(str(scan_dir), "Example", sig_only=("ECDSA",),
+                        targets={"Ed25519": ("ML-DSA-65 access keys, already supported", "signature 64 B → 3,309 B"),
+                                 "ECDSA": ("ML-DSA-65 access keys", "—")},
+                        plan_only="Nothing to migrate.")
+    sec2 = md.split("## 2.")[1].split("## 3.")[0]
+    assert "| ML-DSA-65 access keys, already supported | signature 64 B → 3,309 B |" in sec2 and "| After |" in sec2
+    assert "TNFL (reviewer; signed plan: HNDL/TNFL)" in sec2 and "ML-KEM-768 (FIPS 203); ECDH" not in sec2
+    assert "Both halves must verify" not in sec2 and "domain-separated" not in sec2
+    assert "trust-now-forge-later" in sec2
+    assert "**Reviewer correction:**" in sec2 and "see the reviewer correction below" in sec2
+    sec5 = md.split("## 5.")[1]
+    assert "ML-DSA-65 access keys, already supported (reviewer correction" in sec5

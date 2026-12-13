@@ -124,7 +124,8 @@ def _repo_from_report(run_dir):
 
 
 def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprint_url=None,
-          verifier_ref="main", date=None, notes=(), kex=(), plan_only=None):
+          verifier_ref="main", date=None, notes=(), kex=(), plan_only=None, sig_only=(), targets=None):
+    targets = targets or {}
     record, bundle, inv, plan, inv_after, bundle_file = load_run(run_dir)
     date = date or datetime.date.today().isoformat()
     sig = bundle.get("signature") or {}
@@ -178,10 +179,11 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
         w(f"Findings: **{total}** in {inv.get('files_scanned', '?')} files"
           + (f" ({conf} confirmed at confidence \u2265 {inv.get('confidence_threshold', 0.8)})" if conf is not None else "") + ". "
           f"Exposures in confirmed non-test code: HNDL **{inv.get('hndl_exposures', 0)}**, TNFL **{inv.get('tnfl_exposures', 0)}**."
-          + (" These counts follow the scanner's classification; see the reviewer correction below." if kex else "") + "\n")
+          + (" These counts follow the scanner's classification; see the reviewer correction below." if kex or sig_only or targets else "") + "\n")
     axes = set()
     rows = []
-    fams, manual, corrected = [], [], []
+    fams, manual, corrected, sig_fixed, retargeted = [], [], [], [], []
+    hybrid_axes = set()  # axes that still have a row using an Aegis hybrid design
     for st in (plan or {}).get("steps", []):
         fam = _family(st.get("algorithm", ""))
         design, axis, size = HYBRID.get(fam, (st.get("replacement", "?"), "/".join(st.get("risk_axes", [])), "see plan"))
@@ -194,10 +196,19 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
                     f"{_MLKEM768_PK:,} B ML-KEM-768 public key")
             risk = f"HNDL (reviewer; signed plan: {risk})"
             st = dict(st, risk_axes=["HNDL"])
+        elif fam in sig_only:  # reviewer: signatures only here, no key agreement
+            sig_fixed.append(st.get("algorithm", "?"))
+            risk = f"TNFL (reviewer; signed plan: {risk})"
+            st = dict(st, risk_axes=["TNFL"])
         elif fam in ("ECDSA", "RSA") and hndl:  # the key-establishment half (ECDH, RSA encryption) moves to ML-KEM
             kx = "ECDH" if fam == "ECDSA" else "RSA encryption"
             design = f"signatures: {design}; {kx}: hybrid with ML-KEM-768 (FIPS 203)"
             size = f"{size}; key establishment adds a {_MLKEM768_CT:,} B ML-KEM-768 ciphertext"
+        if fam in targets:  # reviewer: the right target here is not an Aegis hybrid
+            retargeted.append(st.get("algorithm", "?"))
+            design, size = targets[fam]
+        else:
+            hybrid_axes.update(x.split("-")[0] for x in (st.get("risk_axes") or [axis]))
         if fam in AUTOMATED and not plan_only:
             fams.append(fam)
         else:
@@ -206,7 +217,7 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
         rows.append(f"| {st.get('priority', '')} | {st.get('algorithm')} | {st.get('sites', '')} | "
                     f"{risk} | {design} | {size} |")
     if rows:
-        w("| Priority | Before | Matching lines | Risk | After (hybrid) | Wire size |\n|---|---|---|---|---|---|")
+        w(f"| Priority | Before | Matching lines | Risk | {'After' if retargeted else 'After (hybrid)'} | Wire size |\n|---|---|---|---|---|---|")
         L.extend(rows)
         w("")
         tlsx = any("TLS" in m or "X.509" in m for m in manual)
@@ -221,6 +232,13 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
             w(f"- **Reviewer correction:** the signed plan treats {' and '.join(corrected)} as signatures. In this code "
               "they are used only for key agreement (ECDH), so this page shows them as HNDL with an ML-KEM-768 hybrid. "
               "The signed bundle is unchanged and still records the scanner's classification.")
+        if sig_fixed:
+            w(f"- **Reviewer correction:** the signed plan treats {' and '.join(sig_fixed)} as key agreement as well as "
+              "signatures. This code has no key agreement on it, so this page shows it as TNFL only. The signed bundle "
+              "is unchanged.")
+        if retargeted:
+            w(f"- **Reviewer correction:** the After column for {' and '.join(retargeted)} replaces the signed plan's "
+              "hybrid design; see the notes below. The signed bundle is unchanged.")
         if plan_only:
             w(f"- **Plan only (a person migrates these):** every row. {plan_only}")
         elif manual:
@@ -237,7 +255,7 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
         if k in AXES:
             extra = (" Both halves sign a domain-separated message, so a half stripped from a hybrid is not a valid "
                      "classical signature." if k == "TNFL" and domain else "")
-            w(f"- **{a}:** {AXES[k]}. {HYBRID_WHY[k]}{extra}")
+            w(f"- **{a}:** {AXES[k]}." + (f" {HYBRID_WHY[k]}{extra}" if k in hybrid_axes else ""))
     if gate:
         w(f"- **Public API:** the existing tests ran unmodified and passed, so the API they exercise is unchanged. Rollout: "
           f"{ro.get('strategy', 'cutover')}" + (f", default mode `{ro.get('default')}` (wire behaviour unchanged until "
@@ -310,7 +328,9 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
         for c in cbom["components"]:
             name = c["name"]
             tail = after.get(name, 0) if after is not None else next(p["value"] for p in c["properties"] if p["name"] == "aegis:transition-target")
-            if after is None and _family(name) in kex:
+            if after is None and _family(name) in targets:
+                tail = f"{targets[_family(name)][0]} (reviewer correction; cbom.json keeps the scanner's target)"
+            elif after is None and _family(name) in kex:
                 tail = "Hybrid with ML-KEM-768 (reviewer correction; cbom.json keeps the scanner's target)"
             w(f"| {name} (quantum-vulnerable) | {before[name]} | {tail} |")
         w("")
@@ -403,12 +423,17 @@ def main(argv=None):
     ap.add_argument("--date", help="run date (default: today)")
     ap.add_argument("--kex", action="append", default=[], choices=sorted(AUTOMATED),
                     help="reviewer correction: this family is used only for key agreement here (repeatable)")
+    ap.add_argument("--sig", action="append", default=[], choices=sorted(AUTOMATED),
+                    help="reviewer correction: this family is used only for signatures here (repeatable)")
+    ap.add_argument("--target", action="append", default=[], metavar="FAMILY=AFTER|SIZE",
+                    help="reviewer correction: replace a row's After and Wire size columns (repeatable)")
     ap.add_argument("--plan-only", metavar="REASON", help="reviewer: no row is migrated automatically, and why")
     ap.add_argument("--note", action="append", default=[], help="a target-specific caveat for section 2 (repeatable)")
     a = ap.parse_args(argv)
     if a.reviewed and not a.reviewer:
         ap.error("--reviewed needs --reviewer")
-    build(a.run_dir, a.company, a.reviewer, a.reviewed, a.repo, a.fingerprint_url, a.verifier_ref, a.date, a.note, tuple(a.kex), a.plan_only)
+    build(a.run_dir, a.company, a.reviewer, a.reviewed, a.repo, a.fingerprint_url, a.verifier_ref, a.date, a.note, tuple(a.kex), a.plan_only, tuple(a.sig),
+          {f: tuple((v.split("|", 1) + ["see notes"])[:2]) for f, v in (t.split("=", 1) for t in a.target)})
     print(os.path.join(a.run_dir, "RUN.md"))
     return 0
 
