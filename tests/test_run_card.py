@@ -115,3 +115,30 @@ def test_notes_render_in_section_two(scan_dir):
     sec2 = md.split("## 2.")[1].split("## 3.")[0]
     assert "**Note:** Needs a <spec> change first." in sec2
     assert "&lt;spec&gt;" in (scan_dir / "index.html").read_text()
+
+
+def _kex_scan(scan_dir):
+    plan = json.loads((scan_dir / "migration-plan.json").read_text())
+    plan["steps"] = [{"algorithm": "ECDSA/ECDH", "sites": 7, "risk_axes": ["HNDL", "TNFL"], "priority": "P0"},
+                     {"algorithm": "X25519/ECDH", "sites": 6, "risk_axes": ["HNDL"], "priority": "P0"},
+                     {"algorithm": "Ed25519", "sites": 5, "risk_axes": ["TNFL"], "priority": "P1"}]
+    (scan_dir / "migration-plan.json").write_text(json.dumps(plan))
+
+
+def test_reviewer_kex_correction_replaces_signature_design(scan_dir):
+    _kex_scan(scan_dir)
+    md = run_card.build(str(scan_dir), "Example", kex=("Ed25519", "ECDSA"),
+                        plan_only="It uses pycryptodome and coincurve.")
+    sec2 = md.split("## 2.")[1].split("## 3.")[0]
+    assert "ML-DSA" not in sec2 and "TNFL:" not in sec2 and "domain-separated" not in sec2
+    assert "HNDL (reviewer; signed plan: TNFL)" in sec2
+    assert "**Reviewer correction:**" in sec2 and "signed bundle is unchanged" in sec2
+    assert "migrates automatically today" not in sec2 and "accept-both" not in sec2
+    assert "**Plan only (a person migrates these):** every row. It uses pycryptodome and coincurve." in sec2
+    assert "1,184 B ML-KEM-768 public key" in sec2
+
+
+def test_without_correction_rows_keep_signed_plan(scan_dir):
+    _kex_scan(scan_dir)
+    md = run_card.build(str(scan_dir), "Example")
+    assert "Ed25519 + ML-DSA-65 (FIPS 204)" in md and "Reviewer correction" not in md
