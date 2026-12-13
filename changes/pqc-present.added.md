@@ -1,0 +1,1 @@
+Scans now report post-quantum algorithms the codebase already uses (`pqc_present` in the inventory: ML-KEM, ML-DSA, SLH-DSA, non-test code only), and plan steps whose sites already sit beside post-quantum code say so (`pqc_status`, `pqc_note`): the work there is making post-quantum the default, not adding it. REPORT.md gains a "Post-quantum already in use" section.

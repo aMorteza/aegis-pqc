@@ -78,9 +78,13 @@ def main(argv=None):
         "NIST IR 8547 (final): quantum-vulnerable public-key crypto deprecated after 2030, disallowed after 2035.",
         "Standards coverage: FIPS 203 ML-KEM (key establishment) | FIPS 204 ML-DSA (signatures) | FIPS 205 SLH-DSA (hash-based long-lived signatures)","","## By algorithm"]
     for a,c in inv["by_algorithm"].items(): md.append(f"- {a}: {c}")
+    pq=inv.get("pqc_present") or {}
+    if pq.get("algorithms"):
+        md+=["","## Post-quantum already in use",f"Non-test code already uses {', '.join(pq['algorithms'])} in {len(pq['files'])} file(s): "+", ".join(f"`{x}`" for x in pq["files"][:10])+(" ..." if len(pq["files"])>10 else "")]
     md+=["","## Migration plan"]
     for s in pl["steps"]:
         md.append(f"- [{s['priority']}] {s['algorithm']} x{s['sites']} -> {s['replacement']}")
+        if s.get("pqc_note"): md.append(f"  - Post-quantum present: {s['pqc_note']}")
         if s.get("tnfl_action"): md.append(f"  - TNFL: {s['tnfl_action']}")
         if s.get("tls_first_flight"): md.append(f"  - TLS budget: {s['tls_first_flight']['note']}")
     md+=["","## Attestation bundle (inventory only: a scan executes no migration and no mutation gate)",f"Merkle root: `{b['merkle_root']}`  |  Verdict: **{b['verdict']}**  |  Signature: {b['signature']['status']}"]

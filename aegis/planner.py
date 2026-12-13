@@ -33,6 +33,15 @@ def plan(inventory):
           "tnfl_action":("RE-ANCHOR NOW: countersign the existing long-lived evidence NOW with ML-DSA-65 (FIPS 204) plus an SLH-DSA anchor (FIPS 205, hash-based, for the longest-lived records) while the classical signature is still unforgeable, so its provenance survives the day the classical scheme falls. Hybrid-sign all new evidence. Waiting is the loss: after CRQC, nobody can tell the original from a forgery." if "TNFL-long-lived" in axes else ("Hybrid-sign new artifacts; inventory what already-signed evidence must still verify after 2035 and re-anchor that subset." if "TNFL" in axes else None)),
           "approach":"hybrid first (classical + PQC in parallel), differential-test, then pure PQC cutover",
           "verification":["differential fuzz vs classical implementation","mutation gate: tests must fail when PQC fix is reverted","byte-for-byte behavioral equivalence on non-crypto outputs"]})
+        # Sites whose function or file already uses ML-KEM/ML-DSA (findings flag `already_hybrid`).
+        present=sum(1 for f in match if "already_hybrid" in f.get("context_flags",()))
+        steps[-1]["pqc_present_sites"]=present
+        if match and present==len(match):
+            steps[-1]["pqc_status"]="present"
+            steps[-1]["pqc_note"]=("Every site already sits beside post-quantum code ("+", ".join(inventory.get("pqc_present",{}).get("algorithms") or ["ML-KEM/ML-DSA"])+"): the work is making post-quantum the default for new keys and retiring the classical path, not adding post-quantum.")
+        elif present:
+            steps[-1]["pqc_status"]="partial"
+            steps[-1]["pqc_note"]=f"{present} of {len(match)} sites already sit beside post-quantum code; migrate the rest and make post-quantum the default."
         if any(f.get("rule") in TLS_BUDGET_RULES for f in match):
             steps[-1]["tls_first_flight"]=plan_advisory()
     steps.sort(key=lambda s:(risk_rank(s["risk_axes"]),-s["sites"],s["algorithm"]))

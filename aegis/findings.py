@@ -273,6 +273,30 @@ def _pq_scopes(lines, cls, syms) -> dict:
     return {"pq": pq, "file": bool(pq)}
 
 
+# Repo level: which post-quantum algorithms non-test code already uses (FIPS 203/204/205 and pre-standard names).
+PQ_NAMES = (("ML-KEM", re.compile(r"(?i)(?<![a-z])ml[-_]?kem|kyber")),
+            ("ML-DSA", re.compile(r"(?i)(?<![a-z])ml[-_]?dsa|dilithium")),
+            ("SLH-DSA", re.compile(r"(?i)(?<![a-z])slh[-_]?dsa|sphincs")))
+
+
+def pqc_present(cache: dict) -> dict:
+    """Post-quantum algorithms used in code (not comments) outside test files, and the files using them.
+
+    A scan of a codebase that already offers ML-DSA or ML-KEM must say so: its plan is to make post-quantum the
+    default and retire the classical path, not to add post-quantum."""
+    algs, files = set(), set()
+    for rel, (text, cls) in cache.items():
+        path = rel.replace("\\", "/")
+        if is_test_path(path) or cls is None:
+            continue
+        for line, row in zip(text.splitlines(), cls):
+            code = "".join(ch if i >= len(row) or row[i] != "#" else " " for i, ch in enumerate(line))
+            hit = [name for name, rx in PQ_NAMES if rx.search(code)]
+            if hit:
+                algs.update(hit); files.add(path)
+    return {"algorithms": [n for n, _ in PQ_NAMES if n in algs], "files": sorted(files)}
+
+
 def is_already_hybrid(symbol: str, scopes: dict) -> bool:
     """The enclosing function uses ML-KEM/ML-DSA or, failing that, the file does.
 
