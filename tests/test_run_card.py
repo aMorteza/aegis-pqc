@@ -94,3 +94,24 @@ def test_key_establishment_half_moves_to_ml_kem(scan_dir):
     md = run_card.build(str(scan_dir), "Example")
     assert "signatures: ECDSA + ML-DSA-65 (FIPS 204); ECDH: hybrid with ML-KEM-768 (FIPS 203)" in md
     assert "1,088 B ML-KEM-768 ciphertext" in md
+
+
+def test_counts_are_lines_and_automation_scope_is_stated(scan_dir):
+    plan = json.loads((scan_dir / "migration-plan.json").read_text())
+    plan["steps"] = [{"algorithm": "TLS stack reference", "sites": 9, "risk_axes": ["HNDL"], "priority": "P0"},
+                     {"algorithm": "X.509 / ASN.1", "sites": 4, "risk_axes": ["TNFL"], "priority": "P0"},
+                     {"algorithm": "Ed25519", "sites": 2, "risk_axes": ["TNFL"], "priority": "P1"}]
+    (scan_dir / "migration-plan.json").write_text(json.dumps(plan))
+    md = run_card.build(str(scan_dir), "Example")
+    assert "| Matching lines |" in md and "| Sites |" not in md
+    assert "not distinct call sites" in md
+    assert "Ed25519 via pyca/cryptography (Python)" in md
+    assert "**Plan only (a person migrates these):** TLS stack reference, X.509 / ASN.1." in md
+    assert "**Public API:** for the rows Aegis migrates automatically" in md
+
+
+def test_notes_render_in_section_two(scan_dir):
+    md = run_card.build(str(scan_dir), "Example", notes=["Needs a <spec> change first."])
+    sec2 = md.split("## 2.")[1].split("## 3.")[0]
+    assert "**Note:** Needs a <spec> change first." in sec2
+    assert "&lt;spec&gt;" in (scan_dir / "index.html").read_text()

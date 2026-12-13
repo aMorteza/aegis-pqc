@@ -65,6 +65,15 @@ HYBRID_WHY = {
     "HNDL": "The session key is derived from both shared secrets, so recorded traffic stays private unless both "
             "the classical exchange and ML-KEM are broken. If ML-KEM were broken tomorrow, the classical half still holds.",
 }
+# What Aegis patches on its own today (aegis/remediate/workitems.py POLICIES); everything else is plan only.
+AUTOMATED = {
+    "Ed25519": "Ed25519 via pyca/cryptography (Python), crypto/ed25519 (Go) and ed25519-dalek (Rust)",
+    "X25519": "X25519 via pyca/cryptography (Python)",
+    "RSA": "RSA signatures via pyca/cryptography (Python)",
+    "ECDSA": "ECDSA signatures via pyca/cryptography (Python)",
+}
+AUTOMATION_HOLDS = ("RSA encryption, ECDH, secp256k1, prehashed signing, other libraries and externally fixed "
+                    "formats (JWT, COSE, X.509, WebAuthn) are held for a person before any model is called")
 AXES = {"HNDL": "harvest-now-decrypt-later: traffic recorded today can be decrypted once a quantum computer exists",
         "TNFL": "trust-now-forge-later: signatures that must stay valid past ~2035 can then be forged"}
 
@@ -115,7 +124,7 @@ def _repo_from_report(run_dir):
 
 
 def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprint_url=None,
-          verifier_ref="main", date=None):
+          verifier_ref="main", date=None, notes=()):
     record, bundle, inv, plan, inv_after, bundle_file = load_run(run_dir)
     date = date or datetime.date.today().isoformat()
     sig = bundle.get("signature") or {}
@@ -171,6 +180,7 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
           f"Exposures in confirmed non-test code: HNDL **{inv.get('hndl_exposures', 0)}**, TNFL **{inv.get('tnfl_exposures', 0)}**.\n")
     axes = set()
     rows = []
+    fams, manual = [], []
     for st in (plan or {}).get("steps", []):
         fam = _family(st.get("algorithm", ""))
         design, axis, size = HYBRID.get(fam, (st.get("replacement", "?"), "/".join(st.get("risk_axes", [])), "see plan"))
@@ -179,13 +189,27 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
             kx = "ECDH" if fam == "ECDSA" else "RSA encryption"
             design = f"signatures: {design}; {kx}: hybrid with ML-KEM-768 (FIPS 203)"
             size = f"{size}; key establishment adds a {_MLKEM768_CT:,} B ML-KEM-768 ciphertext"
+        if fam in AUTOMATED:
+            fams.append(fam)
+        else:
+            manual.append(st.get("algorithm", "?"))
         axes.update(st.get("risk_axes") or [axis])
         rows.append(f"| {st.get('priority', '')} | {st.get('algorithm')} | {st.get('sites', '')} | "
                     f"{'/'.join(st.get('risk_axes', [])) or axis} | {design} | {size} |")
     if rows:
-        w("| Priority | Before | Sites | Risk | After (hybrid) | Wire size |\n|---|---|---|---|---|---|")
+        w("| Priority | Before | Matching lines | Risk | After (hybrid) | Wire size |\n|---|---|---|---|---|---|")
         L.extend(rows)
         w("")
+        w("Counts are source lines the scanner matched outside test code, not distinct call sites: one call can span "
+          "several lines, and TLS and X.509 counts include lines that only pass a configuration or certificate along.\n")
+        auto = [AUTOMATED[f] for f in dict.fromkeys(fams)]
+        if auto:
+            w(f"- **What Aegis migrates automatically today:** {'; '.join(auto)}."
+              + (f" Within those, {AUTOMATION_HOLDS}." if set(fams) & {"RSA", "ECDSA"} else ""))
+        if manual:
+            w(f"- **Plan only (a person migrates these):** {', '.join(manual)}."
+              + (" TLS server configuration files (nginx, Envoy, HAProxy) can be rewritten with `aegis tls-config`."
+                 if any("TLS" in m for m in manual) else ""))
     ro = bundle.get("rollout") or {}
     helper_v = str((ro.get("helper") or {}).get("version", ""))
     # Aegis >= helper v2 / AEGIS-HYBRID-2: both halves sign a domain-separated message (a stripped half is not a valid
@@ -202,8 +226,11 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
           f"{ro.get('strategy', 'cutover')}" + (f", default mode `{ro.get('default')}` (wire behaviour unchanged until "
           f"signers move to `sign-hybrid`)" if ro.get("strategy") == "staged" else "") + ".")
     else:
-        w("- **Public API:** the planned migration keeps public function signatures; a staged rollout starts in "
-          "`accept-both`, which changes nothing on the wire until signers move to `sign-hybrid`.")
+        w("- **Public API:** for the rows Aegis migrates automatically, the migration keeps public function "
+          "signatures; a staged rollout starts in `accept-both`, which changes nothing on the wire until signers "
+          "move to `sign-hybrid`.")
+    for n in notes or ():
+        w(f"- **Note:** {n}")
     w("")
 
     # 3. Mutation gate
@@ -355,10 +382,11 @@ def main(argv=None):
     ap.add_argument("--fingerprint-url", help="where the signer fingerprint is published independently")
     ap.add_argument("--verifier-ref", default="main", help="aegis-pqc commit to pin the verifier download to")
     ap.add_argument("--date", help="run date (default: today)")
+    ap.add_argument("--note", action="append", default=[], help="a target-specific caveat for section 2 (repeatable)")
     a = ap.parse_args(argv)
     if a.reviewed and not a.reviewer:
         ap.error("--reviewed needs --reviewer")
-    build(a.run_dir, a.company, a.reviewer, a.reviewed, a.repo, a.fingerprint_url, a.verifier_ref, a.date)
+    build(a.run_dir, a.company, a.reviewer, a.reviewed, a.repo, a.fingerprint_url, a.verifier_ref, a.date, a.note)
     print(os.path.join(a.run_dir, "RUN.md"))
     return 0
 
