@@ -85,3 +85,12 @@ def test_index_html_is_noindex_and_escapes(scan_dir):
     assert "<script>x" not in page and "&lt;script&gt;x" in page
     for tag in ("ul", "table", "pre"):
         assert page.count(f"<{tag}>") == page.count(f"</{tag}>")
+
+
+def test_key_establishment_half_moves_to_ml_kem(scan_dir):
+    plan = json.loads((scan_dir / "migration-plan.json").read_text())
+    plan["steps"] = [{"algorithm": "ECDSA/ECDH", "sites": 2, "risk_axes": ["HNDL", "TNFL"], "priority": "P0"}]
+    (scan_dir / "migration-plan.json").write_text(json.dumps(plan))
+    md = run_card.build(str(scan_dir), "Example")
+    assert "signatures: ECDSA + ML-DSA-65 (FIPS 204); ECDH: hybrid with ML-KEM-768 (FIPS 203)" in md
+    assert "1,088 B ML-KEM-768 ciphertext" in md

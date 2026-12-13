@@ -48,7 +48,7 @@ MUTANTS = {
 
 # Wire sizes at NIST level 3 (FIPS 203/204). Hybrid signature = 16 B header (AEGIS-HYBRID-2 + u16 length)
 # + classical signature + 3,309 B ML-DSA-65 signature.
-_MLDSA65_SIG, _MLDSA65_PK, _HDR = 3309, 1952, 16
+_MLDSA65_SIG, _MLDSA65_PK, _HDR, _MLKEM768_CT = 3309, 1952, 16, 1088
 HYBRID = {
     "Ed25519": ("Ed25519 + ML-DSA-65 (FIPS 204)", "TNFL",
                 f"signature 64 B → {64 + _HDR + _MLDSA65_SIG:,} B; each signer also publishes a {_MLDSA65_PK:,} B ML-DSA-65 public key"),
@@ -63,7 +63,7 @@ HYBRID_WHY = {
     "TNFL": "Both halves must verify, so a forger has to break the classical scheme and ML-DSA. If ML-DSA were "
             "broken tomorrow, the classical half still holds.",
     "HNDL": "The session key is derived from both shared secrets, so recorded traffic stays private unless both "
-            "X25519 and ML-KEM are broken. If ML-KEM were broken tomorrow, X25519 still holds.",
+            "the classical exchange and ML-KEM are broken. If ML-KEM were broken tomorrow, the classical half still holds.",
 }
 AXES = {"HNDL": "harvest-now-decrypt-later: traffic recorded today can be decrypted once a quantum computer exists",
         "TNFL": "trust-now-forge-later: signatures that must stay valid past ~2035 can then be forged"}
@@ -174,6 +174,11 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
     for st in (plan or {}).get("steps", []):
         fam = _family(st.get("algorithm", ""))
         design, axis, size = HYBRID.get(fam, (st.get("replacement", "?"), "/".join(st.get("risk_axes", [])), "see plan"))
+        hndl = any(x.startswith("HNDL") for x in st.get("risk_axes") or [])
+        if fam in ("ECDSA", "RSA") and hndl:  # the key-establishment half (ECDH, RSA encryption) moves to ML-KEM
+            kx = "ECDH" if fam == "ECDSA" else "RSA encryption"
+            design = f"signatures: {design}; {kx}: hybrid with ML-KEM-768 (FIPS 203)"
+            size = f"{size}; key establishment adds a {_MLKEM768_CT:,} B ML-KEM-768 ciphertext"
         axes.update(st.get("risk_axes") or [axis])
         rows.append(f"| {st.get('priority', '')} | {st.get('algorithm')} | {st.get('sites', '')} | "
                     f"{'/'.join(st.get('risk_axes', [])) or axis} | {design} | {size} |")
