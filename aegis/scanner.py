@@ -93,6 +93,8 @@ def scan_path(root, suppressions=None, baseline=None):
         noncode_found.extend(noncode.embedded_pem(rel, text, LANGUAGES.get(os.path.splitext(rel)[1].lower(), ""), META, taken))
     findings.extend(noncode_found)
     noncode.annotate_non_code(findings)
+    from .kex_usage import reclassify
+    reclassify(findings, cache)  # Ed25519/ECDSA-curve code that only does ECDH is HNDL, not TNFL
     attach_call_context(findings, cache)  # containing function + same-file / same-module callers (confirmed only)
     sup_path=suppressions or (os.path.join(root, suppress.DEFAULT_FILE) if os.path.isfile(os.path.join(root, suppress.DEFAULT_FILE)) else None)
     sup_rec=suppress.apply_suppressions(findings, suppress.load(sup_path) if sup_path else None,
