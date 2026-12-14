@@ -189,13 +189,17 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
         design, axis, size = HYBRID.get(fam, (st.get("replacement", "?"), "/".join(st.get("risk_axes", [])), "see plan"))
         hndl = any(x.startswith("HNDL") for x in st.get("risk_axes") or [])
         risk = "/".join(st.get("risk_axes", [])) or axis
-        if fam in kex:  # reviewer: this code uses the curve only for key agreement, never to sign
-            corrected.append(st.get("algorithm", "?"))
+        # The scanner itself marks Ed25519/ECDSA-curve code that only does ECDH as key agreement (HNDL, no TNFL).
+        scanner_kex = fam in ("Ed25519", "ECDSA") and hndl and not any(
+            x.startswith("TNFL") for x in st.get("risk_axes") or [])
+        if fam in kex or scanner_kex:  # this code uses the curve only for key agreement, never to sign
             design = "hybrid with ML-KEM-768 (FIPS 203): both shared secrets feed the key derivation"
             size = (f"each message adds a {_MLKEM768_CT:,} B ML-KEM-768 ciphertext; each recipient publishes a "
                     f"{_MLKEM768_PK:,} B ML-KEM-768 public key")
-            risk = f"HNDL (reviewer; signed plan: {risk})"
-            st = dict(st, risk_axes=["HNDL"])
+            if fam in kex:  # reviewer correction over the signed plan
+                corrected.append(st.get("algorithm", "?"))
+                risk = f"HNDL (reviewer; signed plan: {risk})"
+                st = dict(st, risk_axes=["HNDL"])
         elif fam in sig_only:  # reviewer: signatures only here, no key agreement
             sig_fixed.append(st.get("algorithm", "?"))
             risk = f"TNFL (reviewer; signed plan: {risk})"
@@ -209,7 +213,7 @@ def build(run_dir, company, reviewer=None, reviewed=False, repo=None, fingerprin
             design, size = targets[fam]
         else:
             hybrid_axes.update(x.split("-")[0] for x in (st.get("risk_axes") or [axis]))
-        if fam in AUTOMATED and not plan_only:
+        if fam in AUTOMATED and not plan_only and not (fam in kex or scanner_kex):  # Aegis holds ECDH for a person
             fams.append(fam)
         else:
             manual.append(st.get("algorithm", "?"))

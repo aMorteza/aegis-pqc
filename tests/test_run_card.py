@@ -158,3 +158,14 @@ def test_target_override_and_signature_only_correction(scan_dir):
     assert "**Reviewer correction:**" in sec2 and "see the reviewer correction below" in sec2
     sec5 = md.split("## 5.")[1]
     assert "ML-DSA-65 access keys, already supported (reviewer correction" in sec5
+
+
+def test_scanner_key_agreement_rows_get_ml_kem_design(scan_dir):
+    # The scanner names Ed25519/ECDSA-curve code that only does ECDH "Ed25519/ECDH" with an HNDL-only step.
+    plan = json.loads((scan_dir / "migration-plan.json").read_text())
+    plan["steps"] = [{"algorithm": "Ed25519/ECDH", "sites": 4, "risk_axes": ["HNDL"], "priority": "P0"}]
+    (scan_dir / "migration-plan.json").write_text(json.dumps(plan))
+    sec2 = run_card.build(str(scan_dir), "Example").split("## 2.")[1].split("## 3.")[0]
+    assert "ML-KEM-768 (FIPS 203)" in sec2 and "1,184 B ML-KEM-768 public key" in sec2
+    assert "ML-DSA" not in sec2 and "Reviewer correction" not in sec2 and "reviewer;" not in sec2
+    assert "migrates automatically today" not in sec2
