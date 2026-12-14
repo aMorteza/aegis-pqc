@@ -4,6 +4,30 @@ An external coding agent took a real open-source repository with no manual patch
 patch and tests, differential tests, the mutation gate and attestation. The result was a signed ML-DSA-65 SHIP bundle
 that passes the standalone verifier. This folder holds everything a third party needs to check it.
 
+## Verify in one minute
+
+From a clean checkout, with Python 3.11+ and `git`. Aegis itself is not needed.
+
+```sh
+git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
+python3 -m venv /tmp/aegis-verify && /tmp/aegis-verify/bin/pip install -q 'pqcrypto==1.0.0'
+/tmp/aegis-verify/bin/python -I tools/aegis-verify.py bundle docs/demo/agent-link-unattended/attestation-wi-7d4a5d2e.json \
+  --trust 3ef25ff308eda85725c86093460a608f16a9ef1fbdde594598e1f6db603f883d \
+  --require-scope 08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd \
+  --min-mutation-score 1.0 --max-equivalent 0 --min-mutants 10 \
+  --base-commit 1a5f69cd --require-rollout staged
+```
+
+Success: the last line is `VERIFIED` and the exit code is 0. The JSON above it shows `"verdict": "SHIP"`, every check
+`true`, and `"scope_override": false`. A different `--trust` fingerprint, or any change to a signed value (for example
+the mutant `"killed"` count), prints `FAILED` with exit code 1.
+
+What `VERIFIED` proves: the pinned key's ML-DSA-65 signature covers the whole canonical bundle; the signed inventory and
+plan hashes match and the RFC 6962 Merkle root recomputes; and the signed claims meet your pins: scope hash, mutation
+gate 12/12 killed with none equivalent, base commit `1a5f69cd`, `staged` rollout. It checks signed records; it does not
+re-run the tests or fetch the target repository. The fingerprint is published in this repository, so it shows
+which key signed, not who holds it. It does not tie the bundle to source code: `retree.py` does that (see [Verification notes](#verification-notes)).
+
 | | |
 |---|---|
 | Target | https://github.com/Riccardo8888/agent-link @ `1a5f69cd361f49d251c8340c5d2046a0221d9de2` (MIT) |
@@ -21,21 +45,7 @@ that passes the standalone verifier. This folder holds everything a third party 
 | Head tree_sha3 | `6048b872e669752e60368081c02bd6aa22088313d70f0d4e3e0f387273d6c01b` (clean checkout + rollout helper + diff + new tests) |
 | Merkle root | `7936e5be863e4047921ff0bda8327485db9667a613f34ad8c7ed6ea7542f790e` |
 
-## Verify it yourself
-
-You need Python 3.11+, `pqcrypto`, and this repository's standalone verifier. Aegis itself is not required.
-
-```sh
-git clone https://github.com/exocognosis/aegis-pqc && cd aegis-pqc
-python3 -m venv /tmp/v && /tmp/v/bin/pip install pqcrypto
-/tmp/v/bin/python -I tools/aegis-verify.py bundle docs/demo/agent-link-unattended/attestation-wi-7d4a5d2e.json \
-  --trust 3ef25ff308eda85725c86093460a608f16a9ef1fbdde594598e1f6db603f883d \
-  --require-scope 08812d8e652db613909b29ba088d4300209b1e742138ab5b6e833ae909a1c4cd \
-  --min-mutation-score 1.0 --max-equivalent 0 --min-mutants 10 \
-  --base-commit 1a5f69cd --require-rollout staged
-```
-
-Expected last line: `VERIFIED`. With any other `--trust` fingerprint it prints `"signer_pinned": false` and `FAILED`.
+## Verification notes
 
 - The scope pin comes from Aegis's own default scope document, not from the bundle. To recompute it at the run's
   commit: `python -c "from aegis.scope import load; print(load().sha3)"`.

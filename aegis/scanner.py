@@ -1,7 +1,7 @@
 import os, re, json, hashlib
 from . import __version__, noncode, suppress
 from .context import attach_call_context
-from .findings import CONFIDENCE_THRESHOLD, annotate, call_arg_mask, classify, ranked
+from .findings import CONFIDENCE_THRESHOLD, annotate, call_arg_mask, classify, pqc_present, ranked
 from .rules import RULES, LANGUAGES, SKIP_DIRS, TNFL_BASE, TNFL_LONG_LIVED
 META = {r[0]: r for r in RULES}
 COMPILED = [(rid, re.compile(pat), alg, cat, sev, hndl, rep, fips) for rid,pat,alg,cat,sev,hndl,rep,fips in RULES]
@@ -93,6 +93,8 @@ def scan_path(root, suppressions=None, baseline=None):
         noncode_found.extend(noncode.embedded_pem(rel, text, LANGUAGES.get(os.path.splitext(rel)[1].lower(), ""), META, taken))
     findings.extend(noncode_found)
     noncode.annotate_non_code(findings)
+    from .kex_usage import reclassify
+    reclassify(findings, cache)  # Ed25519/ECDSA-curve code that only does ECDH is HNDL, not TNFL
     attach_call_context(findings, cache)  # containing function + same-file / same-module callers (confirmed only)
     sup_path=suppressions or (os.path.join(root, suppress.DEFAULT_FILE) if os.path.isfile(os.path.join(root, suppress.DEFAULT_FILE)) else None)
     sup_rec=suppress.apply_suppressions(findings, suppress.load(sup_path) if sup_path else None,
@@ -114,6 +116,7 @@ def scan_path(root, suppressions=None, baseline=None):
       "tnfl_exposures":sum(1 for f in rk if f["trust_now_forge_later"]),
       "tnfl_long_lived":sum(1 for f in rk if f.get("tnfl_horizon")=="long-lived"),
       "by_algorithm":{a:sum(1 for f in rk if f["algorithm"]==a) for a in sorted({f["algorithm"] for f in rk})},
+      "pqc_present":pqc_present(cache),
       "nist_ir_8547":{"deprecate_quantum_vulnerable_after":"2030","disallow_after":"2035"},
       "findings":findings}
 
