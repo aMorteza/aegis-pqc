@@ -1,6 +1,6 @@
 # Roadmap
 
-Aegis-PQC is alpha. This is the public plan, roughly in order.
+Aegis-PQC is v1.0. This is the public plan, roughly in order.
 
 ## Now: trust model (v0.9) ✅
 Whole-bundle signatures, pinned verifiers, RFC 6962 Merkle trees, bound

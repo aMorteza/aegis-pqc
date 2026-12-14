@@ -370,7 +370,7 @@ result with provider `mcp-agent`. See [MCP.md](MCP.md).
 
 ## Limits
 
-- **Alpha.** The gate proves that the tests catch the mutants Aegis derives from the patch. It does not prove the
+- **v1.0.** The gate proves that the tests catch the mutants Aegis derives from the patch. It does not prove the
   migration is complete or correct in every respect, so a person still reviews every patch.
 - The built-in scope covers Python only ([PILOT-SCOPE.md](PILOT-SCOPE.md)). Go and Rust items run in qualification
   today, with `--sandbox none --allow-unsandboxed`, so run those only on code you trust.

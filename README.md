@@ -8,7 +8,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
 [![NIST FIPS 203 · 204 · 205](https://img.shields.io/badge/NIST-FIPS%20203%20%C2%B7%20204%20%C2%B7%20205-6f42c1.svg)](#which-standard-goes-where)
-[![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#project-status)
+[![Status: v1.0](https://img.shields.io/badge/status-v1.0-brightgreen.svg)](#project-status)
 
 [Verify a demo](#verify-a-demo) · [Quickstart](#quickstart) · [How it works](#how-it-works) · [GitHub Action](#github-action) · [Verifying evidence](#verifying-evidence) · [Runbook](docs/PILOT-RUNBOOK.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
@@ -292,7 +292,7 @@ Measured with `aegis bench` on an arm64 macOS laptop ([raw](docs/demo/benchmarks
 
 ## Project status
 
-Aegis-PQC is **alpha**. Be clear about what it does and doesn't do today:
+Aegis-PQC is **v1.0**. Be clear about what it does and doesn't do today:
 
 - The scanner combines line rules with a binding pass: Python `ast`, and tree-sitter for Go, Rust, TypeScript, JavaScript, Java, C, C++ and C#. Expect some false positives on TLS and curve-name mentions; measured precision and recall are in [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 - `migrate` covers the four template patterns above, on services shaped like those in `examples/`. `remediate` handles other code with a model ([docs/INFERENCE.md](docs/INFERENCE.md)); its built-in scope (`pilot-v6`) is Ed25519 in Python, Rust (ed25519-dalek) and Go (crypto/ed25519), Python X25519 key agreement (to X25519+ML-KEM-768), and Python pyca/cryptography RSA and ECDSA signatures (staged, hybrid with ML-DSA-65; RSA encryption, ECDH and standard formats such as JWT or X.509 are held for a person), and a person reviews every patch. Rust tests run in the Rust sandbox image (`aegis sandbox build --rust`, picked automatically for a Cargo repo) with `--network none`, against crates that `cargo vendor` fetched beforehand through the allowlisting proxy (crates.io only); Go tests run the same way in the Go image (`aegis sandbox build --go`) against a read-only module cache filled from proxy.golang.org.

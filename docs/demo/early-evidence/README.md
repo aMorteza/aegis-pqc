@@ -1,6 +1,6 @@
 # AEGIS-PQC: early public evidence of the remediation loop on real repositories
 
-**Status: alpha.** This document collects transparent run records showing what the system does today on two small third-party repositories. It is early, limited evidence of a technical process: an agent proposes a post-quantum patch, and deterministic gates (sandboxed tests, a mutation gate, a signed attestation) decide whether it ships. It is not evidence of production readiness, of broad migration coverage, or of model-independent autonomy.
+**Status: v1.0.** This document collects transparent run records showing what the system does today on two small third-party repositories. It is early, limited evidence of a technical process: an agent proposes a post-quantum patch, and deterministic gates (sandboxed tests, a mutation gate, a signed attestation) decide whether it ships. It is not evidence of production readiness, of broad migration coverage, or of model-independent autonomy.
 
 What the records show, specifically:
 - Three work items reached SHIP, each passing every gate. Each SHIP migrates one Ed25519 work item to a staged hybrid Ed25519 + ML-DSA-65 path.

@@ -1,0 +1,1 @@
+- **Version 1.0.0.** Aegis-PQC is now v1.0: the alpha status label is retired across the README, roadmap, package metadata and docs, and `aegis.__version__` is 1.0.0.

@@ -14,7 +14,7 @@ requires-python = ">=3.11"
 keywords = ["post-quantum", "pqc", "ml-kem", "ml-dsa", "slh-dsa", "fips-203", "fips-204", "fips-205",
             "cryptography", "crypto-agility", "cbom", "attestation", "devsecops", "security"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "Intended Audience :: Information Technology",
