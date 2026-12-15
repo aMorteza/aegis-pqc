@@ -6,13 +6,19 @@ Such a finding is a harvest-now-decrypt-later exposure whose replacement is an M
 
 A file decides for itself when its code shows only key agreement (reclassified) or any signing (kept). A file with
 neither, such as a CLI listing curve names or a dependency manifest, follows the repository: reclassified only when
-some file uses that curve for key agreement and no file signs with it. Rule ids and finding ids never change.
+some file uses that curve for key agreement and no file signs with it. In a file that also uses X25519/X448, generic
+key-agreement calls such as `.exchange(...)` are taken to be X25519's and say nothing about the Ed25519/ECDSA key.
+Rule ids and finding ids never change.
 """
 import re
 
 RULES = ("ED25519", "ECDSA")
-_KEX = re.compile(r"\.ecdh\s*\(|\.exchange\s*\(|\bECDH\s*\(|\bscalar_?mult|\bshared_(?:secret|key|point)\b|"
-                  r"\bpointQ\s*\*|\*\s*[\w.()]+\.d\b|\.multiply\s*\(|\bderive_shared\b|\bkey_agreement\b")
+# ECDH that can only be on this curve's keys.
+_KEX = re.compile(r"\.ecdh\s*\(|\bECDH\s*\(|\bpointQ\s*\*|\*\s*[\w.()]+\.d\b|\.multiply\s*\(")
+# Key-agreement words that X25519/X448 code also uses: evidence only in a file with no X25519/X448 in it.
+_KEX_GENERIC = re.compile(r"\.exchange\s*\(|\bscalar_?mult|\bshared_(?:secret|key|point)\b|\bderive_shared\b|"
+                          r"\bkey_agreement\b")
+_XDH = re.compile(r"x(?:25519|448)", re.I)
 _SIGN = re.compile(r"\.sign(?:_\w+)?\s*\(|\.verify(?:_\w+)?\s*\(|\bSigningKey\b|\bVerifyingKey\b|\beddsa\.new\s*\(|"
                    r"\bDSS\.new\s*\(|\bsign_(?:digest|deterministic|recoverable)\b|\bjwt\.")
 REPLACEMENT = "Hybrid ECDH + ML-KEM-768 (key agreement)"
@@ -21,7 +27,8 @@ REASON = ("Key agreement (ECDH) on this curve, not a signature: recorded traffic
 
 
 def _usage(text):
-    return bool(_KEX.search(text)), bool(_SIGN.search(text))
+    kex = bool(_KEX.search(text)) or (not _XDH.search(text) and bool(_KEX_GENERIC.search(text)))
+    return kex, bool(_SIGN.search(text))
 
 
 def reclassify(findings, cache):
