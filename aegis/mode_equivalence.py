@@ -57,7 +57,8 @@ Decisions file (optional, `.aegis/mode-equivalence.json`, fails closed like supp
   only for a backend in VERIFIED_DETERMINISTIC_BACKENDS (empty: none is verified on the pinned stack).
 
 Out of reach: Go, Rust, C and TypeScript for rules 1 and 2. Noise names are matched in every text file.
-DH on keys passed in as parameters is treated as unknown, never static. Flows across modules follow
+DH on keys passed in as parameters is treated as unknown, never static; a `self.` key is classified
+from its class's own assignments (static only when every one is a load or configured value). Flows across modules follow
 Layer 2's limits.
 """
 from __future__ import annotations
@@ -82,7 +83,7 @@ KEX_RULES = ("ECDH_X25519", "DSA_DH")
 SIGN_RULES = ("ED25519", "ECDSA", "RSA_KEYGEN", "JWT_CLASSICAL", "X509", "DSA_DH")
 MODE_SINKS = ("equality", "map_key", "hash")
 SKIP_DIRS = taint_sinks.SKIP_DIRS
-_NOISE = re.compile(r"Noise_([A-Z0-9]+(?:psk\d)?)_(?:25519|448|P256|Kyber\w*|[A-Za-z0-9]+)_")
+_NOISE = re.compile(r"Noise_([A-Z0-9]+?)((?:psk\d|hfs|fallback)(?:\+(?:psk\d|hfs|fallback))*)?_[A-Za-z0-9+]+_")
 _TEXT_EXT = (".py", ".go", ".rs", ".ts", ".js", ".c", ".h", ".cc", ".cpp", ".java", ".kt", ".swift", ".toml",
              ".yaml", ".yml", ".json")
 _PRIV_LOAD = re.compile(r"(^|\.)(from_private_bytes|load_pem_private_key|load_der_private_key|"
@@ -270,7 +271,7 @@ class _KexFile:
         self.module_static_priv: set[str] = set()
         self.module_static_pub: set[str] = set()
         self.module_consts: set[str] = set()
-        self.class_attrs: dict[str, set[str]] = {}       # class -> self.<attr> assigned from keys/bytes
+        self.attrs: dict[str, str] = {}                  # self.<attr> -> kind, for the class being checked
         for n in tree.body:
             if isinstance(n, ast.Assign):
                 for t in n.targets:
@@ -283,6 +284,34 @@ class _KexFile:
                                 self.module_static_priv.add(t.id)   # module-level key: lives for the process
                             elif _PUB_LOAD.search(nm) or nm.endswith("from_public_bytes"):
                                 self.module_static_pub.add(t.id)
+                            else:
+                                self.module_consts.add(t.id)        # module-level bytes are configuration
+
+    def class_attrs(self, cls: ast.ClassDef) -> dict[str, str]:
+        """self.<attr> -> eph | static_priv | static_pub | msg from every `self.x = ...` in the class. Static only
+        when every assignment is static; any ephemeral or message-derived assignment makes it per-session."""
+        self.attrs = {}
+        seen: dict[str, set] = {}
+        for m in cls.body:
+            if not isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            kinds = self._locals(m)
+            for n in ast.walk(m):
+                if not isinstance(n, ast.Assign):
+                    continue
+                for t in n.targets:
+                    if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+                        k = self.priv_kind(n.value, kinds) if isinstance(n.value, (ast.Call, ast.Name)) else None
+                        k = k or self.pub_kind(n.value, kinds)
+                        seen.setdefault(t.attr, set()).add(k)
+        out = {}
+        for a, ks in seen.items():
+            if ks & {"eph", "msg", "eph_pub"}:
+                out[a] = "eph" if "eph" in ks else "msg"
+            elif ks == {"static_priv"} or ks == {"static_pub"}:
+                out[a] = ks.pop()
+        self.attrs = out
+        return out
 
     def scopes(self, tree):
         for n in tree.body:
@@ -316,7 +345,8 @@ class _KexFile:
                 return kinds[node.id]
             return "static_priv" if node.id in self.module_static_priv else None
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("self", "cls"):
-            return "static_priv"            # a key kept on the object outlives one exchange
+            k = self.attrs.get(node.attr)   # classified from the class's own assignments; unknown is never static
+            return k if k in ("eph", "static_priv") else None
         if isinstance(node, ast.Call):
             nm = _callname(node)
             if _GENERATE.search(nm):
@@ -335,7 +365,8 @@ class _KexFile:
                 return "static_pub"
             return None
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("self", "cls"):
-            return "static_pub"             # a peer key stored on the object
+            k = self.attrs.get(node.attr)
+            return k if k in ("static_pub", "msg", "eph_pub") else None
         if isinstance(node, ast.Call):
             nm = _callname(node)
             if _PUB_LOAD.search(nm):
@@ -366,8 +397,7 @@ def kex_holds_source(src: str, rel: str) -> tuple[list[KexHold], list[Advisory]]
     """Rule 2 for one file: AST rules for Python, Noise-name rule for any text."""
     holds, adv = [], []
     for m in _NOISE.finditer(src):
-        pattern = m.group(1)
-        if pattern.rstrip("0123456789").removesuffix("psk") != "NN":
+        if m.group(1) != "NN":
             line = src.count("\n", 0, m.start()) + 1
             holds.append(KexHold(rel, line, "<module>", "noise_static",
                                  f"{m.group(0)}... uses static DH tokens (es/se/ss): a Noise pattern with static keys "
@@ -377,7 +407,11 @@ def kex_holds_source(src: str, rel: str) -> tuple[list[KexHold], list[Advisory]]
         return holds, adv
     tree = ast.parse(src)
     kf = _KexFile(tree, rel)
-    for q, fn, _cls in kf.scopes(tree):
+    attrs = {}
+    for q, fn, cls in kf.scopes(tree):
+        if cls is not None and cls.name not in attrs:
+            attrs[cls.name] = kf.class_attrs(cls)
+        kf.attrs = attrs.get(cls.name, {}) if cls is not None else {}
         kinds = kf._locals(fn)
         ex = kf.exchanges(fn, kinds)
         for call, rk, pk in ex:
@@ -453,6 +487,8 @@ def _read(path: str) -> str | None:
 def key_exchange_check(root: str, directory: str = "", files: list[str] | None = None):
     holds, adv = [], []
     for rel in _files(root, directory, files):
+        if files is None and is_test_file(rel):
+            continue
         src = _read(os.path.join(root, rel))
         if src is None:
             continue
@@ -536,22 +572,27 @@ def is_kex_item(rule: str, findings: list | None = None) -> bool:
     return rule in KEX_RULES or any((f or {}).get("usage") == "key-agreement" for f in (findings or ()))
 
 
-def plan_attachment(report: dict | None, algorithm: str, rules: set[str]) -> dict | None:
-    """The `mode_equivalence` block for one plan step, or None (keeps the step unchanged)."""
+def plan_attachment(report: dict | None, findings: list[dict]) -> dict | None:
+    """The `mode_equivalence` block for one plan step (its findings), or None (keeps the step unchanged). Key
+    agreement is decided by rule and usage, never by the algorithm label ("ECDSA/ECDH" signs); only signature
+    steps get signing decisions; both are limited to the step's own files."""
     if not report:
         return None
-    kex = bool(rules & set(KEX_RULES)) or "ECDH" in algorithm or "X25519" in algorithm
+    files = {f.get("file") for f in findings}
+    kex = any(f.get("rule") in KEX_RULES or f.get("usage") == "key-agreement" for f in findings)
+    sign = any(f.get("rule") in SIGN_RULES and f.get("usage") != "key-agreement" for f in findings)
     if kex:
-        items = report["key_exchange"]
-        adv = report["advisories"]
-        if not items and not adv:
-            return None
-        return {"rule": "non_isomorphic_key_exchange", "verdict": "HOLD" if items else "SHIP",
-                "holds": items, "advisories": adv}
-    sig = [s for s in report["signing"] if s["artifact"] == "signature"]
+        items = [h for h in report["key_exchange"] if h["file"] in files]
+        adv = [a for a in report["advisories"] if a["file"] in files]
+        if items or adv:
+            return {"rule": "non_isomorphic_key_exchange", "verdict": "HOLD" if items else "SHIP",
+                    "holds": items, "advisories": adv}
+    if not sign:
+        return None
+    sig = [x for x in report["signing"] if x["artifact"] == "signature" and x["file"] in files]
     if not sig:
         return None
-    open_ = [s for s in sig if s["status"] == "requires_decision"]
+    open_ = [x for x in sig if x["status"] == "requires_decision"]
     return {"rule": "signing_mode_equivalence", "verdict": "HOLD" if open_ else "SHIP",
             "requires_decision": len(open_), "resolved": len(sig) - len(open_), "sites": sig,
             "deterministic_mode_available": bool(VERIFIED_DETERMINISTIC_BACKENDS),

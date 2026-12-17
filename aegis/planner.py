@@ -46,7 +46,7 @@ def plan(inventory, mode_equivalence=None):
             steps[-1]["pqc_note"]=f"{present} of {len(match)} sites already sit beside post-quantum code; migrate the rest and make post-quantum the default."
         if mode_equivalence is not None:
             from .mode_equivalence import plan_attachment
-            me = plan_attachment(mode_equivalence, alg, {f.get("rule") for f in match})
+            me = plan_attachment(mode_equivalence, match)
             if me:
                 steps[-1]["mode_equivalence"] = me
         if any(f.get("rule") in TLS_BUDGET_RULES for f in match):

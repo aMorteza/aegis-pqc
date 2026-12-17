@@ -215,6 +215,9 @@ def test_triple_dh_holds():
     ("Noise_KKpsk2_448_ChaChaPoly_BLAKE2b", True),
     ("Noise_NN_25519_ChaChaPoly_SHA256", False),
     ("Noise_NNpsk0_25519_ChaChaPoly_SHA256", False),
+    ("Noise_XXpsk0+psk3_25519_ChaChaPoly_BLAKE2s", True),
+    ("Noise_XXhfs_25519+Kyber1024_ChaChaPoly_BLAKE2b", True),
+    ("Noise_NNhfs_25519+Kyber1024_ChaChaPoly_BLAKE2b", False),
 ])
 def test_noise_static_patterns_hold(name, held):
     holds, _ = me.kex_holds_source(f'PROTO = b"{name}"\n', "noise.go")
@@ -240,6 +243,23 @@ def test_ephemeral_static_is_a_kem_shape_and_does_not_hold():
             return HKDF(hashes.SHA256(), 32, None, eph.public_key().public_bytes_raw()).derive(shared)
         """)
     assert holds == [] and adv == []
+
+
+def test_handshake_object_with_per_session_keys_does_not_hold():
+    holds, _ = _kex("""
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        class Handshake:
+            def __init__(self):
+                self._eph = X25519PrivateKey.generate()
+            def receive(self, msg):
+                self._peer = X25519PublicKey.from_public_bytes(msg)
+            def finish(self, transcript):
+                shared = self._eph.exchange(self._peer)
+                return HKDF(hashes.SHA256(), 32, None, transcript).derive(shared)
+        """)
+    assert holds == []
 
 
 def test_unbound_dh_output_gets_transcript_binding_advisory():
@@ -296,6 +316,31 @@ def test_evaluate_report_and_main_exit_codes(tmp_path, capsys):
     clean = tmp_path / "clean"
     clean.mkdir()
     assert me.main([str(clean)]) == 0
+
+
+def test_plan_routes_blocks_by_rule_and_file(tmp_path):
+    """ECDSA signs (its label says ECDH); SHA-1 and other steps get nothing; sites stay with their step's files."""
+    from aegis.planner import plan
+    from aegis.scanner import scan_path
+    root = _tree(tmp_path, {"ecdsa_svc.py": """
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives import hashes
+        SEEN = {}
+        def issue(k, msg):
+            s = k.sign(msg, ec.ECDSA(hashes.SHA256(), deterministic_signing=True))
+            SEEN[s] = msg
+            return s
+        """, "legacy.py": """
+        import hashlib
+        def etag(b):
+            return hashlib.sha1(b).hexdigest()
+        """})
+    inv = scan_path(root)
+    pl = plan(inv, mode_equivalence=me.evaluate(root))
+    by = {s["algorithm"]: s.get("mode_equivalence") for s in pl["steps"]}
+    assert by["ECDSA/ECDH"]["rule"] == "signing_mode_equivalence"
+    assert [x["file"] for x in by["ECDSA/ECDH"]["sites"]] == ["ecdsa_svc.py"]
+    assert by["SHA-1/MD5"] is None
 
 
 def test_plan_unchanged_without_report_and_annotated_with_one(tmp_path):
@@ -375,10 +420,29 @@ def test_post_patch_signing_mode_check(tmp_path):
     it2 = ItemRun("i", "p", "Python", "", ["svc.py"])
     assert Orchestrator._signing_mode_reason(None, str(pre), str(tree), w, it2) is None
     assert it2.mode_equivalence is None
-    # a classical deterministic sink the patch did not introduce does not block the gate
-    _tree(tree, {"svc.py": "def f(k, m, old):\n    from cryptography.hazmat.primitives.asymmetric.ed25519 import "
-                           "Ed25519PrivateKey\n    s = k.sign(m)\n    return s == old\n"})
-    assert Orchestrator._signing_mode_reason(None, str(pre), str(tree), w, ItemRun("i", "p", "Python", "", [])) is None
+
+
+
+FX = os.path.join(ROOT, "tests", "fixtures", "remediation")
+
+
+@pytest.mark.parametrize("name,rel,consumer", [
+    ("token", "token_service.py", "t.sign(p)"),                       # cutover: HybridSigner behind the service
+    ("staged_services", "signer/service.py", "svc.sign(p)"),          # staged: rollout.sign(...) wrapper
+])
+def test_post_patch_gate_sees_wrapped_hybrid_signers(name, rel, consumer, tmp_path):
+    """Layer 2 reads a wrapped hybrid signer as classical; the post-patch gate must still HOLD a keyed signature in
+    the migrated file, and pass the shipped after tree."""
+    from aegis.remediate.orchestrator import ItemRun, Orchestrator
+    from types import SimpleNamespace
+    pre, tree = os.path.join(FX, name, "before"), tmp_path / "after"
+    shutil.copytree(os.path.join(FX, name, "after"), tree, ignore=shutil.ignore_patterns("__pycache__"))
+    w = SimpleNamespace(language="Python", files=(rel,))
+    assert Orchestrator._signing_mode_reason(None, pre, str(tree), w, ItemRun("i", "p", "Python", "", [])) is None
+    with open(tree / rel, "a", encoding="utf-8") as fh:
+        fh.write(f"\n\nISSUED = {{}}\n\n\ndef issue(t, svc, p):\n    s = {consumer}\n    ISSUED[s] = p\n    return s\n")
+    late = Orchestrator._signing_mode_reason(None, pre, str(tree), w, ItemRun("i", "p", "Python", "", []))
+    assert late and late[1].startswith("HOLD - signing mode: 1 ") and f"{rel}:" in late[1]
 
 
 def test_decisions_file_is_read_from_the_pristine_copy(tmp_path, monkeypatch):

@@ -770,8 +770,9 @@ class Orchestrator:
             it.mode_equivalence = {"checked": False, "reason": f"decisions file: {e}"[:300]}
             return "signing mode: invalid decisions file", f"HOLD - signing mode: invalid decisions file ({e})"[:600]
         files = [f for f in w.files if f.endswith(".py") and os.path.exists(os.path.join(tree, f))]
-        found = [d for d in mode_equivalence.signing_check(tree, files, decisions) if d.source_mode == "hedged"
-                 or d.artifact == "ciphertext"]
+        # Every signature/ciphertext mode-sink left in the item's files counts: the item exists to move their signing
+        # to hedged ML-DSA, and wrapped signers (HybridSigner, rollout.sign) read as classical to Layer 2.
+        found = mode_equivalence.signing_check(tree, files, decisions)
         open_ = [d for d in found if d.status == "requires_decision"]
         if not found:
             return None
