@@ -5,7 +5,7 @@ Requires only: pip install pqcrypto
 
 Usage:
   python3 aegis-verify.py bundle <aegis-run.json | bundle.json> --trust <fp> [--trust <fp>...] [--any-verdict]
-                                [--allow-scope-override] [--require-scope <scope sha3>]
+                                [--allow-scope-override] [--require-scope <scope sha3>] [--require-system-gates]
   python3 aegis-verify.py anchor <anchor.json> <evidence-file> --trust <ml-fp> --trust <slh-fp>
           [--tsa-trust <sha256>...] [--anchored-not-after <ISO-8601>] [--require-tsa]
   python3 aegis-verify.py reanchor-artifact <record.json> <artifact> --trust <ml-fp> --trust <slh-fp>
@@ -47,6 +47,10 @@ gate fails any mutation policy. --require-rollout staged|cutover|any (format 1.3
 --max-baseline-failures N (default 0): a format 1.4 bundle signs the tests that already failed before the patch
 and were tolerated; it fails policy_baseline_failures when that count exceeds N, so a 1.4 bundle verifies only
 when the relying party opts in. A bundle older than 1.4 counts as 0.
+Format 1.5 (system-level gates, always checked): the signed system_gates field must be present and
+self-consistent (taint_sinks_clean, state_equivalence_fuzz_runs, transport_boundary_check), and a SHIP needs
+every gate passed or not_applicable; a run record must also carry system_gates_evidence whose hash matches.
+--require-system-gates rejects bundles older than 1.5 and not_applicable gates (policy_system_gates).
 Exit code 0 = verified, 1 = failed, 2 = usage."""
 import base64
 import datetime
@@ -56,7 +60,7 @@ import os
 import sys
 
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
-KNOWN_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4")
+KNOWN_VERSIONS = ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5")
 
 
 def _since(version, first):
@@ -134,10 +138,10 @@ def mutation_score(gate):
 
 
 def _baseline_failures_ok(b):
-    """Format 1.4: the signed list of tests that already failed before the patch is well formed and self-consistent.
-    The field is malformed under any other version."""
+    """Format 1.4 (and 1.5): the signed list of tests that already failed before the patch is well formed and
+    self-consistent. The field is malformed under any other version."""
     bf = b.get("baseline_failures")
-    if b.get("bundle_version") != "1.4" or not isinstance(bf, dict):
+    if b.get("bundle_version") not in ("1.4", "1.5") or not isinstance(bf, dict):
         return False
     tests, count = bf.get("tests"), bf.get("count")
     return (isinstance(tests, list) and all(isinstance(t, str) for t in tests) and tests == sorted(set(tests))
@@ -177,6 +181,8 @@ def _policy(b, policy, checks):
             checks["policy_baseline_failures"] = _baseline_failures_ok(b) and b["baseline_failures"]["count"] <= cap
         else:
             checks["policy_baseline_failures"] = True
+    if policy.get("require_system_gates"):
+        checks["policy_system_gates"] = system_gates_rejection(b, require=True) is None
     return all(v is True for k, v in checks.items() if k.startswith("policy_"))
 
 
@@ -221,6 +227,15 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
     overridden = _check_eligibility(run, b, checks) if _since(version, "1.2") else False
     if version == "1.4" or "baseline_failures" in b:
         checks["baseline_failures_well_formed"] = _baseline_failures_ok(b)
+    if version == SYSTEM_GATES_VERSION or "system_gates" in b:
+        # Layer 5: present, sound and self-consistent, and a SHIP only over passed (or not_applicable) gates.
+        checks["system_gates_present"] = version == SYSTEM_GATES_VERSION and isinstance(b.get("system_gates"), dict)
+        checks["system_gates_consistent"] = not system_gate_problems(b.get("system_gates"))
+        checks["system_gates_support_verdict"] = system_gates_rejection(b) is None
+        if run is data:
+            # A run record (not a bare bundle) must carry the evidence the bundle hashes.
+            checks["system_gates_evidence_matches"] = not system_gates_evidence_problems(
+                b, run.get("system_gates_evidence"))
     authentic = all(v is True for v in checks.values())
     checks["verdict"] = b.get("verdict")
     if require_scope:
@@ -233,6 +248,164 @@ def verify_bundle(data, trusted, any_verdict=False, allow_scope_override=False, 
     ok = authentic and policy_ok and (any_verdict or str(b.get("verdict", "")).startswith("SHIP")) \
         and (allow_scope_override or not overridden)
     return ok, checks
+
+
+# ---- BEGIN SHARED SYSTEM GATES (verbatim copy in tools/aegis-verify.py; tests enforce parity) ----
+SYSTEM_GATES_VERSION = "1.5"
+SYSTEM_GATES_SCHEMA = "aegis/system-gates/v1"
+SYSTEM_GATE_NAMES = ("state_equivalence_fuzz_runs", "taint_sinks_clean", "transport_boundary_check")
+SYSTEM_GATE_STATUSES = ("passed", "failed", "not_applicable")
+TAINT_SINK_KINDS = ("equality", "hash", "map_key", "size")
+ENTROPY_REGIMES = ("seeded", "unseeded")
+
+
+def system_gates_sha3(obj):
+    """SHA3-256 hex of canonical JSON (sorted keys, compact, UTF-8): the hash every gate evidence field signs."""
+    data = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha3_256(data).hexdigest()
+
+
+def _sg_int(x):
+    return type(x) is int and x >= 0
+
+
+def _sg_hex64(x):
+    return isinstance(x, str) and len(x) == 64 and all(c in "0123456789abcdef" for c in x)
+
+
+def _sg_reason(g):
+    return isinstance(g.get("reason"), str) and g["reason"].strip() != ""
+
+
+def system_gate_problems(sg):
+    """Why a signed system_gates field is malformed or self-inconsistent ([] when it is sound). Never raises."""
+    if not isinstance(sg, dict):
+        return ["system_gates is not an object"]
+    out = []
+    if sg.get("schema") != SYSTEM_GATES_SCHEMA:
+        out.append("system_gates.schema is not " + SYSTEM_GATES_SCHEMA)
+    gates = sg.get("gates")
+    if not isinstance(gates, dict):
+        return out + ["system_gates.gates is not an object"]
+    if sorted(gates) != list(SYSTEM_GATE_NAMES):
+        out.append("system_gates.gates must hold exactly " + ", ".join(SYSTEM_GATE_NAMES))
+    for name in SYSTEM_GATE_NAMES:
+        g = gates.get(name)
+        if not isinstance(g, dict) or g.get("status") not in SYSTEM_GATE_STATUSES:
+            out.append(f"{name}: missing, or status not one of {', '.join(SYSTEM_GATE_STATUSES)}")
+            continue
+        st = g["status"]
+        if st == "not_applicable":
+            if not _sg_reason(g):
+                out.append(f"{name}: not_applicable needs a reason")
+            continue
+        if name == "taint_sinks_clean":
+            counts = g.get("counts")
+            ok = (isinstance(counts, dict) and sorted(counts) == list(TAINT_SINK_KINDS)
+                  and all(_sg_int(v) for v in counts.values()) and _sg_int(g.get("unresolved"))
+                  and _sg_int(g.get("files_scanned")) and _sg_int(g.get("files_unparsed"))
+                  and _sg_hex64(g.get("findings_sha3")))
+            if not ok:
+                out.append(f"{name}: malformed fields")
+            elif g["unresolved"] != sum(counts.values()):
+                out.append(f"{name}: unresolved != sum(counts)")
+            elif (st == "passed") != (g["unresolved"] == 0 and g["files_unparsed"] == 0):
+                out.append(f"{name}: status {st} contradicts unresolved={g['unresolved']}, "
+                           f"files_unparsed={g['files_unparsed']}")
+        elif name == "state_equivalence_fuzz_runs":
+            runs = g.get("runs")
+            ok = isinstance(runs, list) and all(
+                isinstance(r, dict) and r.get("regime") in ENTROPY_REGIMES and type(r.get("passed")) is bool
+                and type(r.get("returncode")) is int
+                and ((r["regime"] == "seeded" and _sg_int(r.get("seed"))) or
+                     (r["regime"] == "unseeded" and "seed" not in r))
+                for r in runs) and _sg_int(g.get("total_runs")) and _sg_int(g.get("passed_runs"))
+            if not ok:
+                out.append(f"{name}: malformed fields")
+                continue
+            passed = sum(1 for r in runs if r["passed"])
+            regimes = {r["regime"] for r in runs}
+            if g["total_runs"] != len(runs) or g["passed_runs"] != passed:
+                out.append(f"{name}: total_runs/passed_runs do not match the runs")
+            elif (st == "passed") != (passed == len(runs) and regimes == set(ENTROPY_REGIMES)):
+                out.append(f"{name}: status {st} contradicts the runs (both regimes, every run passing)")
+        else:
+            caps, objs = g.get("caps"), g.get("objects")
+            ok = (isinstance(caps, dict) and caps != {} and all(isinstance(k, str) and _sg_int(v) and v > 0
+                                                               for k, v in caps.items())
+                  and _sg_hex64(g.get("caps_sha3")) and isinstance(objs, list)
+                  and all(isinstance(o, dict) and isinstance(o.get("sink"), str) and _sg_int(o.get("needed"))
+                          and _sg_int(o.get("cap")) for o in objs)
+                  and _sg_int(g.get("objects_checked")) and _sg_int(g.get("violations")))
+            if not ok:
+                out.append(f"{name}: malformed fields")
+                continue
+            over = sum(1 for o in objs if o["needed"] > o["cap"])
+            if g["caps_sha3"] != system_gates_sha3(caps):
+                out.append(f"{name}: caps_sha3 does not match caps")
+            elif g["objects_checked"] != len(objs) or g["violations"] != over:
+                out.append(f"{name}: objects_checked/violations do not match the objects")
+            elif (st == "passed") != (over == 0):
+                out.append(f"{name}: status {st} contradicts {over} oversized object(s)")
+    return out
+
+
+def system_gates_passed(sg, require=False):
+    """Every gate passed (not_applicable counts only when require is False). False for a malformed field."""
+    if system_gate_problems(sg):
+        return False
+    ok = ("passed",) if require else ("passed", "not_applicable")
+    return all(sg["gates"][n]["status"] in ok for n in SYSTEM_GATE_NAMES)
+
+
+def system_gates_rejection(bundle, require=False):
+    """The one relying-party decision on system gates, shared by every verifier path: None when accepted, else why.
+    A format 1.5 bundle must carry a sound system_gates field, and a 1.5 SHIP needs every gate passed (or
+    not_applicable, unless require). A system_gates field under any other version is malformed. With require (the
+    relying party needs system-level evidence) a bundle older than 1.5, or a not_applicable gate, is rejected."""
+    if not isinstance(bundle, dict):
+        return "bundle is not an object"
+    v15 = bundle.get("bundle_version") == SYSTEM_GATES_VERSION
+    if not v15 and "system_gates" not in bundle:
+        return ("bundle format %s has no system gates (needs %s)" % (bundle.get("bundle_version"),
+                                                                     SYSTEM_GATES_VERSION)) if require else None
+    if not v15:
+        return "a system_gates field is malformed outside bundle format " + SYSTEM_GATES_VERSION
+    if "system_gates" not in bundle:
+        return "bundle format 1.5 omits its system_gates field"
+    bad = system_gate_problems(bundle["system_gates"])
+    if bad:
+        return "bundle format 1.5 has malformed system gates: " + "; ".join(bad)
+    gates = bundle["system_gates"]["gates"]
+    failed = [n for n in SYSTEM_GATE_NAMES if gates[n]["status"] == "failed"]
+    if str(bundle.get("verdict", "")).startswith("SHIP") and failed:
+        return "SHIP verdict with failing system gate(s): " + ", ".join(failed)
+    if require:
+        na = [n for n in SYSTEM_GATE_NAMES if gates[n]["status"] == "not_applicable"]
+        if na:
+            return "system gate(s) not applicable, but required: " + ", ".join(na)
+    return None
+
+
+def system_gates_evidence_problems(bundle, evidence):
+    """Run-record check for a 1.5 bundle: the unsigned evidence lists hash to what the bundle signs. [] when sound."""
+    sg = bundle.get("system_gates") if isinstance(bundle, dict) else None
+    if not isinstance(sg, dict) or not isinstance(sg.get("gates"), dict):
+        return ["no system gates to check evidence against"]
+    if not isinstance(evidence, dict):
+        return ["run record omits system_gates_evidence"]
+    out = []
+    g = sg["gates"].get("taint_sinks_clean")
+    if isinstance(g, dict) and g.get("status") != "not_applicable":
+        ev = evidence.get("taint_sinks_clean")
+        if not isinstance(ev, list):
+            out.append("taint_sinks_clean evidence missing")
+        elif system_gates_sha3(ev) != g.get("findings_sha3"):
+            out.append("taint_sinks_clean evidence does not match findings_sha3")
+        elif len(ev) != g.get("unresolved"):
+            out.append("taint_sinks_clean evidence count does not match unresolved")
+    return out
+# ---- END SHARED SYSTEM GATES ----
 
 
 # ---- BEGIN SHARED RFC3161 (verbatim copy in tools/aegis-verify.py; tests enforce parity) ----
@@ -864,6 +1037,8 @@ def main(argv):
             i += 2; continue
         if argv[i] == "--any-verdict":
             any_verdict = True
+        elif argv[i] == "--require-system-gates":
+            policy["require_system_gates"] = True
         elif argv[i] == "--require-tsa":
             require_tsa = True
         elif argv[i] == "--allow-scope-override":

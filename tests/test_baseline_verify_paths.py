@@ -123,7 +123,7 @@ def test_mcp_verify_needs_the_allowance(tmp_path, rec14, rec13, aegis_home):
         assert tools.verify("r14.json", [fp], max_baseline_failures=bad)["ok"] is False
 
 
-@pytest.mark.parametrize("version", ["1.3", "1.2", "1.5", None])
+@pytest.mark.parametrize("version", ["1.3", "1.2", "1.1", None])
 def test_baseline_field_under_another_version_is_rejected(version):
     b = {"bundle_version": version, "baseline_failures": attest.baseline_failures(KNOWN)}
     assert "malformed outside bundle format 1.4" in attest.baseline_failures_rejection(b, 100)

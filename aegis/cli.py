@@ -188,12 +188,12 @@ def _verify_dsse_cmd(args):
 
 def _verify_bundle_cmd(args):
     from .signing import trusted_from_env, verify_bundle
-    if not args: print("usage: aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N]"); return 2
+    if not args: print("usage: aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N] [--require-system-gates]"); return 2
     try: cap=_baseline_cap(args[1:])
     except ValueError as e: print(e); return 2
     trusted=_trust_args(args[1:]) or trusted_from_env()
     with open(args[0]) as f: data=json.load(f)
-    ok,msg=verify_bundle(data.get("bundle", data), trusted, cap)
+    ok,msg=verify_bundle(data.get("bundle", data), trusted, cap, require_system_gates="--require-system-gates" in args[1:])
     print(msg); return 0 if ok else 1
 
 
