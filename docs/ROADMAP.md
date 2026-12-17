@@ -56,5 +56,27 @@ re-anchors, explicit key management, CI and packaging.
 - [ ] PyPI package and signed releases (Sigstore)
 - [ ] SBOM for Aegis itself, reproducible container builds
 
+## Open questions
+
+### Cryptographic mode equivalence
+On constrained links a drop-in swap of each per-packet signature for a hybrid ML-DSA-65 signature
+(3,373 bytes) breaks determinism. [`bench/pqc-netgate`](../bench/pqc-netgate) measures this from a pcap:
+3 to 8 IP fragments per message, lost messages and queueing latency. The fix that ships is
+architectural: a one-time hybrid X25519 + ML-KEM-768 handshake, signed once, then a 16-byte HMAC on
+each message. That fix passes the determinism gate, but it is not the same security contract as the
+mode it replaces, and Aegis cannot yet say when such a change counts as an equivalent migration.
+- **Non-repudiation:** a per-packet signature can be verified by a third party; a shared MAC key
+  proves origin only between the two endpoints, so either side can forge.
+- **One-to-many traffic:** for multicast such as IEC 61850 GOOSE, every subscriber holding the group
+  key can forge the publisher. This calls for per-receiver keys, TESLA-style delayed key disclosure,
+  or keeping signatures.
+- **Key lifetime:** a session key outlives a single signature, so an equivalence claim needs a
+  rekey interval, forward secrecy across rekeys, and a compromise-recovery story.
+- **Replay and ordering:** strict sequence checks reject reordered messages. That is safer for state
+  machines, but it changes delivery semantics the old mode did not have.
+- **Evidence:** the open work is to define which properties make two modes equivalent. Each property
+  would be attested as a signed leaf beside the determinism verdict, so the verifier can tell a
+  migration that keeps the old contract from one that weakens it.
+
 Ideas and priorities are open for discussion in
 [GitHub Discussions](https://github.com/exocognosis/aegis-pqc/discussions).
