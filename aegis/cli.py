@@ -54,14 +54,19 @@ def main(argv=None):
     if argv and argv[0] in COMMANDS:
         return _resolve(COMMANDS[argv[0]])(argv[1:])
     if not argv or argv[0] not in ("scan",):
-        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis setup <repo>   (bundle key if none, sandbox image for the repo; run once)\n  python -m aegis remediate <repo> --out <dir> [--provider NAME (docs/INFERENCE.md) [--base-url URL] [--api-key-env VAR]] [--agent-loop [--tool-mode native|json] [--max-turns N] [--max-tool-calls N] [--token-ceiling N]] [--agent-transcript FILE] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis supervisor <repo> --out <dir> [--once | --interval S] [--max-attempts N] [--dry-run] [-- <remediate options>]\n  python -m aegis preflight <repo> --out <dir> [--sandbox/--image/dependency options]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N]\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
+        print("Usage:\n  python -m aegis scan <repo> [--out dir] [--suppressions FILE] [--baseline FILE] [--write-baseline FILE] [--mode-equivalence]\n  python -m aegis migrate <py-ed25519-service> [out-dir]\n  python -m aegis migrate-rs <rs-ed25519-service> [out-dir]\n  python -m aegis keygen [bundle|anchor|operator|all|--show]\n  python -m aegis setup <repo>   (bundle key if none, sandbox image for the repo; run once)\n  python -m aegis remediate <repo> --out <dir> [--provider NAME (docs/INFERENCE.md) [--base-url URL] [--api-key-env VAR]] [--agent-loop [--tool-mode native|json] [--max-turns N] [--max-tool-calls N] [--token-ceiling N]] [--agent-transcript FILE] [--scope FILE] [--scope-override REASON] [--answers DIR]\n  python -m aegis supervisor <repo> --out <dir> [--once | --interval S] [--max-attempts N] [--dry-run] [-- <remediate options>]\n  python -m aegis preflight <repo> --out <dir> [--sandbox/--image/dependency options]\n  python -m aegis qualify --out <dir> [--fixtures DIR] [--repo PATH] [provider options]\n  python -m aegis verify-bundle <attestation-bundle.json> --trust <fingerprint> [--max-baseline-failures N]\n  python -m aegis reanchor <file> [--tsa URL] | reanchor verify <anchor.json> <file> --trust <ml-fp> --trust <slh-fp> [--tsa-trust <sha256>] [--anchored-not-after <ISO-8601>] [--require-tsa]")
         return 2
     root=argv[1] if len(argv)>1 else "."
     out="reports"
     if "--out" in argv: out=argv[argv.index("--out")+1]
     os.makedirs(out,exist_ok=True)
     opt=lambda k: argv[argv.index(k)+1] if k in argv else None
-    inv=scan_path(root, suppressions=opt("--suppressions"), baseline=opt("--baseline")); pl=plan(inv); b=bundle(inv,pl)
+    inv=scan_path(root, suppressions=opt("--suppressions"), baseline=opt("--baseline"))
+    me=None
+    if "--mode-equivalence" in argv:
+        from . import mode_equivalence
+        me=mode_equivalence.evaluate(root)
+    pl=plan(inv, mode_equivalence=me); b=bundle(inv,pl)
     if opt("--write-baseline"):
         from .suppress import baseline_document
         open(opt("--write-baseline"),"w").write(json.dumps(baseline_document(inv),indent=2)+"\n")

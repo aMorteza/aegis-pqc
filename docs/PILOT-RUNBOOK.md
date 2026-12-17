@@ -387,7 +387,7 @@ it without a human:
 
 | Action | Reasons | What the agent does |
 |---|---|---|
-| `retry` | rollout shape, wire contract, post-patch re-scan, awaiting_answer, mutation (survivors) | Revise the same submission using the feedback and resubmit, within the item's attempt budget |
+| `retry` | rollout shape, wire contract, signing mode, post-patch re-scan, awaiting_answer, mutation (survivors) | Revise the same submission using the feedback and resubmit, within the item's attempt budget |
 | `change` | context too large, invalid_output, max_tokens, replay_divergence | Change approach (split the item, `--tool-mode json`, a smaller item, a fresh live recording), then start again |
 | `stop` | everything else: precondition, scope, baseline, workspace, signing, no mutants, dependencies, budget, refusal, provider_error, unsupported, internal, and any reason not listed | Stop work on the item; the escalation record is for a human |
 
@@ -436,6 +436,8 @@ when you will hand the repository to an external agent (`aegis_preflight` in MCP
 | `dependency add failed: ...` | The patch needed a dependency that is not allowed or could not be added to the manifest or lockfile. | Check `items[].dependency_change`. Only the approved PQC library may be added. |
 | `post-patch re-scan: classical ... has no PQC companion in the same code path` | The patch left a classical sign or verify path without its PQC half. | A correct HOLD: shipping would leave a downgrade path. Send the run record. |
 | `wire contract: ... side-channel hybrid ...` | The patch added the PQC signature in a new field and left the original field classical-only, so existing verifiers would still accept classical-only. | A correct HOLD that needs human design: the existing field must carry the hybrid encoding. |
+| `signing mode: ... randomized-output site(s) hashed, keyed or compared ...` | After the patch, a hedged ML-DSA signature or an ML-KEM ciphertext in the item's files is still used as a map key, hashed, or byte-compared; those bytes differ on every call (Layer 1, `aegis/mode_equivalence.py`). | Retry: key, hash or compare the canonical payload and signer key id. Deterministic ML-DSA needs a verified backend and a recorded trade-off note in `.aegis/mode-equivalence.json`; the pinned pqcrypto has none. |
+| `key exchange shape: ... non-isomorphic pattern(s) ...` | Before any model call: the key-agreement item uses static-static (EC)DH, multi-DH authentication (3DH/X3DH) or a static Noise pattern, which has no 1:1 ML-KEM form. | A correct HOLD that needs protocol design (ephemeral encapsulation, transcript binding, explicit authentication). |
 | `rollout shape: helper missing or modified ...` | The vendored `aegis_pqc_rollout.py` is absent or differs from the shipped file. | A correct HOLD: the helper must stay byte for byte. Send the run record. |
 | `rollout shape: helper file modified` | The helper no longer matched at the end of the item, so the patch was discarded. | As above. |
 | `rollout shape: missing helper sign call` / `missing helper verify call` | A function that held a migrated sign or verify finding does not call the helper's `sign` or `verify`. | A correct HOLD: that function would bypass the mode. Send the run record. |

@@ -27,6 +27,12 @@ HOLD_KINDS = (
      "field must carry the hybrid encoding. Revise the patch, or decline if that wire format is externally fixed."),
     ("post-patch re-scan", "patch", "Classical sign or verify paths in the item's files have no PQC companion after "
      "the patch. The reason names each site: cover them, or keep them out with a suppression (a human decision)."),
+    ("key exchange shape", "architecture", "The item's key agreement is static-static DH, multi-DH authentication "
+     "(3DH/X3DH) or a static Noise pattern: no 1:1 ML-KEM form exists. Tagged for protocol redesign (ephemeral "
+     "encapsulation, transcript binding, explicit authentication), which no patch to the call site makes."),
+    ("signing mode", "patch", "The patch leaves a hedged ML-DSA signature or an ML-KEM ciphertext hashed, keyed or "
+     "byte-compared; those bytes differ on every call. Refactor the consumer to the canonical payload, or record a "
+     "deterministic-mode decision for a verified backend (none on the pinned pqcrypto)."),
     ("size budget", "architecture", "The hybrid artifact cannot fit a size limit the code declares (a column width, "
      "a header or datagram size). Tagged for architectural review: a schema migration, protocol limit or transport "
      "change is needed, which no patch to the crypto call site makes."),
@@ -81,6 +87,8 @@ HOLD_ACTIONS = {
     "rollout shape": (RETRY, "Move the PQC calls inside the callables passed to the rollout helper; keep the classical "
                              "path unchanged at the default mode."),
     "wire contract": (RETRY, "Carry the hybrid signature in the existing field; add no new field or header."),
+    "signing mode": (RETRY, "Key, hash or compare the canonical signed payload (message + signer key id), not the "
+                            "signature or ciphertext bytes; invalidate signature-keyed state at cutover."),
     "post-patch re-scan": (RETRY, "Give every classical sign or verify path the reason names a PQC companion."),
     "awaiting_answer": (RETRY, "Read the feedback, fix what it names, resubmit."),
     "mutation": (RETRY, "Add tests that kill each survivor: tamper, classical-only and wrong-key rejection."),
