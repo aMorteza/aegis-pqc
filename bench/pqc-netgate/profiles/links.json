@@ -1,0 +1,56 @@
+{
+  "schema": "pqc-netgate/links/v1",
+  "threshold_rules": {
+    "note": "Policy thresholds are derived from the link budget BEFORE any run and are never tuned to results.",
+    "max_wire_frames_per_msg": "1: a heartbeat must fit one link-layer frame (no IP fragmentation)",
+    "min_delivery_ratio": "1 - 2 x nominal single-frame loss, floored so P(false HOLD | 1 frame/msg) < ~2% at n=500",
+    "max_p99_latency_ms": "delay + 4 x jitter + serialization(one MTU frame @ rate) + host budget (20 ms; 1 ms for OT); OT uses its explicit 5 ms ceiling",
+    "max_jitter_ms": "4 x netem jitter + host budget (10 ms; 1 ms for OT). jitter := p99(one-way) - p50(one-way)",
+    "send_interval_ms": "realistic heartbeat cadence for the link class, not chosen to make any mode pass",
+    "netem": "applied symmetrically on veth_c and veth_s egress, so RTT = 2 x delay"
+  },
+  "profiles": {
+    "iot_lpwan": {
+      "description": "Constrained LPWAN / narrowband IoT uplink",
+      "link": {"mtu": 512, "delay_ms": 80, "jitter_ms": 5, "loss_pct": 1.5, "rate_kbit": 64, "netem_limit": 1000},
+      "n": 500,
+      "send_interval_ms": 250,
+      "send_interval_rationale": "4 Hz telemetry heartbeat; ~9% link utilisation for a single-frame Ed25519 message",
+      "policy": {
+        "max_wire_frames_per_msg": 1,
+        "min_delivery_ratio": 0.97,
+        "max_p99_latency_ms": 184,
+        "max_jitter_ms": 30,
+        "state_order_preserved": true
+      }
+    },
+    "satcom_geo": {
+      "description": "GEO satellite return link",
+      "link": {"mtu": 1280, "delay_ms": 300, "jitter_ms": 10, "loss_pct": 1.0, "rate_kbit": 512, "netem_limit": 1000},
+      "n": 500,
+      "send_interval_ms": 100,
+      "send_interval_rationale": "10 Hz command/telemetry heartbeat over a 512 kbit/s return channel",
+      "policy": {
+        "max_wire_frames_per_msg": 1,
+        "min_delivery_ratio": 0.98,
+        "max_p99_latency_ms": 380,
+        "max_jitter_ms": 50,
+        "state_order_preserved": true
+      }
+    },
+    "ot_substation": {
+      "description": "IEC 61850-style substation LAN segment with hard p99 latency ceiling",
+      "link": {"mtu": 1280, "delay_ms": 1, "jitter_ms": 0.2, "loss_pct": 0.1, "rate_kbit": 10000, "netem_limit": 1000},
+      "n": 500,
+      "send_interval_ms": 20,
+      "send_interval_rationale": "50 Hz protection/control heartbeat",
+      "policy": {
+        "max_wire_frames_per_msg": 1,
+        "min_delivery_ratio": 0.996,
+        "max_p99_latency_ms": 5,
+        "max_jitter_ms": 1.8,
+        "state_order_preserved": true
+      }
+    }
+  }
+}
