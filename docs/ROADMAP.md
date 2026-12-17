@@ -77,8 +77,8 @@ signed decision. Silence is not equivalence: a property with no evidence and no 
 | **Lifecycle roles**: which operation authenticates what, and when | Replacing per-packet signatures with a signed session bootstrap plus a per-message symmetric MAC is equivalent only if four things hold. (1) The bootstrap is signed by the same identity keys that signed each packet before. (2) Every message is still authenticated, with a sequence number and a replay window. (3) The rekey interval is stated, and each rekey uses a fresh ML-KEM encapsulation. (4) Frames still in flight under the previous key are accepted, and nothing older. | Netgate `state` (auth failures, replays rejected, order preserved) and `unamortized.rekeys`; Layer 1 key-exchange shape |
 | **Observable behavior under physical constraints** | Under the deployment's link profile (MTU, bandwidth, loss, latency, jitter, reordering), the new mode meets the same policy the old mode is held to: delivery ratio, p99 latency, jitter and frames per message, and authenticated in-order state. This covers the steady state and the un-amortized cases: a cold-start burst and frequent rekeys. | Netgate `determinism-verdict.json` per profile, with fixed thresholds in `profiles/links.json` and the `ashland-n500` steady-state baseline; un-amortized runs in [`results/ashland-unamortized`](../bench/pqc-netgate/results/ashland-unamortized/README.md) |
 
-Layer 1 is in [#112](https://github.com/exocognosis/aegis-pqc/pull/112), Layer 5 in
-[#113](https://github.com/exocognosis/aegis-pqc/pull/113); Layer 2 is on `main`.
+Layers 1 ([#112](https://github.com/exocognosis/aegis-pqc/pull/112)) and 2 are on `main`; Layer 5 is in
+[#113](https://github.com/exocognosis/aegis-pqc/pull/113).
 
 The thresholds are part of the definition. They are never tuned to turn a HOLD into a SHIP. A mode that
 needs a looser budget is a different deployment decision, not an equivalent one. What the definition
