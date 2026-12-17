@@ -230,7 +230,7 @@ def _scan(tree: str, files: list[str], caps: dict):
     findings, fits, unparsed = [], [], 0
     for rel in files:
         try:
-            with open(os.path.join(tree, rel), encoding="utf-8") as fh:
+            with open(os.path.join(tree, rel), encoding="utf-8-sig") as fh:  # a UTF-8 BOM is valid source
                 res = taint_sinks.scan_source(fh.read(), rel, caps)
         except (SyntaxError, UnicodeDecodeError, ValueError):
             unparsed += 1

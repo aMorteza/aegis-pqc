@@ -79,6 +79,12 @@ def test_keyed_hybrid_signature_fails_taint_gate(tmp_path):
         "taint_sinks_clean"]
 
 
+def test_utf8_bom_file_is_scanned_not_unparsed(tmp_path):
+    (tmp_path / "svc.py").write_bytes(b"\xef\xbb\xbf" + textwrap.dedent(CLEAN).lstrip("\n").encode())
+    gate, _ = sg.taint_gate(str(tmp_path), ("svc.py",))
+    assert gate["status"] == "passed" and gate["files_unparsed"] == 0 and gate["files_scanned"] == 1
+
+
 def test_unparsable_python_fails_taint_gate(tmp_path):
     root = _write(tmp_path, {"svc.py": "def broken(:\n"})
     gate, _ = sg.taint_gate(root, ("svc.py",))
