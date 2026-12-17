@@ -13,7 +13,9 @@ where one of them stops being an opaque input to `verify` / `decaps` / a KDF, an
 - a **hash sink**: `hashlib.<algo>(x)`, `hashlib.new(name, x)`, `.update(x)` on a hash object, `hash(x)`, CRC
   and xxhash. Hashing a randomized artifact to derive an id, or hashing a public key that changes bytes and
   length on migration, changes every derived identity. A hash whose result only feeds a KDF (transcript binding
-  into HKDF `info`) is a sanctioned opaque use, listed under `sanctioned`, not a finding.
+  into HKDF `info`) is a sanctioned opaque use, listed under `sanctioned`, not a finding; so is a hash that mixes the
+  artifact with an operand named as a shared secret (a KEM/DH combiner such as X-Wing's SHA3-256(ss_kem || ss_dh ||
+  ct || pk || label), which binds the transcript).
 - a **size / structural sink**: a fixed-width `struct` field (`"64s"`), a slice write into a fixed buffer, a
   truncation (`sig[:64]`), `ctypes` fixed arrays, a `len(x)` pinned to a constant, an ORM column declared in the
   same module with a width, and, only when configured, transport caps (cookie, header, token, datagram). Each
@@ -63,6 +65,12 @@ _PQCISH = re.compile(r"ml_?dsa|mldsa|dilithium|slh_?dsa|sphincs|falcon|ml_?kem|m
 _KDF = re.compile(r"^(hkdf\w*|\w*kdf\w*|derive\w*|concatkdf\w*|x963kdf|scrypt|pbkdf2\w*)$", re.I)
 _HASH_FUNCS = {"sha1", "sha224", "sha256", "sha384", "sha512", "sha512_224", "sha512_256", "md5", "blake2b",
                "blake2s", "sha3_224", "sha3_256", "sha3_384", "sha3_512", "shake_128", "shake_256"}
+# Operands named as a shared secret: a hash that mixes one with a public key or ciphertext is a KEM/DH combiner
+# (X-Wing style: SHA3-256(ml_kem_ss || x25519_ss || eph_pk || recipient_pk || label)), i.e. transcript binding.
+# Name-based (the combiner usually takes the secrets as parameters, so intra-function flow cannot see the KEM);
+# salt/pepper/label/id-like names are excluded so `sha256(pk + secret_salt)` stays an identity finding.
+_SECRETISH = re.compile(r"(secret|shared|^ss$|_ss$|^ss_|ikm)", re.I)
+_NOT_SECRET = re.compile(r"(salt|pepper|label|nonce|kid|key_id|_id$|^id_)", re.I)
 _HASH_MODULES = {"hashlib", "xxhash", "mmh3", "blake3", "zlib"}
 _HASH_OTHER = {("zlib", "crc32"), ("zlib", "adler32"), ("binascii", "crc32")}
 _EQ_FUNCS = {"compare_digest", "memcmp", "eq"}
@@ -684,6 +692,10 @@ class _Module:
                             res.sanctioned.append({"file": self.rel, "line": n.lineno, "function": q,
                                                    "use": "kdf_transcript", "sink": h[0],
                                                    "artifact": tags[0].kind})
+                        elif tags and _mixes_secret(h[1]):
+                            res.sanctioned.append({"file": self.rel, "line": n.lineno, "function": q,
+                                                   "use": "kem_combiner", "sink": h[0],
+                                                   "artifact": tags[0].kind})
                         else:
                             emit(n, "hash", h[0], tags)
                     if fname == "update" and n.args and isinstance(f, ast.Attribute) and \
@@ -792,6 +804,13 @@ def _dotted(node) -> str | None:
 
 
 # --------------------------------------------------------------------------------------------- public API
+def _mixes_secret(expr) -> bool:
+    """The hashed data also carries an operand named as a shared secret (a combiner, not a fingerprint)."""
+    names = {x.id for x in ast.walk(expr) if isinstance(x, ast.Name)} | \
+            {x.attr for x in ast.walk(expr) if isinstance(x, ast.Attribute)}
+    return any(_SECRETISH.search(nm) and not _NOT_SECRET.search(nm) and "public" not in nm.lower() for nm in names)
+
+
 def scan_source(src: str, rel: str = "<src>", caps: dict | None = None) -> FileResult:
     """Analyze one Python source text. Raises SyntaxError when it does not parse."""
     tree = ast.parse(src)
@@ -826,7 +845,7 @@ def scan(root: str, caps: dict | None = None) -> dict:
             if ext != ".py":
                 continue
             try:
-                with open(path, encoding="utf-8") as fh:
+                with open(path, encoding="utf-8-sig") as fh:  # a UTF-8 BOM is valid Python source
                     src = fh.read()
             except (OSError, UnicodeDecodeError) as e:
                 unparsed.append({"file": rel, "error": type(e).__name__, "crypto_import": False})

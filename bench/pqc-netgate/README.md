@@ -19,6 +19,15 @@ scripts/run_remote_hetzner.sh <HETZNER_USER@HETZNER_IP> satcom_geo   # or iot_lp
 Extra args pass through to the suite, e.g. `--n 200`, `--candidate naive_hybrid_mldsa65`.
 Exit code: 0 = candidate mode SHIP, 3 = HOLD.
 
+Un-amortized runs (latency is then measured from each message's scheduled send time, so stalls count):
+`--cold-start` charges session setup and Mode C's handshake to the first messages. `--rekey-every K` runs a fresh
+signed hybrid handshake every K messages (Mode C). `--rekey-async` keeps sealing with the old key while the
+handshake runs. The matrix is in `scripts/run_unamortized.sh` and `scripts/run_unamortized_async.sh`; results
+and classification are in [`results/ashland-unamortized`](results/ashland-unamortized/README.md).
+
+`python -m pqc_netgate.caps --profile <link>` writes Aegis `.aegis/transport-caps.json` for the profile's MTU.
+The Layer 5 `transport_boundary_check` then uses the same datagram limit as this verdict.
+
 ## Evidence
 - `out/determinism-verdict.json` — canonical report (`verdict`, per-mode `verdicts`, `failure_codes`, metrics, policy).
 - `out/determinism-summary.md` — side-by-side table.

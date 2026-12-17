@@ -63,7 +63,11 @@ def build_report(profile_name: str, profile: dict, mode_metrics: list[dict], env
         "policy": policy,
         "policy_definitions": {
             "jitter_ms": "p99(one_way_latency) - p50(one_way_latency)",
-            "one_way_latency": "receiver CLOCK_MONOTONIC after verify - sender CLOCK_MONOTONIC before seal (shared kernel clock)",
+            "one_way_latency": (
+                "receiver CLOCK_MONOTONIC after verify - sender's scheduled send time (shared kernel clock; "
+                "un-amortized run: session setup, handshake and rekey stalls count)"
+                if (env.get("unamortized") or {}).get("latency_from") == "schedule" else
+                "receiver CLOCK_MONOTONIC after verify - sender CLOCK_MONOTONIC before seal (shared kernel clock)"),
             "delivery_ratio": "authenticated, in-order-accepted frames / frames sent",
             "wire_frames": "IP frames per message counted from pcap on veth_s (post-netem)",
         },
@@ -108,6 +112,9 @@ def markdown_table(report: dict) -> str:
         ("State order preserved", lambda r: _f(r["metrics"]["state"]["order_preserved"])),
         ("Handshake bytes (one-time)", lambda r: _f((r["metrics"].get("handshake") or {}).get("bytes"))),
         ("Handshake ms (one-time)", lambda r: _f((r["metrics"].get("handshake") or {}).get("ms"))),
+        ("Rekeys", lambda r: _f((r["metrics"].get("unamortized") or {}).get("rekeys"))),
+        ("Rekey ms p50", lambda r: _f(((r["metrics"].get("unamortized") or {}).get("rekey_ms") or {}).get("p50"))),
+        ("First message ms", lambda r: _f((r["metrics"].get("unamortized") or {}).get("first_message_ms"))),
     ]
     modes = report["modes"]
     head = "| Metric | " + " | ".join(r["mode"] for r in modes) + " |"
