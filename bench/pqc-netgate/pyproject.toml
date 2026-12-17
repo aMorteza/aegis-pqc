@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pqc-netgate"
+version = "0.1.0"
+description = "Network-in-the-loop PQC determinism testbed (Ed25519 vs naive hybrid ML-DSA-65 vs ML-KEM-768 bootstrap + MAC)"
+requires-python = ">=3.11"
+dependencies = ["pqcrypto==1.0.0", "cryptography>=43"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+pqc-netgate-suite = "pqc_netgate.suite:main"
+pqc-netgate-runner = "pqc_netgate.runner:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
