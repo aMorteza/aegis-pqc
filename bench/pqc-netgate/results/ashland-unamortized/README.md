@@ -15,6 +15,11 @@ time, so stalls count against the data plane.
 
 - **Baseline unchanged.** Re-judging the four committed `ashland-n500` verdicts with this oracle gives identical
   verdicts, failure codes and definitions. The default path (no new flags) keeps the old latency definition.
+- **Baseline reproduced with the shipped runner.** Re-running the three `-default` profiles at n = 500 with the
+  final runner (control-channel thread included) gives the same verdicts for all nine modes. Mode C SHIPs
+  everywhere. One failure code differs: ot_substation's hybrid B did not trip `DELIVERY_NON_DETERMINISTIC` this
+  time. That is random netem loss at a borderline ratio (0.1 % per fragment × 3 fragments against a 0.996
+  floor), and B still HOLDs on `MTU_FRAGMENTATION` and jitter. The scratch output is not committed.
 - **Harness fix found by this run.** The first pass had the server read the control channel in its datagram
   loop. Reading a ~4.6 KB RKEY over a shaped TCP link blocked UDP processing. The control channel now has its
   own thread. Async ot_substation p99 fell from 38.8 to 15.2 ms; nothing else changed class. Every row below is
@@ -53,7 +58,7 @@ every 0.25 s.
 |---|---|---|
 | B: `MTU_FRAGMENTATION`, and its delivery and latency failures | **physics** | A 3,373-byte signature does not fit a 1,280 or 512-byte MTU. On LPWAN the bandwidth cannot carry it at the message rate. |
 | Cold-start bursts: every mode HOLDs, including classical A | **definition, not mode physics** | The steady-state jitter budget (p99 minus p50) charges the session setup to message 1, and with n ≤ 50, p99 is that first message. A time-to-first-message budget would be the right gate; the policy has none, and it is not changed here. The comparison that means something is the first-message delta in the next row. |
-| C's first-message delta over A: +43 ms (ot), +192 ms (satcom), +1,317 ms (lpwan) | **physics** | One extra handshake: signed hybrid hello and reply, about 9.1 KB, plus RTTs, at the link rate. C still beats B from message 1 on ot_substation (49 vs 54 ms) and from message 2 on satcom_geo. On iot_lpwan B never catches up. |
+| C's first-message delta over A: +43 ms (ot), +192 ms (satcom), +1,317 ms (lpwan) | **physics** | One extra handshake: signed hybrid hello and reply, about 9.1 KB, plus RTTs, at the link rate. Per message, C beats B from message 1 on ot_substation (49 vs 54 ms). On satcom_geo and iot_lpwan it leads from message 3 (914 vs 947 ms; 1164 vs 1228 ms). From there B's queue keeps growing and C's drains. |
 | C, blocking rekey: jitter on all three links | **implementation choice** | The data plane waits for the handshake round trips. The same link SHIPs on satcom_geo when the rekey runs asynchronously. |
 | C, async rekey on iot_lpwan: p99 524 ms | **physics** | The ~4.6 KB hello takes about 0.6 s at 64 kbit, longer than the 250 ms message interval. The frames sent with it queue behind it on the shared shaped link (the slowest messages are seq 25, 50 and 75, exactly the rekey points). No scheduling fixes this on an in-band channel. |
 | C, async rekey on ot_substation: p99 15.2 ms | **mostly physics, plus runtime** | Serializing the hello at 10 Mbit takes about 3.7 ms, which alone exceeds the 1.8 ms jitter budget for the coincident frame. The remaining ~10 ms is attributed to in-process CPU and GIL contention while the handshake is computed. This has not been isolated, for example with a separate handshake process. |
