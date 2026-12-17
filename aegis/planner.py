@@ -15,7 +15,9 @@ def risk_rank(axes) -> int:
     return next((i for i, a in enumerate(RISK_ORDER) if a in axes), len(RISK_ORDER))
 
 
-def plan(inventory):
+def plan(inventory, mode_equivalence=None):
+    """mode_equivalence: an aegis.mode_equivalence.evaluate() report. When given, steps it concerns carry a
+    `mode_equivalence` block (Layer 1 decision); without it the plan is unchanged."""
     steps=[]
     for alg,count in inventory["by_algorithm"].items():
         match=[f for f in ranked(inventory["findings"]) if f["algorithm"]==alg]
@@ -42,7 +44,15 @@ def plan(inventory):
         elif present:
             steps[-1]["pqc_status"]="partial"
             steps[-1]["pqc_note"]=f"{present} of {len(match)} sites already sit beside post-quantum code; migrate the rest and make post-quantum the default."
+        if mode_equivalence is not None:
+            from .mode_equivalence import plan_attachment
+            me = plan_attachment(mode_equivalence, match)
+            if me:
+                steps[-1]["mode_equivalence"] = me
         if any(f.get("rule") in TLS_BUDGET_RULES for f in match):
             steps[-1]["tls_first_flight"]=plan_advisory()
     steps.sort(key=lambda s:(risk_rank(s["risk_axes"]),-s["sites"],s["algorithm"]))
-    return {"phases":["1. Inventory (done by scanner)","2. Hybrid migration per algorithm, smallest blast radius first","3. Mutation-gated verification","4. Attestation bundle + PR","5. Pure PQC cutover after interop window"],"steps":steps}
+    out = {"phases":["1. Inventory (done by scanner)","2. Hybrid migration per algorithm, smallest blast radius first","3. Mutation-gated verification","4. Attestation bundle + PR","5. Pure PQC cutover after interop window"],"steps":steps}
+    if mode_equivalence is not None:
+        out["mode_equivalence"] = {"verdict": mode_equivalence["verdict"], "hold_reasons": mode_equivalence["hold_reasons"]}
+    return out

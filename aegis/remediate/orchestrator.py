@@ -35,7 +35,7 @@ from . import test_outcome
 from .. import deps as depres
 from .. import rollout_helper
 from .. import scope as scopes
-from .. import size_budget, system_gates
+from .. import mode_equivalence, size_budget, system_gates
 from ..inference import PatchRequest, PRRequest, TestRequest
 from ..inference.port import CodeFile, call_or_hold_with_leaves, staged_test_api
 from ..planner import plan as make_plan
@@ -103,6 +103,7 @@ class ItemRun:
     rollout_helper: str | None = None  # tree-relative path of the installed rollout helper (staged Python items)
     wire_contract: dict | None = None  # side-channel hybrid check (Python); see wire_contract.py
     rollout_shape: dict | None = None  # staged items: helper routing check (Python); see rollout_shape.py
+    mode_equivalence: dict | None = None  # Layer 1 signing-mode check; left out of the run record when None
     usage: dict = field(default_factory=lambda: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0})
     agent: dict | None = None  # agent loop only: port.summary(work item); left out of the run record when None
 
@@ -510,6 +511,15 @@ class Orchestrator:
                 it.verdict = "HOLD - " + size_budget.hold_reason(over)
                 it.to("HOLD", f"size budget: {len(over)} limit(s)")
                 continue
+            # Layer 1 (aegis/mode_equivalence.py), also pristine and pre-model: a key-agreement item whose files use
+            # static-static DH, multi-DH authentication or a static Noise pattern is not a drop-in ML-KEM swap.
+            if mode_equivalence.is_kex_item(works[it.id].policy.rule,
+                                           [f for f in inv["findings"] if f["id"] in set(it.findings)]):
+                kex, _adv = mode_equivalence.key_exchange_check(tree, files=list(works[it.id].files))
+                if kex:
+                    it.verdict = "HOLD - " + mode_equivalence.kex_hold_reason(kex)
+                    it.to("HOLD", f"key exchange shape: {len(kex)} pattern(s)")
+                    continue
             if it.eligibility["scope_overridden"]:
                 it.transitions.append({"state": "PLANNED", "attempt": 0,
                                        "note": f"SCOPE OVERRIDE: {self.scope_override}"[:300]})
@@ -755,7 +765,7 @@ class Orchestrator:
         """The checks run after a patch is promoted, in order: re-scan, side channel, rollout shape. Records their
         ItemRun fields and returns (transition note, "HOLD - …" verdict) of the first failure, or None. Never
         transitions. The fields are reset first so a retried patch never inherits an earlier attempt's result."""
-        it.findings_left, it.wire_contract, it.rollout_shape = [], None, None
+        it.findings_left, it.wire_contract, it.rollout_shape, it.mode_equivalence = [], None, None, None
         # The mutation gate sees only added code: re-scan for classical sign/verify paths the patch left alone.
         left = (rescan.uncovered(pre, now, tree, scan_path(tree), w.files, w.policy.accepted_rules)
                 if rescan.applies(w.policy.rule) else [])
@@ -763,7 +773,8 @@ class Orchestrator:
             reason = rescan.hold_reason(left)
             it.findings_left = [asdict(s) for s in left]
             return reason, f"HOLD - {reason}"
-        return self._side_channel_reason(pre, tree, w, it) or self._rollout_shape_reason(pre, tree, w, it, now)
+        return (self._side_channel_reason(pre, tree, w, it) or self._signing_mode_reason(pre, tree, w, it)
+                or self._rollout_shape_reason(pre, tree, w, it, now))
 
     def _late_check_reason(self, pre: str, tree: str, w: WorkItem, it: ItemRun, now: dict) -> str | None:
         """The "HOLD - …" verdict of the first failing late check, or None; no state transition."""
@@ -779,6 +790,28 @@ class Orchestrator:
         if not found:
             return None
         return f"wire contract: {len(found)} side-channel hybrid site(s)", "HOLD - " + wire_contract.hold_reason(found)
+
+    def _signing_mode_reason(self, pre: str, tree: str, w: WorkItem, it: ItemRun) -> tuple[str, str] | None:
+        """Layer 1 rule 1 on the patched item files: a hedged ML-DSA signature or an ML-KEM ciphertext that is still
+        hashed, keyed or byte-compared. Decisions are read from the pristine copy, so a patch cannot add one."""
+        if w.language != "Python":
+            return None
+        try:
+            decisions = mode_equivalence.load_decisions(pre)
+        except (ValueError, OSError) as e:
+            it.mode_equivalence = {"checked": False, "reason": f"decisions file: {e}"[:300]}
+            return "signing mode: invalid decisions file", f"HOLD - signing mode: invalid decisions file ({e})"[:600]
+        files = [f for f in w.files if f.endswith(".py") and os.path.exists(os.path.join(tree, f))]
+        # Every signature/ciphertext mode-sink left in the item's files counts: the item exists to move their signing
+        # to hedged ML-DSA, and wrapped signers (HybridSigner, rollout.sign) read as classical to Layer 2.
+        found = mode_equivalence.signing_check(tree, files, decisions)
+        open_ = [d for d in found if d.status == "requires_decision"]
+        if not found:
+            return None
+        it.mode_equivalence = {"checked": True, "sites": [asdict(d) for d in found]}
+        if not open_:
+            return None
+        return (f"signing mode: {len(open_)} site(s)", "HOLD - " + mode_equivalence.signing_hold_reason(open_))
 
     def _rollout_shape_reason(self, pre: str, tree: str, w: WorkItem, it: ItemRun,
                               inventory: dict | None = None) -> tuple[str, str] | None:
@@ -1149,6 +1182,8 @@ def _item_record(it: ItemRun) -> dict:
     """ItemRun for the run record. `agent` is present only when the agent loop ran (the single-shot record is
     unchanged)."""
     d = asdict(it)
+    if d["mode_equivalence"] is None:
+        del d["mode_equivalence"]
     if d["agent"] is None:
         del d["agent"]
     return d
