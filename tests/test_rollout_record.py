@@ -60,7 +60,7 @@ def test_bundle_13_signed_and_verifies(tmp_path, aegis_home):
     from test_finding_scope import _ship
     it, record = _ship(tmp_path)
     b = record["bundle"]
-    assert b["bundle_version"] == "1.3" and b["rollout"] == {"strategy": "cutover"} and it["rollout"] == b["rollout"]
+    assert b["bundle_version"] == "1.5" and b["rollout"] == {"strategy": "cutover"} and it["rollout"] == b["rollout"]
     v = _verifier()
     ok, checks = v.verify_bundle(record, {aegis_home["bundle"]})
     assert ok, checks

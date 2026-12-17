@@ -395,7 +395,7 @@ def test_staged_python_ship_binds_the_staged_policy_hash(tmp_path, aegis_home):
     assert it["verdict"] == "SHIP", it["transitions"]
     record = json.loads((tmp_path / "out" / "tree" / ".aegis" / "attestations" / f"{w.id}.json").read_text())
     b = record["bundle"]
-    assert b["bundle_version"] == "1.3" and b["eligibility"]["scope"] == scopes.load().ref()
+    assert b["bundle_version"] == "1.5" and b["eligibility"]["scope"] == scopes.load().ref()
     staged = policy_sha3(workitems.POLICIES[0], "Python", "staged")
     assert staged != policy_sha3(workitems.POLICIES[0], "Python", "cutover")
     assert b["eligibility"]["policy"]["sha3"] == staged
@@ -412,7 +412,7 @@ def test_bundle_12_binds_eligibility_and_verifies(tmp_path, aegis_home):
     trust = {aegis_home["bundle"]}
     it, record = _ship(tmp_path)
     b = record["bundle"]
-    assert b["bundle_version"] == "1.3"
+    assert b["bundle_version"] == "1.5"
     el = b["eligibility"]
     assert [x["id"] for x in el["findings"]] == sorted(it["findings"])
     assert el["policy"] == {"id": b["subject"]["policy"], "language": "Python",

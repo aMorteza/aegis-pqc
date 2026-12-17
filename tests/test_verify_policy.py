@@ -171,12 +171,22 @@ def test_verify_1_3_counts_as_zero(tmp_path):
     assert code == 0 and "policy_baseline_failures" not in checks  # nothing new to check without the flag
 
 
-def test_verify_unknown_1_5_still_fails(tmp_path):
+def test_verify_unknown_1_6_still_fails(tmp_path):
+    rec = json.loads(GOOD_14.read_text())
+    rec["bundle"]["bundle_version"] = "1.6"
+    p = tmp_path / "v16.json"; p.write_text(json.dumps(rec))
+    code, checks, _ = _run(tmp_path, p, "--trust", FP14, "--max-baseline-failures", "100")
+    assert code == 1 and checks["known_bundle_version"] is False
+
+
+def test_verify_1_4_relabelled_1_5_fails(tmp_path):
+    """Format 1.5 is known now: a 1.4 bundle relabelled 1.5 fails its signature and its missing system gates."""
     rec = json.loads(GOOD_14.read_text())
     rec["bundle"]["bundle_version"] = "1.5"
     p = tmp_path / "v15.json"; p.write_text(json.dumps(rec))
     code, checks, _ = _run(tmp_path, p, "--trust", FP14, "--max-baseline-failures", "100")
-    assert code == 1 and checks["known_bundle_version"] is False
+    assert code == 1 and checks["known_bundle_version"] is True
+    assert checks["ml_dsa_65_signature_over_bundle"] is False and checks["system_gates_present"] is False
 
 
 def test_verify_1_4_edited_list_fails_signature(tmp_path):
@@ -228,7 +238,7 @@ def test_readme_documents_the_1_4_example():
     assert FP14 in text and SCOPE14 in text and "--only baseline-failures-1.4" in text
 
 
-@pytest.mark.parametrize("version", ["1.3", "1.2", "1.5", None])
+@pytest.mark.parametrize("version", ["1.3", "1.2", "1.1", None])
 def test_baseline_field_under_another_version_is_judged_and_malformed(version):
     v = _verifier()
     tests = ["a::x"]

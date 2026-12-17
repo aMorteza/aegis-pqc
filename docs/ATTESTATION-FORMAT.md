@@ -8,7 +8,7 @@ anyone can write an independent verifier. The reference verifier is
 [`tools/aegis-verify.py`](../tools/aegis-verify.py): a single file that needs only `pqcrypto`. The exact command, the
 pinned-key flow and known-good / known-bad bundles are in [`examples/verify/`](../examples/verify/README.md).
 
-Status: **bundle formats 1.0, 1.1, 1.2, 1.3 and 1.4 (proposed)**, **anchor format 2**. Pre-1.0: the format may change between minor releases.
+Status: **bundle formats 1.0, 1.1, 1.2, 1.3, 1.4 and 1.5 (proposed)**, **anchor format 2**. Pre-1.0: the format may change between minor releases.
 
 ## Bundle (format 1.0)
 
@@ -223,6 +223,54 @@ baseline_failures = {"count": k,                     # 0 < k <= N
   `aegis verify-bundle` and `aegis verify-dsse` take `--max-baseline-failures N`, the MCP `aegis_verify` tool takes
   `max_baseline_failures`, all defaulting to 0.
 - The Rust verifier (aegis-attest) rejects 1.4 as an unknown version until a follow-up adds it.
+- `aegis remediate` now emits format 1.5 (system gates), which carries `baseline_failures` the same way when
+  failures were tolerated; the field is judged identically under 1.4 and 1.5.
+
+## Bundle format 1.5 (system-level gates; proposed)
+
+Format 1.5 is format 1.3 plus one signed body field, `system_gates` (`baseline_failures` stays optional, judged as
+in 1.4). `aegis remediate` emits it for every item that passes the mutation gate; other callers of
+`attest.bundle` keep their format unless they pass `system_gates`.
+
+```
+system_gates = {"schema": "aegis/system-gates/v1",
+                "gates": {"taint_sinks_clean":           {...},
+                          "state_equivalence_fuzz_runs": {...},
+                          "transport_boundary_check":    {...}}}
+```
+
+Each gate has `status` `passed`, `failed` or `not_applicable` (then with a non-empty `reason`; used for items
+Layer 2 and the entropy runner cannot read: non-Python). Every gate is checkable from its signed numbers alone:
+
+| Gate | Signed fields | Consistent when |
+|---|---|---|
+| `taint_sinks_clean` | `files_scanned`, `files_unparsed`, `unresolved`, `counts` {equality, hash, map_key, size}, `findings_sha3` | `unresolved == sum(counts)`; `passed` iff `unresolved == 0` and `files_unparsed == 0` |
+| `state_equivalence_fuzz_runs` | `runs` [{`regime` seeded (with `seed`) or unseeded, `passed`, `returncode`}], `total_runs`, `passed_runs` | totals match `runs`; `passed` iff every run passed and both regimes ran |
+| `transport_boundary_check` | `caps`, `caps_sha3`, `objects` [{`sink`, `needed`, `cap`, ...}], `objects_checked`, `violations` | `caps_sha3 == SHA3-256(canonical_json(caps))`; counts match `objects`; `passed` iff every `needed <= cap` |
+
+- **taint_sinks_clean**: Layer 2 (`aegis/taint_sinks.py`) over the item's non-test Python files (planned files and
+  every file the patch wrote), without
+  transport caps. The findings list is not signed; the run record carries it as
+  `system_gates_evidence.taint_sinks_clean`, and `findings_sha3` is SHA3-256 of its canonical JSON.
+- **state_equivalence_fuzz_runs**: the patched tree's own test command (which must carry the equivalence, tamper
+  and classical-rejection tests) run again with `env PYTHONHASHSEED=<seed> AEGIS_ENTROPY_SEED=<seed>` (seeded, default
+  seed 0) and `env -u AEGIS_ENTROPY_SEED PYTHONHASHSEED=random` (unseeded, default once). A seeded run fixes only
+  str/bytes hash randomization and exports `AEGIS_ENTROPY_SEED` for suites that opt in to reading it; `random`,
+  `os.urandom` and pqcrypto are never seeded, so ML-DSA and ML-KEM stay randomized in every run and `"seed": 0` does
+  not mean a deterministic run. These are entropy re-runs of the suite, not a separate stateful differential
+  harness.
+- **transport_boundary_check**: cookies, headers, JWT/JWS tokens and UDP datagrams carrying a PQC artifact, sized
+  against the caps. Caps come from the pristine tree's `.aegis/transport-caps.json` (a patch cannot loosen them),
+  else `cookie` 4096, `header` 8192, `token` 8192, `datagram` 1472 (MTU 1500 minus IP/UDP headers). A malformed
+  caps file fails the gate.
+- Verdict: a failed mutation gate keeps `HOLD - mutation gate not passed`; otherwise any `failed` gate gives
+  `HOLD - system gate: <names> not passed`. A SHIP needs every gate `passed` or `not_applicable`.
+- Verification (every path, one function: `aegis.system_gates.system_gates_rejection`, copied verbatim into the
+  standalone verifier): a 1.5 bundle must carry a sound `system_gates` field (`system_gates_present`,
+  `system_gates_consistent`), and a SHIP over a `failed` gate fails (`system_gates_support_verdict`) even when
+  validly signed. A `system_gates` field under any other version is malformed. A run record must carry
+  `system_gates_evidence` whose hash matches (`system_gates_evidence_matches`). `--require-system-gates`
+  (`aegis verify-bundle` and `tools/aegis-verify.py`) also rejects bundles older than 1.5 and `not_applicable` gates.
 
 ## Re-anchor record (format 2)
 
@@ -490,6 +538,7 @@ verifier evaluates these over **signed** fields only, after the signature and pi
 | `--max-equivalent N` | human-marked equivalent mutants `<= N` | `mutation_gate.equivalent_mutants` |
 | `--base-commit SHA` | `subject.base.git_commit` starts with SHA (at least 7 hex characters) | `subject` (1.1+) |
 | `--max-baseline-failures N` | `baseline_failures.count <= N`; default 0, always checked on 1.4; older bundles count as 0 | `baseline_failures` (1.4) |
+| `--require-system-gates` | bundle format 1.5, every system gate `passed` (no `not_applicable`) | `system_gates` (1.5) |
 
 Flag values are validated before any record is read; a malformed value is a usage error (exit 2):
 `--min-mutation-score` outside 0..1, a negative `--min-mutants`, `--max-equivalent` or `--max-baseline-failures`, a `--base-commit` that is not

@@ -287,7 +287,7 @@ def test_cap_allows_and_signs_list(tmp_path):
     assert it["verdict"] == "SHIP", it["transitions"][-3:]
     assert rec["baseline"]["known_failures_tolerated"] is True and rec["baseline"]["failing"] == list(KNOWN)
     b = it["bundle"]
-    assert b["bundle_version"] == "1.4" and b["rollout"] is not None
+    assert b["bundle_version"] == "1.5" and b["rollout"] is not None
     assert b["baseline_failures"] == {"count": 2, "tests": list(KNOWN),
                                       "sha3": hashlib.sha3_256(canonical_json(list(KNOWN))).hexdigest()}
     # Only the signed id list ships: never the baseline record, its output tail or any test output.
@@ -357,7 +357,7 @@ def test_known_failures_hold_by_default_end_to_end(tmp_path):
                                           f"{KNOWN[0]}, {KNOWN[1]})")
 
 
-def test_clean_baseline_with_cap_stays_1_3(tmp_path):
+def test_clean_baseline_with_cap_stays_1_5_without_list(tmp_path):
     src = tmp_path / "src"
     shutil.copytree(os.path.join(FIX, "webhook", "before"), src)
     o = Orchestrator(RecordedPort(reference_script("webhook"), model="reference"), SandboxRunner(backend="none"),
@@ -365,7 +365,7 @@ def test_clean_baseline_with_cap_stays_1_3(tmp_path):
                      scope=scopes.load(scopes.QUALIFICATION_SCOPE), max_baseline_failures=5)
     rec = o.run(str(src), str(tmp_path / "out"))
     b = rec["items"][0]["bundle"]
-    assert b["verdict"] == "SHIP" and b["bundle_version"] == "1.3" and "baseline_failures" not in b
+    assert b["verdict"] == "SHIP" and b["bundle_version"] == "1.5" and "baseline_failures" not in b
     assert rec["baseline"]["known_failures_tolerated"] is False
 
 

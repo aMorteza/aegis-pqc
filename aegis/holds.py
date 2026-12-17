@@ -33,6 +33,10 @@ HOLD_KINDS = (
     ("signing mode", "patch", "The patch leaves a hedged ML-DSA signature or an ML-KEM ciphertext hashed, keyed or "
      "byte-compared; those bytes differ on every call. Refactor the consumer to the canonical payload, or record a "
      "deterministic-mode decision for a verified backend (none on the pinned pqcrypto)."),
+    ("system gate", "gate", "A Layer 5 system-level gate failed after the mutation gate passed: a PQC artifact still "
+     "reaches a byte-equality, hash or size sink (taint_sinks_clean), the suite failed under seeded or unseeded "
+     "entropy (state_equivalence_fuzz_runs), or a wire object exceeds a transport cap (transport_boundary_check). "
+     "The signed bundle names the gate; its run record carries the evidence. A human must review."),
     ("size budget", "architecture", "The hybrid artifact cannot fit a size limit the code declares (a column width, "
      "a header or datagram size). Tagged for architectural review: a schema migration, protocol limit or transport "
      "change is needed, which no patch to the crypto call site makes."),

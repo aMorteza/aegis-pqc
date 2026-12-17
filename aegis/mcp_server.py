@@ -478,15 +478,21 @@ class AegisTools:
             try:
                 checks["inventory_hash_matches"] = hashlib.sha3_256(canonical_json(inv)).hexdigest() == b.get("inventory_hash")
                 checks["plan_hash_matches"] = hashlib.sha3_256(canonical_json(pl)).hexdigest() == b.get("plan_hash")
-                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2", "1.3", "1.4") else ())
+                leaves = leaves_for(inv, pl, inf if b.get("bundle_version") in ("1.1", "1.2", "1.3", "1.4", "1.5")
+                                    else ())
                 checks["merkle_root_matches"] = merkle_root(leaves) == b.get("merkle_root")
+                if b.get("bundle_version") == "1.5":
+                    from .system_gates import system_gates_evidence_problems
+                    checks["system_gates_evidence_matches"] = not system_gates_evidence_problems(
+                        b, data.get("system_gates_evidence"))
             except (KeyError, TypeError, ValueError):
                 checks["record_well_formed"] = False
         ok = all(v is True for v in checks.values())
         return {"ok": ok, "checks": checks, "detail": msg, "verdict": b.get("verdict"),
                 "bundle_version": b.get("bundle_version"),
                 "note": "signature, pinned signer, and inventory/plan/Merkle hashes recomputed from the record; a format "
-                        "1.4 bundle also needs max_baseline_failures >= its tolerated baseline failures. Eligibility and "
+                        "1.4 bundle also needs max_baseline_failures >= its tolerated baseline failures; a 1.5 bundle's system "
+                        "gates (and a run record's gate evidence) are always checked. Eligibility and "
                         "the other relying-party policy flags are checked by the standalone tools/aegis-verify.py "
                         "(attached to each release)."}
 

@@ -66,9 +66,11 @@ def trusted_from_env():
     return [t.strip().lower() for t in os.environ.get("AEGIS_TRUSTED_KEYS", "").split(",") if t.strip()]
 
 
-def verify_bundle(bundle, trusted=None, max_baseline_failures: int = 0):
+def verify_bundle(bundle, trusted=None, max_baseline_failures: int = 0, require_system_gates: bool = False):
     """Return (ok, message). trusted: list of signer fingerprints (hex). max_baseline_failures: the relying party's
-    allowance for a format 1.4 bundle's tolerated baseline failures (see attest.baseline_failures_rejection)."""
+    allowance for a format 1.4 bundle's tolerated baseline failures (see attest.baseline_failures_rejection).
+    require_system_gates: reject bundles older than 1.5 and not_applicable gates (system_gates.system_gates_rejection;
+    a 1.5 bundle's gates are always checked)."""
     baseline_failures_rejection(None, max_baseline_failures)  # validates the allowance before anything is read
     trusted = [t.lower() for t in (trusted if trusted is not None else trusted_from_env())]
     s = bundle.get("signature") or {}
@@ -86,6 +88,10 @@ def verify_bundle(bundle, trusted=None, max_baseline_failures: int = 0):
     except Exception as e:
         return False, f"verification failed: {type(e).__name__}"
     why = baseline_failures_rejection(bundle, max_baseline_failures)
+    if why:
+        return False, why
+    from .system_gates import system_gates_rejection
+    why = system_gates_rejection(bundle, require_system_gates)
     if why:
         return False, why
     return True, f"ML-DSA-65 signature valid over full bundle; signer {fp[:16]}... (pinned)"

@@ -35,7 +35,7 @@ from . import test_outcome
 from .. import deps as depres
 from .. import rollout_helper
 from .. import scope as scopes
-from .. import mode_equivalence, size_budget
+from .. import mode_equivalence, size_budget, system_gates
 from ..inference import PatchRequest, PRRequest, TestRequest
 from ..inference.port import CodeFile, call_or_hold_with_leaves, staged_test_api
 from ..planner import plan as make_plan
@@ -225,7 +225,8 @@ class Orchestrator:
                  deps_max_resolve_bytes: int = depres.DEFAULT_RESOLVE_MAX_BYTES,
                  deps_cache_max_bytes: int = depres.DEFAULT_CACHE_MAX_BYTES, egress_hosts=(),
                  rule_first: bool = False, rollout: str | None = None, max_baseline_failures: int = 0,
-                 ci_feedback: str | None = None, security_level: str = "L3", crypto_provider: str = "pqcrypto"):
+                 ci_feedback: str | None = None, security_level: str = "L3", crypto_provider: str = "pqcrypto",
+                 entropy_seeds: tuple = (0,), entropy_unseeded: int = 1):
         """equivalent_mutants: {mutant fingerprint: human justification}. A surviving mutant listed here is
         recorded as equivalent (with its justification, inside the signed gate result) instead of a survivor.
         scope: pilot allow-list (default: aegis/scope/pilot-v6.json). rollout: "staged" or "cutover" for Python Ed25519, RSA and ECDSA
@@ -240,6 +241,10 @@ class Orchestrator:
         if type(max_baseline_failures) is not int or max_baseline_failures < 0:
             raise ValueError("max_baseline_failures must be a non-negative integer")
         self.max_baseline_failures = max_baseline_failures
+        # Layer 5 (aegis/system_gates.py): entropy re-runs of the patched suite before a bundle is signed.
+        if not entropy_seeds or entropy_unseeded < 1:
+            raise ValueError("system gates need at least one seeded and one unseeded entropy run")
+        self.entropy_seeds, self.entropy_unseeded = tuple(entropy_seeds), entropy_unseeded
         self.known: frozenset[str] = frozenset()
         if scope_override is not None and not scope_override.strip():
             raise ValueError("a scope override needs a non-empty reason")
@@ -686,7 +691,10 @@ class Orchestrator:
             return
         it.gate = gate
         it.rollout = rollout_record.record(self._strategy(w), it.rollout_helper, w.policy.id)
-        self._describe(tree, w, it, diff, gate)
+        # Layer 5 before the PR text: a failed system gate HOLDs, so no description is requested for it.
+        sg, sg_evidence = self._system_gates(tree, pre, w, it, cmd)
+        if not system_gates.failed_names(sg):
+            self._describe(tree, w, it, diff, gate)
         item_inv = _item_inventory(inv, w)
         item_plan = make_plan(item_inv)
         subject = {"repo": self.repo_ref, "work_item": w.id, "policy": w.policy.id,
@@ -699,13 +707,14 @@ class Orchestrator:
         if used is not None:
             subject["dependencies"] = used.subject()
         b = attest.bundle(item_inv, item_plan, gate, inference=it.inference, subject=subject, eligibility=eligibility,
-                          rollout=it.rollout, baseline_failures=attest.baseline_failures(self.known))
+                          rollout=it.rollout, baseline_failures=attest.baseline_failures(self.known), system_gates=sg)
         it.bundle = b
         it.verdict = b["verdict"]
         it.to("ATTESTED" if b["verdict"] == "SHIP" else "HOLD", b["verdict"])
         # Verifiable run record (bundle + everything needed to recompute it), shipped inside the PR.
         record = {"inventory": item_inv, "plan": item_plan, "inference": it.inference,
-                  "policy_definition": policy_definition(w.policy, w.language, self._strategy(w)), "scope_document": self.scope.document, "bundle": b}
+                  "policy_definition": policy_definition(w.policy, w.language, self._strategy(w)), "scope_document": self.scope.document, "bundle": b,
+                  "system_gates_evidence": sg_evidence}
         if used is not None:
             record["dependencies"] = used.record()
         if it.dependency_change is not None:
@@ -728,6 +737,29 @@ class Orchestrator:
         if it.rollout_helper is None:
             return None
         return {"strategy": "staged", "helper_path": it.rollout_helper, "import_line": _import_line(tree, it.rollout_helper)}
+
+    def _system_gates(self, tree: str, pre: str, w: WorkItem, it: ItemRun, cmd: list[str]) -> tuple[dict, dict]:
+        """Layer 5 gates on the patched tree, after the mutation gate passed: (signed system_gates, run-record
+        evidence). Transport caps come from the pristine copy, so a patch cannot loosen them. Python only; other
+        languages are recorded not_applicable with the reason. Scans the planned files and every file the patch wrote
+        (a new module can carry the keyed signature); test files are left out."""
+        if w.language != "Python":
+            why = f"not implemented for {w.language} (Layer 2 and the entropy runner read Python only)"
+            na = {"status": "not_applicable", "reason": why}
+            return system_gates.build(dict(na), dict(na), dict(na)), {}
+        files = sorted(set(w.files) | _item_changed(it))
+        taint, evidence = system_gates.taint_gate(tree, files)
+        try:
+            transport = system_gates.transport_gate(tree, files, system_gates.load_caps(pre))
+        except (ValueError, OSError) as e:  # a malformed caps file fails closed: the gate cannot be judged
+            transport = {"status": "failed", "caps": {"invalid": 1}, "caps_sha3": system_gates.system_gates_sha3(
+                {"invalid": 1}), "objects": [{"sink": f"caps file: {type(e).__name__}", "needed": 1, "cap": 0}],
+                "objects_checked": 1, "violations": 1}
+        runs = []
+        for meta, argv in system_gates.entropy_commands(cmd, self.entropy_seeds, self.entropy_unseeded):
+            r = self._run_tests(tree, argv)
+            runs.append({**meta, "passed": self._judge(r, self.known), "returncode": r.returncode})
+        return system_gates.build(taint, system_gates.fuzz_gate(runs), transport), {"taint_sinks_clean": evidence}
 
     def _late_check(self, pre: str, tree: str, w: WorkItem, it: ItemRun, now: dict) -> tuple[str, str] | None:
         """The checks run after a patch is promoted, in order: re-scan, side channel, rollout shape. Records their
@@ -769,7 +801,9 @@ class Orchestrator:
         except (ValueError, OSError) as e:
             it.mode_equivalence = {"checked": False, "reason": f"decisions file: {e}"[:300]}
             return "signing mode: invalid decisions file", f"HOLD - signing mode: invalid decisions file ({e})"[:600]
-        files = [f for f in w.files if f.endswith(".py") and os.path.exists(os.path.join(tree, f))]
+        # The planned files and every file the patch wrote (a new module can hold the keyed signature); no tests.
+        files = sorted(f for f in set(w.files) | _item_changed(it) if f.endswith(".py")
+                       and not mode_equivalence.is_test_file(f) and os.path.exists(os.path.join(tree, f)))
         # Every signature/ciphertext mode-sink left in the item's files counts: the item exists to move their signing
         # to hedged ML-DSA, and wrapped signers (HybridSigner, rollout.sign) read as classical to Layer 2.
         found = mode_equivalence.signing_check(tree, files, decisions)

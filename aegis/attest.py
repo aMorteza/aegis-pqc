@@ -20,6 +20,8 @@ BUNDLE_VERSION_REMEDIATION = "1.1"  # adds subject + inference leaves
 BUNDLE_VERSION_ELIGIBILITY = "1.2"  # 1.1 + eligibility (finding ids, policy id+hash, scope id/version/hash/override)
 BUNDLE_VERSION_ROLLOUT = "1.3"  # 1.2 + signed rollout record
 BUNDLE_VERSION_BASELINE = "1.4"  # 1.3 + signed list of tests that already failed before the patch (opt-in tolerance)
+BUNDLE_VERSION_SYSTEM = "1.5"  # 1.3 + signed system-level gates (aegis/system_gates.py); baseline_failures optional
+BASELINE_VERSIONS = (BUNDLE_VERSION_BASELINE, BUNDLE_VERSION_SYSTEM)  # formats that may carry baseline_failures
 SIG_DOMAIN = b"AEGIS-BUNDLE-v1\n"
 
 
@@ -94,49 +96,62 @@ def baseline_failures_rejection(bundle, max_baseline_failures: int = 0) -> str |
     (`verify-bundle`, `verify-dsse`, MCP `aegis_verify`): None when accepted, else why not. A format 1.4 bundle is
     rejected unless its signed baseline_failures list is well formed and its count is at most
     max_baseline_failures (default 0: the relying party must opt in). A baseline_failures field is judged whatever
-    the version string says, and is malformed under any version but 1.4. Bundles without one count as 0."""
+    the version string says, and is malformed under any version but 1.4 or 1.5. Bundles without one count as 0."""
     if type(max_baseline_failures) is not int or max_baseline_failures < 0:
         raise ValueError("max_baseline_failures must be a non-negative integer")
     if not isinstance(bundle, dict) or (bundle.get("bundle_version") != BUNDLE_VERSION_BASELINE
                                         and "baseline_failures" not in bundle):
         return None
-    if bundle.get("bundle_version") != BUNDLE_VERSION_BASELINE:
-        return f"a baseline_failures field is malformed outside bundle format {BUNDLE_VERSION_BASELINE}"
+    if bundle.get("bundle_version") not in BASELINE_VERSIONS:
+        return (f"a baseline_failures field is malformed outside bundle format {BUNDLE_VERSION_BASELINE} or "
+                f"{BUNDLE_VERSION_SYSTEM}")
     bf = bundle.get("baseline_failures")
     tests = bf.get("tests") if isinstance(bf, dict) else None
     count = bf.get("count") if isinstance(bf, dict) else None
     if not (isinstance(tests, list) and all(isinstance(t, str) for t in tests) and tests == sorted(set(tests))
             and type(count) is int and count == len(tests) > 0
             and bf.get("sha3") == hashlib.sha3_256(canonical_json(tests)).hexdigest()):
-        return "bundle format 1.4 has a malformed baseline_failures field"
+        return f"bundle format {bundle.get('bundle_version')} has a malformed baseline_failures field"
     if count > max_baseline_failures:
-        return (f"bundle format 1.4: {count} test(s) already failed before the patch and were tolerated; accept "
+        return (f"bundle format {bundle.get('bundle_version')}: {count} test(s) already failed before the patch and were tolerated; accept "
                 f"only with --max-baseline-failures {count} or more (max_baseline_failures={max_baseline_failures})")
     return None
 
 
 def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, eligibility=None, rollout=None,
-           baseline_failures=None):
+           baseline_failures=None, system_gates=None):
     """Build and sign a bundle. mutation_result=None means no migration ran
     (inventory-only scan): the verdict can never be SHIP in that case.
     eligibility (format 1.2): {"findings": [{id, rule, pattern}], "policy": {id, sha3},
     "scope": {id, version, sha3, override, override_reason}}.
     rollout (format 1.3): the signed rollout record (see aegis.remediate.rollout_record); non-None sets 1.3.
     baseline_failures (format 1.4, needs rollout): see baseline_failures(); non-empty sets 1.4. Only the sorted test
-    ids are signed, never test output."""
+    ids are signed, never test output.
+    system_gates (format 1.5, needs rollout): aegis.system_gates.build(...); sets 1.5. A SHIP then also needs every
+    system gate passed or not_applicable; a failed gate HOLDs after a passing mutation gate."""
     if baseline_failures and rollout is None:
         raise ValueError("baseline_failures (format 1.4) extends format 1.3: a rollout record is required")
+    if system_gates is not None:
+        from .system_gates import failed_names, system_gate_problems
+        if rollout is None:
+            raise ValueError("system_gates (format 1.5) extends format 1.3: a rollout record is required")
+        bad = system_gate_problems(system_gates)
+        if bad:
+            raise ValueError("malformed system_gates: " + "; ".join(bad))
     from . import __version__
     v11 = inference is not None or subject is not None or eligibility is not None
     leaves = leaves_for(inventory, plan, inference or ())
     if mutation_result is None:
         verdict = "INVENTORY-ONLY - no migration executed, nothing to ship"
+    elif mutation_result.get("passed") and system_gates is not None and failed_names(system_gates):
+        verdict = "HOLD - system gate: " + ", ".join(failed_names(system_gates)) + " not passed"
     elif mutation_result.get("passed"):
         verdict = "SHIP"
     else:
         verdict = "HOLD - mutation gate not passed"
     body = {
-        "bundle_version": (BUNDLE_VERSION_BASELINE if baseline_failures else
+        "bundle_version": (BUNDLE_VERSION_SYSTEM if system_gates is not None else
+                           BUNDLE_VERSION_BASELINE if baseline_failures else
                            BUNDLE_VERSION_ROLLOUT if rollout is not None else
                            BUNDLE_VERSION_ELIGIBILITY if eligibility is not None else
                            BUNDLE_VERSION_REMEDIATION if v11 else BUNDLE_VERSION),
@@ -165,6 +180,9 @@ def bundle(inventory, plan, mutation_result=None, inference=None, subject=None, 
         body["eligibility"] = eligibility
     if rollout is not None:
         body["rollout"] = rollout
+    if system_gates is not None:
+        # Layer 5: the system-level gates the SHIP rests on, beside the mutation gate (aegis/system_gates.py).
+        body["system_gates"] = system_gates
     if baseline_failures:
         # The relying party sees exactly which tests were already failing; verifiers reject 1.4 unless they opt in.
         body["baseline_failures"] = baseline_failures
