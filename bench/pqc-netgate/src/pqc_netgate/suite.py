@@ -91,6 +91,13 @@ def merge(client: dict, server: dict, wire: dict) -> dict:
         },
         "wire": wire,
         "handshake": client.get("handshake"),
+        "unamortized": {**(client.get("unamortized") or {"cold_start": False, "rekey_every": 0,
+                                                         "latency_from": "seal"}),
+                        "rekeys": len(client.get("rekeys") or []),
+                        "rekey_ms": dist([r["ms"] for r in client.get("rekeys") or []]),
+                        "rekey_bytes_total": sum(r["bytes"] for r in client.get("rekeys") or []),
+                        "first_message_ms": next((r["one_way_ms"] for r in sorted(ok, key=lambda r: r["seq"])
+                                                  if r["seq"] == 0), None)},
         "runtime": {"server": server.get("runtime"), "client": client.get("runtime")},
     }
 
@@ -159,6 +166,12 @@ def runtime_args(a: argparse.Namespace) -> tuple[list[str], list[str]]:
     return srv, cli
 
 
+def unamortized_args(a: argparse.Namespace) -> list[str]:
+    out = ["--cold-start"] if a.cold_start else []
+    out += ["--rekey-every", str(a.rekey_every)] if a.rekey_every else []
+    return out + (["--rekey-async"] if getattr(a, "rekey_async", False) and a.rekey_every else [])
+
+
 def run_mode(mode: str, prof: dict, a: argparse.Namespace, raw: Path, keys: Path) -> dict:
     link = prof["link"]
     n = a.n or prof["n"]
@@ -175,7 +188,7 @@ def run_mode(mode: str, prof: dict, a: argparse.Namespace, raw: Path, keys: Path
     pcap = raw / f"{mode}.pcap"
     srv_rt, cli_rt = runtime_args(a)
     srv_cmd += srv_rt
-    cli_cmd += cli_rt
+    cli_cmd += cli_rt + unamortized_args(a)
     if a.netns:
         srv_cmd = ["ip", "netns", "exec", NS_S] + srv_cmd
         cli_cmd = ["ip", "netns", "exec", NS_C] + cli_cmd
@@ -225,6 +238,9 @@ def environment(a: argparse.Namespace) -> dict:
     return {"dry_run": not a.netns, "cpu_count": os.cpu_count(),
             "runtime_controls": {"gc_disable": a.gc_disable, "pin_cpu": a.pin_cpu,
                                  "server_args": srv_rt, "client_args": cli_rt},
+            "unamortized": {"cold_start": a.cold_start, "rekey_every": a.rekey_every,
+                            "rekey_async": bool(a.rekey_async and a.rekey_every),
+                            "latency_from": "schedule" if (a.cold_start or a.rekey_every) else "seal"},
             "platform": platform.platform(), "machine": platform.machine(),
             "python": platform.python_version(), "pqcrypto": ver("pqcrypto"), "cryptography": ver("cryptography"),
             "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -243,6 +259,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--gc-disable", action="store_true", help="runtime control: gc.disable() in server+client")
     p.add_argument("--pin-cpu", type=int, default=None, metavar="CORE",
                    help="runtime control: pin server to CORE, client to CORE+1 (Linux)")
+    p.add_argument("--cold-start", action="store_true",
+                   help="un-amortized: schedule from the session request, latency from scheduled send time")
+    p.add_argument("--rekey-every", type=int, default=0, metavar="K",
+                   help="un-amortized: Mode C runs a fresh hybrid handshake before every K-th message")
+    p.add_argument("--rekey-async", action="store_true",
+                   help="with --rekey-every: rekey in the background, keep sealing with the old key until it completes")
     p.add_argument("--candidate", default=cm.KemBootstrapMAC.name, help="mode whose verdict is the top-level gate")
     p.add_argument("--out", default=str(ROOT / "out"))
     a = p.parse_args(argv)

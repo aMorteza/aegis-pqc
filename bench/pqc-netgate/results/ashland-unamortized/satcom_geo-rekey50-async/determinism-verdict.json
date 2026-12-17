@@ -1,0 +1,440 @@
+{
+  "candidate_mode": "pqc_kem_bootstrap_mac",
+  "environment": {
+    "cpu_count": 3,
+    "cryptography": "51.0.1",
+    "dry_run": false,
+    "generated_utc": "2026-12-17T08:21:44Z",
+    "machine": "x86_64",
+    "platform": "Linux-6.8.0-52-generic-x86_64-with-glibc2.39",
+    "pqcrypto": "1.0.0",
+    "python": "3.12.3",
+    "runtime_controls": {
+      "client_args": [],
+      "gc_disable": false,
+      "pin_cpu": null,
+      "server_args": []
+    },
+    "unamortized": {
+      "cold_start": false,
+      "latency_from": "schedule",
+      "rekey_async": true,
+      "rekey_every": 50
+    }
+  },
+  "failure_codes": [],
+  "link": {
+    "delay_ms": 300,
+    "jitter_ms": 10,
+    "loss_pct": 1.0,
+    "mtu": 1280,
+    "netem_limit": 1000,
+    "rate_kbit": 512
+  },
+  "modes": [
+    {
+      "failure_codes": [],
+      "failures": [],
+      "metrics": {
+        "auth_bytes": 64,
+        "datagram_bytes": 132,
+        "delivery_ratio": 0.99,
+        "handshake": null,
+        "interval_ms": 100.0,
+        "jitter_ms": 10.947,
+        "latency_ms": {
+          "max": 313.3743,
+          "mean": 302.983,
+          "n": 198,
+          "p50": 302.3382,
+          "p99": 313.2852
+        },
+        "mode": "classical_ed25519",
+        "n_delivered": 198,
+        "n_sent": 200,
+        "rfc3550_jitter_ms": 6.0774,
+        "rtt_ms": {
+          "max": 623.6857,
+          "mean": 603.8674,
+          "n": 196,
+          "p50": 603.9757,
+          "p99": 622.0644
+        },
+        "runtime": {
+          "client": {
+            "gc_disabled": false,
+            "pin_requested": null,
+            "pin_supported": true,
+            "pinned_cpu": null
+          },
+          "server": {
+            "gc_disabled": false,
+            "pin_requested": null,
+            "pin_supported": true,
+            "pinned_cpu": null
+          }
+        },
+        "sched_late_us": {
+          "max": 239.772,
+          "mean": 112.8805,
+          "n": 200,
+          "p50": 108.402,
+          "p99": 191.134
+        },
+        "send_errors": 0,
+        "sign_us": {
+          "max": 239.012,
+          "mean": 151.3453,
+          "n": 200,
+          "p50": 147.72,
+          "p99": 224.555
+        },
+        "state": {
+          "auth_failures": 0,
+          "duplicates_accepted": 0,
+          "hash_mismatches": 0,
+          "order_preserved": true,
+          "reordered_accepted": 0,
+          "replays_rejected": 0
+        },
+        "unamortized": {
+          "cold_start": false,
+          "first_message_ms": 297.275485,
+          "latency_from": "schedule",
+          "rekey_async": true,
+          "rekey_bytes_total": 0,
+          "rekey_every": 50,
+          "rekey_ms": {
+            "max": null,
+            "mean": null,
+            "n": 0,
+            "p50": null,
+            "p99": null
+          },
+          "rekeys": 0,
+          "setup_ms": 600.479902
+        },
+        "verify_us": {
+          "max": 646.483,
+          "mean": 231.7007,
+          "n": 198,
+          "p50": 222.211,
+          "p99": 388.714
+        },
+        "wire": {
+          "evidence": "pcap:veth_s (post-netem, tcpdump)",
+          "iface_counters_delta": {
+            "note": "interface totals include TCP control channel and ACKs; gate uses pcap per-message counts",
+            "veth_c": {
+              "rx_bytes": 10612,
+              "rx_packets": 202,
+              "tx_bytes": 35078,
+              "tx_packets": 206
+            },
+            "veth_s": {
+              "rx_bytes": 35078,
+              "rx_packets": 206,
+              "tx_bytes": 10612,
+              "tx_packets": 202
+            }
+          },
+          "max_frames_per_msg": 1,
+          "mean_frames_per_msg": 1.0,
+          "mean_wire_bytes_per_msg": 174.0,
+          "messages_observed": 198,
+          "orphan_fragment_frames": 0,
+          "total_udp_frames": 198,
+          "total_udp_wire_bytes": 34452
+        }
+      },
+      "mode": "classical_ed25519",
+      "verdict": "SHIP"
+    },
+    {
+      "failure_codes": [
+        "DELIVERY_NON_DETERMINISTIC",
+        "JITTER_BUDGET_BREACHED",
+        "MTU_FRAGMENTATION"
+      ],
+      "failures": [
+        {
+          "code": "MTU_FRAGMENTATION",
+          "limit": 1,
+          "metric": "max_wire_frames_per_msg",
+          "observed": 3
+        },
+        {
+          "code": "DELIVERY_NON_DETERMINISTIC",
+          "limit": 0.98,
+          "metric": "delivery_ratio",
+          "observed": 0.975
+        },
+        {
+          "code": "JITTER_BUDGET_BREACHED",
+          "limit": 380,
+          "metric": "p99_latency_ms",
+          "observed": 383.5953
+        }
+      ],
+      "metrics": {
+        "auth_bytes": 3373,
+        "datagram_bytes": 3441,
+        "delivery_ratio": 0.975,
+        "handshake": null,
+        "interval_ms": 100.0,
+        "jitter_ms": 12.9145,
+        "latency_ms": {
+          "max": 383.6153,
+          "mean": 370.3754,
+          "n": 195,
+          "p50": 370.6808,
+          "p99": 383.5953
+        },
+        "mode": "naive_hybrid_mldsa65",
+        "n_delivered": 195,
+        "n_sent": 200,
+        "rfc3550_jitter_ms": 8.2689,
+        "rtt_ms": {
+          "max": 692.4157,
+          "mean": 670.3685,
+          "n": 192,
+          "p50": 671.0205,
+          "p99": 688.7392
+        },
+        "runtime": {
+          "client": {
+            "gc_disabled": false,
+            "pin_requested": null,
+            "pin_supported": true,
+            "pinned_cpu": null
+          },
+          "server": {
+            "gc_disabled": false,
+            "pin_requested": null,
+            "pin_supported": true,
+            "pinned_cpu": null
+          }
+        },
+        "sched_late_us": {
+          "max": 801.804,
+          "mean": 126.7512,
+          "n": 200,
+          "p50": 121.541,
+          "p99": 184.365
+        },
+        "send_errors": 0,
+        "sign_us": {
+          "max": 20142.13,
+          "mean": 14530.7396,
+          "n": 200,
+          "p50": 13988.494,
+          "p99": 18199.152
+        },
+        "state": {
+          "auth_failures": 0,
+          "duplicates_accepted": 0,
+          "hash_mismatches": 0,
+          "order_preserved": true,
+          "reordered_accepted": 0,
+          "replays_rejected": 0
+        },
+        "unamortized": {
+          "cold_start": false,
+          "first_message_ms": 365.65731,
+          "latency_from": "schedule",
+          "rekey_async": true,
+          "rekey_bytes_total": 0,
+          "rekey_every": 50,
+          "rekey_ms": {
+            "max": null,
+            "mean": null,
+            "n": 0,
+            "p50": null,
+            "p99": null
+          },
+          "rekeys": 0,
+          "setup_ms": 612.436569
+        },
+        "verify_us": {
+          "max": 1109.54,
+          "mean": 584.7056,
+          "n": 195,
+          "p50": 560.02,
+          "p99": 1067.21
+        },
+        "wire": {
+          "evidence": "pcap:veth_s (post-netem, tcpdump)",
+          "iface_counters_delta": {
+            "note": "interface totals include TCP control channel and ACKs; gate uses pcap per-message counts",
+            "veth_c": {
+              "rx_bytes": 10470,
+              "rx_packets": 199,
+              "tx_bytes": 705270,
+              "tx_packets": 602
+            },
+            "veth_s": {
+              "rx_bytes": 705270,
+              "rx_packets": 602,
+              "tx_bytes": 10470,
+              "tx_packets": 199
+            }
+          },
+          "max_frames_per_msg": 3,
+          "mean_frames_per_msg": 2.9799,
+          "mean_wire_bytes_per_msg": 3529.88,
+          "messages_observed": 199,
+          "orphan_fragment_frames": 2,
+          "total_udp_frames": 595,
+          "total_udp_wire_bytes": 704707
+        }
+      },
+      "mode": "naive_hybrid_mldsa65",
+      "verdict": "HOLD"
+    },
+    {
+      "failure_codes": [],
+      "failures": [],
+      "metrics": {
+        "auth_bytes": 16,
+        "datagram_bytes": 84,
+        "delivery_ratio": 0.98,
+        "handshake": {
+          "bytes": 9098,
+          "client_hello_bytes": 4589,
+          "ms": 797.29554,
+          "server_hello_bytes": 4493,
+          "transport": "tcp-control-channel"
+        },
+        "interval_ms": 100.0,
+        "jitter_ms": 9.7323,
+        "latency_ms": {
+          "max": 314.5085,
+          "mean": 302.4703,
+          "n": 196,
+          "p50": 302.5662,
+          "p99": 312.2985
+        },
+        "mode": "pqc_kem_bootstrap_mac",
+        "n_delivered": 196,
+        "n_sent": 200,
+        "rfc3550_jitter_ms": 6.6104,
+        "rtt_ms": {
+          "max": 685.661,
+          "mean": 603.5573,
+          "n": 195,
+          "p50": 603.4357,
+          "p99": 625.0193
+        },
+        "runtime": {
+          "client": {
+            "gc_disabled": false,
+            "pin_requested": null,
+            "pin_supported": true,
+            "pinned_cpu": null
+          },
+          "server": {
+            "gc_disabled": false,
+            "pin_requested": null,
+            "pin_supported": true,
+            "pinned_cpu": null
+          }
+        },
+        "sched_late_us": {
+          "max": 852.877,
+          "mean": 117.8349,
+          "n": 200,
+          "p50": 110.359,
+          "p99": 168.835
+        },
+        "send_errors": 0,
+        "sign_us": {
+          "max": 106.11,
+          "mean": 59.6178,
+          "n": 200,
+          "p50": 58.751,
+          "p99": 96.583
+        },
+        "state": {
+          "auth_failures": 0,
+          "duplicates_accepted": 0,
+          "hash_mismatches": 0,
+          "order_preserved": true,
+          "reordered_accepted": 0,
+          "replays_rejected": 0
+        },
+        "unamortized": {
+          "cold_start": false,
+          "first_message_ms": 309.055525,
+          "latency_from": "schedule",
+          "rekey_async": true,
+          "rekey_bytes_total": 27294,
+          "rekey_every": 50,
+          "rekey_ms": {
+            "max": 788.7735,
+            "mean": 786.5941,
+            "n": 3,
+            "p50": 786.1947,
+            "p99": 788.7735
+          },
+          "rekeys": 3,
+          "setup_ms": 798.63814
+        },
+        "verify_us": {
+          "max": 142.39,
+          "mean": 60.5359,
+          "n": 196,
+          "p50": 56.657,
+          "p99": 128.403
+        },
+        "wire": {
+          "evidence": "pcap:veth_s (post-netem, tcpdump)",
+          "iface_counters_delta": {
+            "note": "interface totals include TCP control channel and ACKs; gate uses pcap per-message counts",
+            "veth_c": {
+              "rx_bytes": 32116,
+              "rx_packets": 231,
+              "tx_bytes": 45892,
+              "tx_packets": 237
+            },
+            "veth_s": {
+              "rx_bytes": 45892,
+              "rx_packets": 237,
+              "tx_bytes": 32116,
+              "tx_packets": 231
+            }
+          },
+          "max_frames_per_msg": 1,
+          "mean_frames_per_msg": 1.0,
+          "mean_wire_bytes_per_msg": 126.0,
+          "messages_observed": 196,
+          "orphan_fragment_frames": 0,
+          "total_udp_frames": 196,
+          "total_udp_wire_bytes": 24696
+        }
+      },
+      "mode": "pqc_kem_bootstrap_mac",
+      "verdict": "SHIP"
+    }
+  ],
+  "policy": {
+    "max_jitter_ms": 50,
+    "max_p99_latency_ms": 380,
+    "max_wire_frames_per_msg": 1,
+    "min_delivery_ratio": 0.98,
+    "state_order_preserved": true
+  },
+  "policy_definitions": {
+    "delivery_ratio": "authenticated, in-order-accepted frames / frames sent",
+    "jitter_ms": "p99(one_way_latency) - p50(one_way_latency)",
+    "one_way_latency": "receiver CLOCK_MONOTONIC after verify - sender's scheduled send time (shared kernel clock; un-amortized run: session setup, handshake and rekey stalls count)",
+    "wire_frames": "IP frames per message counted from pcap on veth_s (post-netem)"
+  },
+  "profile": "satcom_geo",
+  "schema": "pqc-netgate/determinism-verdict/v1",
+  "verdict": "SHIP",
+  "verdicts": {
+    "classical_ed25519": "SHIP",
+    "naive_hybrid_mldsa65": "HOLD",
+    "pqc_kem_bootstrap_mac": "SHIP"
+  }
+}

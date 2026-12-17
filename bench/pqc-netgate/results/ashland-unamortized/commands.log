@@ -1,0 +1,20 @@
+# blocking rekeys and cold-start bursts
+PQC_OUT_SUBDIR=ashland-unamortized/ot_substation-burst50 scripts/run_remote_hetzner.sh <target> ot_substation --n 50 --cold-start
+rc=3 ashland-unamortized/ot_substation-burst50
+PQC_OUT_SUBDIR=ashland-unamortized/ot_substation-rekey25 scripts/run_remote_hetzner.sh <target> ot_substation --n 200 --rekey-every 25
+rc=3 ashland-unamortized/ot_substation-rekey25
+PQC_OUT_SUBDIR=ashland-unamortized/satcom_geo-burst20 scripts/run_remote_hetzner.sh <target> satcom_geo --n 20 --cold-start
+rc=3 ashland-unamortized/satcom_geo-burst20
+PQC_OUT_SUBDIR=ashland-unamortized/satcom_geo-rekey50 scripts/run_remote_hetzner.sh <target> satcom_geo --n 200 --rekey-every 50
+rc=3 ashland-unamortized/satcom_geo-rekey50
+PQC_OUT_SUBDIR=ashland-unamortized/iot_lpwan-burst20 scripts/run_remote_hetzner.sh <target> iot_lpwan --n 20 --cold-start
+rc=3 ashland-unamortized/iot_lpwan-burst20
+PQC_OUT_SUBDIR=ashland-unamortized/iot_lpwan-rekey25 scripts/run_remote_hetzner.sh <target> iot_lpwan --n 100 --rekey-every 25
+rc=3 ashland-unamortized/iot_lpwan-rekey25
+# async rekeys
+PQC_OUT_SUBDIR=ashland-unamortized-async/ot_substation-rekey25 scripts/run_remote_hetzner.sh <target> ot_substation --n 200 --rekey-every 25 --rekey-async
+rc=3 ashland-unamortized-async/ot_substation-rekey25
+PQC_OUT_SUBDIR=ashland-unamortized-async/satcom_geo-rekey50 scripts/run_remote_hetzner.sh <target> satcom_geo --n 200 --rekey-every 50 --rekey-async
+rc=0 ashland-unamortized-async/satcom_geo-rekey50
+PQC_OUT_SUBDIR=ashland-unamortized-async/iot_lpwan-rekey25 scripts/run_remote_hetzner.sh <target> iot_lpwan --n 100 --rekey-every 25 --rekey-async
+rc=3 ashland-unamortized-async/iot_lpwan-rekey25

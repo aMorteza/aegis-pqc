@@ -371,3 +371,53 @@ def test_cli_exit_code(tmp_path, capsys):
     out = tmp_path / "r.json"
     assert ts.main([bad, "--caps", "recommended", "--out", str(out)]) == 1
     assert json.loads(out.read_text())["caps"] == dict(sorted(ts.RECOMMENDED_CAPS.items()))
+
+
+# ------------------------------------------------------------------ real-repo regressions (generalization pass)
+def test_xwing_style_combiner_is_sanctioned_not_a_finding():
+    """foundation-protocol's shipped X25519 -> hybrid migration: the combiner hashes public keys together with both
+    shared secrets. That is transcript binding, not an identity derived from a public key."""
+    src = textwrap.dedent("""
+        import hashlib
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from pqcrypto.kem import ml_kem_768
+        def _combine(ml_kem_secret, x25519_secret, ephemeral_public, recipient_public):
+            return hashlib.sha3_256(ml_kem_secret + x25519_secret + ephemeral_public + recipient_public).digest()
+        def seal(peer, pk):
+            eph = X25519PrivateKey.generate()
+            ct, ss = ml_kem_768.encaps(pk)
+            epk = eph.public_key().public_bytes_raw()
+            return _combine(ss, eph.exchange(peer), epk, pk)
+        def fingerprint(pk):
+            return hashlib.sha256(pk).hexdigest()
+        def kid():
+            pk, sk = ml_kem_768.keygen()
+            return fingerprint(pk)
+    """)
+    res = ts.scan_source(src, "cryptor.py")
+    uses = {(x["function"], x["use"]) for x in res.sanctioned}
+    assert ("_combine", "kem_combiner") in uses
+    assert [(f.function, f.sink_kind) for f in res.findings] == [("fingerprint", "hash")]   # a bare key hash still is
+
+
+def test_utf8_bom_file_parses(tmp_path):
+    (tmp_path / "svc.py").write_bytes(b"\xef\xbb\xbf" + b"from pqcrypto.sign import ml_dsa_65\nSEEN = {}\n"
+                                      b"def f(sk, m):\n    s = ml_dsa_65.sign(sk, m)\n    SEEN[s] = m\n")
+    rep = ts.scan(str(tmp_path))
+    assert rep["files_unparsed"] == [] and rep["counts"]["map_key"] == 1
+
+
+def test_salted_public_key_id_is_not_a_combiner():
+    src = textwrap.dedent("""
+        import hashlib
+        from pqcrypto.kem import ml_kem_768
+        SECRET_SALT = b"s"
+        def kid(secret_salt):
+            pk, sk = ml_kem_768.keygen()
+            a = hashlib.sha256(pk + secret_salt).hexdigest()
+            b = hashlib.sha256(SECRET_SALT + pk).digest()
+            return a, b
+    """)
+    res = ts.scan_source(src, "ids.py")
+    assert [(f.function, f.sink_kind) for f in res.findings] == [("kid", "hash"), ("kid", "hash")]
+    assert res.sanctioned == []

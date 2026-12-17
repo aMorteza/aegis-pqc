@@ -69,6 +69,33 @@ def build_mode_client(mode: str, keys: Path, ctrl: socket.socket) -> tuple[cm.Au
     return cm.KemBootstrapMAC(key), hs
 
 
+def client_rekey(ctrl: socket.socket, keys: Path) -> tuple[cm.KemBootstrapMAC, dict]:
+    """Mode C rekey over the control channel: a fresh hybrid handshake (new ephemeral X25519 + ML-KEM-768,
+    both hellos hybrid-signed), exactly as the first one. The caller is blocked for the whole exchange."""
+    me, server_pub = cm.load_identity(keys / "client.key"), cm.load_public(keys / "server.pub")
+    t0 = time.perf_counter_ns()
+    hello, st = cm.client_hello(me)
+    nbytes = send_msg(ctrl, b"RKEY", hello)
+    kind, resp, n2 = recv_msg(ctrl)
+    assert kind == b"RKAK", kind
+    key = cm.client_finish(st, resp, server_pub)
+    return cm.KemBootstrapMAC(key), {"bytes": nbytes + n2, "ms": (time.perf_counter_ns() - t0) / 1e6}
+
+
+def open_any(modes: list, dg: bytes):
+    """Server side across a rekey: the newest key first, then the previous one for frames still in flight.
+    A MAC failure under every key is an AuthError; a replay is judged by the key that authenticates the frame."""
+    err = None
+    for m in modes:
+        try:
+            return m.open(dg)
+        except cm.ReplayError:
+            raise
+        except cm.AuthError as e:
+            err = e
+    raise err
+
+
 def build_mode_server(mode: str, keys: Path, ctrl: socket.socket) -> cm.AuthMode:
     client_pub = cm.load_public(keys / "client.pub")
     if mode == cm.ClassicalEd25519.name:
@@ -101,32 +128,54 @@ def run_server(a: argparse.Namespace) -> None:
     assert kind == b"CONF", kind
     cfg = json.loads(cfg_raw)
     mode = build_mode_server(cfg["mode"], Path(a.keys), ctrl)
+    modes = [mode]          # newest first; Mode C rekeys keep the previous key for in-flight frames
     chain = expected_state_chain(cfg["n"])
     send_msg(ctrl, b"RDY!")
 
     recs: list[dict] = []
-    done_at = None
     last_rx = time.monotonic()
     accepted_last = -1
     delivered = set()
+    # The control channel has its own thread: reading a ~5.7 KB RKEY over a shaped TCP link takes RTTs, and the
+    # datagram path must not wait behind it. `ctl` is only written by that thread (reference swaps are atomic).
+    ctl = {"modes": modes, "rekeys": 0, "done_at": None, "error": None}
+
+    def control_loop() -> None:
+        try:
+            while True:
+                kind, payload, _ = recv_msg(ctrl)
+                if kind == b"DONE":
+                    ctl["done_at"] = time.monotonic()
+                    return
+                if kind == b"RKEY":
+                    me = cm.load_identity(Path(a.keys) / "server.key")
+                    resp, key = cm.server_respond(payload, cm.load_public(Path(a.keys) / "client.pub"), me)
+                    new = cm.KemBootstrapMAC(key)
+                    ctl["modes"] = [new, ctl["modes"][0]]   # switch before RKAK: the client seals with it after
+                    ctl["rekeys"] += 1
+                    send_msg(ctrl, b"RKAK", resp)
+        except Exception as e:  # noqa: BLE001 - surfaced in the result, ends the run via done_at
+            ctl["error"] = repr(e)
+            ctl["done_at"] = time.monotonic()
+
+    th_ctl = threading.Thread(target=control_loop, daemon=True)
+    th_ctl.start()
     while True:
         now = time.monotonic()
+        done_at = ctl["done_at"]
         if done_at is not None and (len(delivered) >= cfg["n"] or now - last_rx > a.quiet_s or now - done_at > a.hard_cap_s):
             break
-        r, _, _ = select.select([udp, ctrl] if done_at is None else [udp], [], [], 0.05)
-        if ctrl in r:
-            kind, payload, _ = recv_msg(ctrl)
-            if kind == b"DONE":
-                done_at = time.monotonic()
+        r, _, _ = select.select([udp], [], [], 0.05)
         if udp not in r:
             continue
+        modes = ctl["modes"]
         dg, addr = udp.recvfrom(65535)
         t_arr = time.monotonic_ns()
         last_rx = time.monotonic()
         v0 = time.perf_counter_ns()
         rec = {"arrival_idx": len(recs), "bytes": len(dg)}
         try:
-            fr = mode.open(dg)
+            fr = open_any(modes, dg)
         except cm.ReplayError as e:
             rec.update(status="replay_rejected", verify_us=(time.perf_counter_ns() - v0) / 1e3, err=str(e))
             recs.append(rec)
@@ -149,8 +198,12 @@ def run_server(a: argparse.Namespace) -> None:
                    state_ok=fr.seq_no < len(chain) and fr.state_hash == chain[fr.seq_no])
         recs.append(rec)
 
-    result = {"mode": cfg["mode"], "runtime": a.runtime, "n": cfg["n"], "records": recs,
-              "replays_rejected": getattr(mode, "replays_rejected", 0)}
+    th_ctl.join(timeout=5)
+    modes, rekeys = ctl["modes"], ctl["rekeys"]
+    result = {"mode": cfg["mode"], "runtime": a.runtime, "n": cfg["n"], "records": recs, "rekeys": rekeys,
+              "control_error": ctl["error"],
+              "replays_rejected": getattr(mode, "replays_rejected", 0) + sum(
+                  getattr(m, "replays_rejected", 0) for m in modes if m is not mode)}
     (out / f"{cfg['mode']}.server.json").write_text(json.dumps(result))
     try:
         send_msg(ctrl, b"BYE!")
@@ -173,10 +226,15 @@ def run_client(a: argparse.Namespace) -> None:
             time.sleep(0.1)
     ctrl.settimeout(None)
     ctrl.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    # Un-amortized runs: the schedule starts at the session request (cold start), so setup and handshake time
+    # count against the first messages, and frames carry their scheduled send time (latency from schedule).
+    unamortized = a.cold_start or a.rekey_every > 0
+    t_request = time.monotonic_ns()
     send_msg(ctrl, b"CONF", json.dumps({"mode": a.mode, "n": a.n, "interval_ms": a.interval_ms}).encode())
     mode, hs = build_mode_client(a.mode, Path(a.keys), ctrl)
     kind, _, _ = recv_msg(ctrl)
     assert kind == b"RDY!", kind
+    t_ready = time.monotonic_ns()
 
     udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     if hasattr(socket, "IP_MTU_DISCOVER"):  # Linux: allow kernel fragmentation (DF clear)
@@ -209,9 +267,32 @@ def run_client(a: argparse.Namespace) -> None:
         mode.seal(make_frame(0, chain[0], 0))
     sign_us, late_us, send_err = [], [], []
     interval_ns = int(a.interval_ms * 1e6)
-    t0 = time.monotonic_ns() + 50_000_000
+    t0 = t_request if a.cold_start else time.monotonic_ns() + 50_000_000
+    rekeys = []
+    can_rekey = a.rekey_every > 0 and isinstance(mode, cm.KemBootstrapMAC)
+    pending: dict = {}          # async rekey in flight: {"thread", "box", "at_seq"}; the old key seals meanwhile
+
+    def _take(p):
+        if "r" not in p["box"]:
+            raise RuntimeError(f"rekey started at seq {p['at_seq']} failed")
+        return p["box"]["r"]
+
     for i in range(a.n):
         target = t0 + i * interval_ns
+        if pending and not pending["thread"].is_alive():
+            mode, rk = _take(pending)
+            rekeys.append({"at_seq": pending["at_seq"], "switched_at_seq": i, **rk})
+            pending = {}
+        if can_rekey and i > 0 and i % a.rekey_every == 0:
+            if not a.rekey_async:
+                mode, rk = client_rekey(ctrl, Path(a.keys))
+                rekeys.append({"at_seq": i, "switched_at_seq": i, **rk})
+            elif not pending:   # one handshake in flight at a time
+                box: dict = {}
+                th_rk = threading.Thread(target=lambda b=box: b.setdefault("r", client_rekey(ctrl, Path(a.keys))),
+                                         daemon=True)
+                pending = {"thread": th_rk, "box": box, "at_seq": i}
+                th_rk.start()
         while True:
             rem = target - time.monotonic_ns()
             if rem <= 0:
@@ -221,13 +302,16 @@ def run_client(a: argparse.Namespace) -> None:
         send_ns[i] = ts
         late_us.append((ts - target) / 1e3)
         s0 = time.perf_counter_ns()
-        dg = mode.seal(make_frame(i, chain[i], ts))
+        dg = mode.seal(make_frame(i, chain[i], target if unamortized else ts))
         sign_us.append((time.perf_counter_ns() - s0) / 1e3)
         try:
             udp.send(dg)
             send_err.append(None)
         except OSError as e:
             send_err.append(e.errno)
+    if pending:                 # never interleave DONE with a handshake on the control channel
+        pending["thread"].join()
+        rekeys.append({"at_seq": pending["at_seq"], "switched_at_seq": None, **_take(pending)[1]})
     send_msg(ctrl, b"DONE", json.dumps({"sent": a.n}).encode())
     ctrl.settimeout(a.bye_timeout)
     try:
@@ -239,7 +323,10 @@ def run_client(a: argparse.Namespace) -> None:
     th.join(1)
     result = {"mode": a.mode, "runtime": a.runtime, "n": a.n, "interval_ms": a.interval_ms, "datagram_bytes": mode.datagram_size(),
               "auth_bytes": mode.tag_size, "sign_us": sign_us, "sched_late_us": late_us, "rtt_ms": rtt,
-              "send_errno": send_err, "handshake": hs}
+              "send_errno": send_err, "handshake": hs, "rekeys": rekeys,
+              "unamortized": {"cold_start": a.cold_start, "rekey_every": a.rekey_every, "rekey_async": a.rekey_async,
+                              "latency_from": "schedule" if unamortized else "seal",
+                              "setup_ms": (t_ready - t_request) / 1e6}}
     (out / f"{a.mode}.client.json").write_text(json.dumps(result))
     ctrl.close(); udp.close()
 
@@ -302,6 +389,12 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--interval-ms", type=float, default=20.0)
     c.add_argument("--connect-timeout", type=float, default=30.0)
     c.add_argument("--bye-timeout", type=float, default=300.0)
+    c.add_argument("--cold-start", action="store_true",
+                   help="schedule from the session request: setup/handshake time counts against the first messages")
+    c.add_argument("--rekey-every", type=int, default=0, metavar="K",
+                   help="Mode C: a fresh hybrid handshake before every K-th message (0: never)")
+    c.add_argument("--rekey-async", action="store_true",
+                   help="Mode C: run each rekey handshake in the background; the old key seals until it completes")
     k = sub.add_parser("provision")
     k.add_argument("--keys", required=True)
     a = p.parse_args(argv)
