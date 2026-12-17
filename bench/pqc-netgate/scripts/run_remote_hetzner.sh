@@ -4,7 +4,9 @@
 #   scripts/run_remote_hetzner.sh <user@host> [profile] [extra suite args...]
 #   scripts/run_remote_hetzner.sh [--local [profile]]        # no target: macOS loopback dry-run
 #
-# Env: PQC_SSH_OPTS  extra ssh options, e.g. "-p 2222 -i ~/.ssh/hetzner"
+# Env: PQC_SSH_OPTS    extra ssh options, e.g. "-p 2222 -i ~/.ssh/hetzner"
+#      PQC_OUT_SUBDIR  save results under ./out/<subdir>/ (e.g. ashland-n500/ot_substation-default)
+# Runtime controls pass through to the suite: --gc-disable  --pin-cpu <core>
 #
 # Remote flow: rsync repo -> ~/pqc-netgate, bootstrap .venv, run netns suite for all
 # three modes, pull out/ back to ./out/, ensure namespaces are torn down.
@@ -15,6 +17,7 @@ TARGET="${1:---local}"
 [ $# -gt 0 ] && shift
 PROFILE="${1:-satcom_geo}"; [ $# -gt 0 ] && shift
 REMOTE_DIR="pqc-netgate"   # relative to remote $HOME; no spaces
+OUT="$HERE/out${PQC_OUT_SUBDIR:+/$PQC_OUT_SUBDIR}"
 
 if [ "$TARGET" = "--local" ]; then
   cd "$HERE"
@@ -22,9 +25,9 @@ if [ "$TARGET" = "--local" ]; then
   .venv/bin/pip install -q -r requirements.txt
   PYTHONPATH=src .venv/bin/python -m pytest -q tests
   set +e
-  PYTHONPATH=src .venv/bin/python -m pqc_netgate.suite --dry-run --profile "$PROFILE" --out "$HERE/out" "$@"
+  PYTHONPATH=src .venv/bin/python -m pqc_netgate.suite --dry-run --profile "$PROFILE" --out "$OUT" "$@"
   rc=$?
-  rm -rf "$HERE/out/keys"
+  rm -rf "$OUT/keys"
   exit $rc
 fi
 
@@ -54,12 +57,12 @@ ssh -t $SSH_OPTS "$TARGET" "cd $REMOTE_DIR && bash scripts/remote_exec.sh $PROFI
 rc=$?
 set -e
 
-echo "[local] pulling results -> $HERE/out/"
-mkdir -p "$HERE/out"
-rsync -az --exclude 'keys/' -e "ssh $SSH_OPTS" "$TARGET:$REMOTE_DIR/out/" "$HERE/out/" || echo "[local] WARN: nothing to pull"
+echo "[local] pulling results -> $OUT/"
+mkdir -p "$OUT"
+rsync -az --exclude 'keys/' -e "ssh $SSH_OPTS" "$TARGET:$REMOTE_DIR/out/" "$OUT/" || echo "[local] WARN: nothing to pull"
 
-if [ -f "$HERE/out/determinism-summary.md" ]; then
-  cat "$HERE/out/determinism-summary.md"
-  echo "[local] verdict: $HERE/out/determinism-verdict.json"
+if [ -f "$OUT/determinism-summary.md" ]; then
+  cat "$OUT/determinism-summary.md"
+  echo "[local] verdict: $OUT/determinism-verdict.json"
 fi
 exit $rc

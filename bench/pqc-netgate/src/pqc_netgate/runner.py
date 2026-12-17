@@ -10,6 +10,7 @@ Each side writes its raw per-message log to <out-dir>/<mode>.{server,client}.jso
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gc
 import json
 import os
@@ -102,7 +103,6 @@ def run_server(a: argparse.Namespace) -> None:
     mode = build_mode_server(cfg["mode"], Path(a.keys), ctrl)
     chain = expected_state_chain(cfg["n"])
     send_msg(ctrl, b"RDY!")
-    gc.disable()  # identical for all modes: keep GC pauses out of verify/latency samples
 
     recs: list[dict] = []
     done_at = None
@@ -149,8 +149,7 @@ def run_server(a: argparse.Namespace) -> None:
                    state_ok=fr.seq_no < len(chain) and fr.state_hash == chain[fr.seq_no])
         recs.append(rec)
 
-    gc.enable()
-    result = {"mode": cfg["mode"], "n": cfg["n"], "records": recs,
+    result = {"mode": cfg["mode"], "runtime": a.runtime, "n": cfg["n"], "records": recs,
               "replays_rejected": getattr(mode, "replays_rejected", 0)}
     (out / f"{cfg['mode']}.server.json").write_text(json.dumps(result))
     try:
@@ -209,7 +208,6 @@ def run_client(a: argparse.Namespace) -> None:
     for _ in range(3):  # warm caches/allocators; not sent, not measured
         mode.seal(make_frame(0, chain[0], 0))
     sign_us, late_us, send_err = [], [], []
-    gc.disable()
     interval_ns = int(a.interval_ms * 1e6)
     t0 = time.monotonic_ns() + 50_000_000
     for i in range(a.n):
@@ -230,7 +228,6 @@ def run_client(a: argparse.Namespace) -> None:
             send_err.append(None)
         except OSError as e:
             send_err.append(e.errno)
-    gc.enable()
     send_msg(ctrl, b"DONE", json.dumps({"sent": a.n}).encode())
     ctrl.settimeout(a.bye_timeout)
     try:
@@ -240,11 +237,40 @@ def run_client(a: argparse.Namespace) -> None:
         pass
     stop.set()
     th.join(1)
-    result = {"mode": a.mode, "n": a.n, "interval_ms": a.interval_ms, "datagram_bytes": mode.datagram_size(),
+    result = {"mode": a.mode, "runtime": a.runtime, "n": a.n, "interval_ms": a.interval_ms, "datagram_bytes": mode.datagram_size(),
               "auth_bytes": mode.tag_size, "sign_us": sign_us, "sched_late_us": late_us, "rtt_ms": rtt,
               "send_errno": send_err, "handshake": hs}
     (out / f"{a.mode}.client.json").write_text(json.dumps(result))
     ctrl.close(); udp.close()
+
+
+@contextlib.contextmanager
+def runtime_controls(gc_disable: bool = False, pin_cpu: int | None = None):
+    """Optional runtime-determinism controls; previous GC and affinity state is always restored.
+
+    Yields a dict describing what was actually applied (recorded in the per-mode logs).
+    """
+    gc_was = gc.isenabled()
+    has_aff = hasattr(os, "sched_setaffinity")
+    aff_was = os.sched_getaffinity(0) if has_aff else None
+    applied = {"gc_disabled": False, "pinned_cpu": None, "pin_requested": pin_cpu,
+               "pin_supported": has_aff}
+    try:
+        if pin_cpu is not None and has_aff:
+            os.sched_setaffinity(0, {pin_cpu})
+            applied["pinned_cpu"] = sorted(os.sched_getaffinity(0))
+        if gc_disable:
+            gc.collect()  # start from a clean heap so the disabled window does not inherit garbage
+            gc.disable()
+            applied["gc_disabled"] = True
+        yield applied
+    finally:
+        if gc_was:
+            gc.enable()
+        else:
+            gc.disable()
+        if has_aff and aff_was is not None:
+            os.sched_setaffinity(0, aff_was)
 
 
 def provision(keys: Path) -> None:
@@ -261,6 +287,9 @@ def main(argv: list[str] | None = None) -> None:
     common.add_argument("--ctrl-port", type=int, default=47001)
     common.add_argument("--keys", required=True)
     common.add_argument("--out-dir", required=True)
+    common.add_argument("--gc-disable", action="store_true", help="gc.disable() for the run (restored after)")
+    common.add_argument("--pin-cpu", type=int, default=None, metavar="CORE",
+                        help="os.sched_setaffinity to one core (Linux; restored after)")
     s = sub.add_parser("server", parents=[common])
     s.add_argument("--bind", default="10.200.1.2")
     s.add_argument("--quiet-s", type=float, default=3.0)
@@ -280,7 +309,9 @@ def main(argv: list[str] | None = None) -> None:
         provision(Path(a.keys))
     else:
         os.makedirs(a.out_dir, exist_ok=True)
-        (run_server if a.cmd == "server" else run_client)(a)
+        with runtime_controls(a.gc_disable, a.pin_cpu) as applied:
+            a.runtime = applied
+            (run_server if a.cmd == "server" else run_client)(a)
 
 
 if __name__ == "__main__":

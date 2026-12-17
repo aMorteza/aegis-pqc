@@ -12,7 +12,6 @@ import datetime as dt
 import json
 import os
 import platform
-import shutil
 import signal
 import statistics
 import subprocess
@@ -92,6 +91,7 @@ def merge(client: dict, server: dict, wire: dict) -> dict:
         },
         "wire": wire,
         "handshake": client.get("handshake"),
+        "runtime": {"server": server.get("runtime"), "client": client.get("runtime")},
     }
 
 
@@ -144,6 +144,21 @@ def timing_for(link: dict) -> tuple[float, float]:
     return quiet, queue_drain_s + 4 * one_way_s + 10.0
 
 
+def pin_pair(core: int, ncpu: int) -> tuple[int, int]:
+    """Server on `core`, client on the next core (same core only on a 1-CPU host)."""
+    return core % ncpu, (core + 1) % ncpu if ncpu >= 2 else core % ncpu
+
+
+def runtime_args(a: argparse.Namespace) -> tuple[list[str], list[str]]:
+    srv, cli = [], []
+    if a.gc_disable:
+        srv.append("--gc-disable"); cli.append("--gc-disable")
+    if a.pin_cpu is not None:
+        s, c = pin_pair(a.pin_cpu, os.cpu_count() or 1)
+        srv += ["--pin-cpu", str(s)]; cli += ["--pin-cpu", str(c)]
+    return srv, cli
+
+
 def run_mode(mode: str, prof: dict, a: argparse.Namespace, raw: Path, keys: Path) -> dict:
     link = prof["link"]
     n = a.n or prof["n"]
@@ -158,9 +173,9 @@ def run_mode(mode: str, prof: dict, a: argparse.Namespace, raw: Path, keys: Path
                     "--keys", str(keys), "--out-dir", str(raw), "--bye-timeout", str(cap + 60)]
     tcpdump = None
     pcap = raw / f"{mode}.pcap"
-    if a.netns and shutil.which("taskset") and (os.cpu_count() or 1) >= 2:
-        srv_cmd = ["taskset", "-c", "0"] + srv_cmd  # same pinning for every mode: less VM noise
-        cli_cmd = ["taskset", "-c", "1"] + cli_cmd
+    srv_rt, cli_rt = runtime_args(a)
+    srv_cmd += srv_rt
+    cli_cmd += cli_rt
     if a.netns:
         srv_cmd = ["ip", "netns", "exec", NS_S] + srv_cmd
         cli_cmd = ["ip", "netns", "exec", NS_C] + cli_cmd
@@ -206,7 +221,11 @@ def environment(a: argparse.Namespace) -> dict:
             return metadata.version(p)
         except metadata.PackageNotFoundError:
             return None
-    return {"dry_run": not a.netns, "platform": platform.platform(), "machine": platform.machine(),
+    srv_rt, cli_rt = runtime_args(a)
+    return {"dry_run": not a.netns, "cpu_count": os.cpu_count(),
+            "runtime_controls": {"gc_disable": a.gc_disable, "pin_cpu": a.pin_cpu,
+                                 "server_args": srv_rt, "client_args": cli_rt},
+            "platform": platform.platform(), "machine": platform.machine(),
             "python": platform.python_version(), "pqcrypto": ver("pqcrypto"), "cryptography": ver("cryptography"),
             "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
@@ -221,6 +240,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--modes", default=",".join(cm.MODE_NAMES))
     p.add_argument("--n", type=int, default=None, help="override profile n (default 500)")
     p.add_argument("--interval-ms", type=float, default=None, help="override profile send interval")
+    p.add_argument("--gc-disable", action="store_true", help="runtime control: gc.disable() in server+client")
+    p.add_argument("--pin-cpu", type=int, default=None, metavar="CORE",
+                   help="runtime control: pin server to CORE, client to CORE+1 (Linux)")
     p.add_argument("--candidate", default=cm.KemBootstrapMAC.name, help="mode whose verdict is the top-level gate")
     p.add_argument("--out", default=str(ROOT / "out"))
     a = p.parse_args(argv)

@@ -1,0 +1,4 @@
+2026-12-17T03:31:04Z	rc=0	PQC_OUT_SUBDIR=ashland-n500/satcom_geo-default scripts/run_remote_hetzner.sh <ASHLAND_USER@ASHLAND_HOST> satcom_geo --n 500 
+2026-12-17T03:34:10Z	rc=0	PQC_OUT_SUBDIR=ashland-n500/iot_lpwan-default scripts/run_remote_hetzner.sh <ASHLAND_USER@ASHLAND_HOST> iot_lpwan --n 500 
+2026-12-17T03:41:49Z	rc=0	PQC_OUT_SUBDIR=ashland-n500/ot_substation-default scripts/run_remote_hetzner.sh <ASHLAND_USER@ASHLAND_HOST> ot_substation --n 500 
+2026-12-17T03:42:34Z	rc=0	PQC_OUT_SUBDIR=ashland-n500/ot_substation-gc-pinned scripts/run_remote_hetzner.sh <ASHLAND_USER@ASHLAND_HOST> ot_substation --n 500 --gc-disable --pin-cpu 0
